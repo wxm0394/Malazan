@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Types.hpp"
+#include <algorithm>
 #include <unordered_map>
 #include <string>
 

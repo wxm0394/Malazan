@@ -26,6 +26,7 @@ struct Cell {
     bool blocks_movement{false};
     bool has_gas_lamp{false};      // 是否立有蓝火煤气路灯
     bool roof_collapsed{false};    // 屋顶是否已被炸塌崩落
+    TileTerrain original_roof_terrain{TileTerrain::EmptyAir}; // 记录坍塌前屋顶地形以便读档还原
     bool is_gas_leaking{false};    // 管道或区域是否处于瓦斯泄漏状态
 };
 
@@ -84,6 +85,7 @@ public:
                 // 屋顶可踏足
                 auto& roof_cell = get_cell(p, ElevationLevel::Rooftop);
                 roof_cell.terrain = roof_type;
+                roof_cell.original_roof_terrain = roof_type;
                 roof_cell.blocks_movement = false;
                 roof_cell.blocks_sight = false;
             }
@@ -100,6 +102,28 @@ public:
 
         auto& street = get_cell(pos, ElevationLevel::Street);
         street.terrain = TileTerrain::NarrowAlley; // 瓦砾堆，减速
+    }
+
+
+    // 读档前还原所有已坍塌屋顶，再按存档记录重新应用坍塌状态
+    void restore_all_rooftops() {
+        for (int32_t y = 0; y < m_height; ++y) {
+            for (int32_t x = 0; x < m_width; ++x) {
+                Vec2i pos{x, y};
+                auto& roof = get_cell(pos, ElevationLevel::Rooftop);
+                if (roof.roof_collapsed) {
+                    roof.roof_collapsed = false;
+                    if (roof.original_roof_terrain != TileTerrain::EmptyAir) {
+                        roof.terrain = roof.original_roof_terrain;
+                        roof.blocks_movement = false;
+                        auto& street = get_cell(pos, ElevationLevel::Street);
+                        street.terrain = TileTerrain::BuildingWall;
+                        street.blocks_movement = true;
+                        street.blocks_sight = true;
+                    }
+                }
+            }
+        }
     }
 
     // 挖掘地下墓道

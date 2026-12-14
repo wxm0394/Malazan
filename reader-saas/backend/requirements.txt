@@ -1,6 +1,8 @@
 fastapi
 uvicorn
 pydantic
-pdfminer.six
+python-multipart
 spacy
-requests
+ebooklib
+beautifulsoup4
+wordfreq

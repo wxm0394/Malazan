@@ -273,6 +273,32 @@ public:
             .max_charges = 10
         };
     }
+
+    static Item create_by_id(const std::string& id, int32_t charges = -1) {
+        Item item;
+        if (id == "otataral_long_dagger") item = create_otataral_dagger();
+        else if (id == "bridgeburner_blade") item = create_bridgeburner_blade();
+        else if (id == "moranth_burner") item = create_moranth_burner();
+        else if (id == "moranth_sharper") item = create_moranth_sharper();
+        else if (id == "moranth_cusser") item = create_moranth_cusser();
+        else if (id == "denul_draught") item = create_denul_draught();
+        else if (id == "tlan_flint_sword") item = create_tlan_flint_sword();
+        else if (id == "finnest_relic") item = create_finnest_acorn();
+        else if (id == "sulfur_crystal") item = create_sulfur_crystal(charges > 0 ? charges : 1);
+        else if (id == "blue_fire_residue") item = create_blue_fire_residue(charges > 0 ? charges : 1);
+        else if (id == "moranth_chitin_casing") item = create_moranth_chitin_casing(charges > 0 ? charges : 1);
+        else if (id == "alchemical_fuse") item = create_quick_alchemical_fuse(charges > 0 ? charges : 1);
+        else if (id == "moranth_directional_mine") item = create_moranth_directional_mine(charges > 0 ? charges : 1);
+        else {
+            item.id = id;
+            item.name = id;
+        }
+        if (charges > 0) {
+            item.charges = charges;
+        }
+        return item;
+    }
 };
+
 
 } // namespace Malazan
