@@ -30,6 +30,7 @@ struct PositionComponent {
     ElevationLevel elevation{ElevationLevel::Street};
     bool can_climb_roofs{false}; // 能否攀爬屋檐并进行屋顶飞跃
     int32_t rooftop_jump_range{2}; // 屋顶间隙跳跃距离
+    SectorId sector{SectorId::PhoenixInnQuarter}; // 实体所在大世界区块
 };
 
 // ToME 风格能量回合调度组件 (1000 Energy = 1 Turn)

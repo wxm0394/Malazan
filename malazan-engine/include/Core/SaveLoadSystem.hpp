@@ -10,6 +10,7 @@
 #include "Components/BossComponent.hpp"
 #include "Items/Item.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "World/WorldSector.hpp"
 #include "World/HazardSystem.hpp"
 #include "Systems/TurnSystem.hpp"
 #include "Systems/WarrenSystem.hpp"
@@ -53,7 +54,8 @@ public:
         Registry& reg,
         const DarujhistanMap& map,
         Entity player,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        const WorldManager* world = nullptr
     ) {
         try {
             std::filesystem::path p(filepath);
@@ -62,12 +64,13 @@ public:
             }
 
             json root;
-            root["engine_version"] = "Malazan-0.4.0-Phase4";
+            root["engine_version"] = "Malazan-0.5.0-Phase5";
             root["save_timestamp"] = current_utc_timestamp();
             root["global_tick"] = TurnSystem::global_tick_count;
             root["current_act"] = static_cast<uint8_t>(StorylineSystem::current_act);
             root["azath_alertness"] = WarrenSystem::azath_house_alertness;
             root["active_tarot_card"] = DeckOfDragonsSystem::active_card.title;
+            root["active_sector"] = static_cast<uint8_t>(world ? world->active_sector_id() : SectorId::PhoenixInnQuarter);
 
             // 1. 玩家专属数据保存
             if (reg.has<ActorComponent>(player) && reg.has<PositionComponent>(player)) {
@@ -82,6 +85,7 @@ public:
                 p_json["x"] = p_pos.coord.x;
                 p_json["y"] = p_pos.coord.y;
                 p_json["elevation"] = static_cast<uint8_t>(p_pos.elevation);
+                p_json["sector"] = static_cast<uint8_t>(p_pos.sector);
                 p_json["rooftop_jump_range"] = p_pos.rooftop_jump_range;
 
                 // 背包与装备保存
@@ -220,7 +224,8 @@ public:
         Registry& reg,
         DarujhistanMap& map,
         Entity& player,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        WorldManager* world = nullptr
     ) {
         try {
             std::ifstream in_file(filepath);
@@ -235,6 +240,9 @@ public:
             TurnSystem::global_tick_count = root.value("global_tick", static_cast<uint64_t>(0));
             StorylineSystem::current_act = static_cast<StoryAct>(root.value("current_act", 1));
             WarrenSystem::azath_house_alertness = root.value("azath_alertness", 0.0f);
+            if (world && root.contains("active_sector")) {
+                world->set_active_sector(static_cast<SectorId>(root["active_sector"].get<uint8_t>()));
+            }
 
             // 恢复当前龙之塔罗牌
             if (root.contains("active_tarot_card")) {
@@ -258,6 +266,7 @@ public:
                 p_actor.is_alive = p_json.value("is_alive", true);
                 p_pos.coord = {p_json.value("x", 6), p_json.value("y", 6)};
                 p_pos.elevation = static_cast<ElevationLevel>(p_json.value("elevation", 2));
+                p_pos.sector = static_cast<SectorId>(p_json.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)));
                 p_pos.rooftop_jump_range = p_json.value("rooftop_jump_range", 3);
 
                 // 恢复装备与背包

@@ -36,6 +36,23 @@ enum class ElevationLevel : uint8_t {
     }
 }
 
+
+// 大世界区块标识 (World Sectors)
+enum class SectorId : uint8_t {
+    PhoenixInnQuarter,      // 凤凰客栈城区 (青石瓦顶、繁华集市、公会暗巷)
+    DarujhistanCatacombs,   // 远古地底墓穴与煤气主干管网 (阴暗甬道、易爆气云、阿扎斯根须)
+    GadrobiHillsBarrow      // 加德罗比丘陵上古墓冢 (暴君雷斯特破封荒原、石阵巨石)
+};
+
+[[nodiscard]] inline constexpr std::string_view sector_to_string(SectorId sid) {
+    switch (sid) {
+        case SectorId::PhoenixInnQuarter:    return "凤凰客栈城区 (Phoenix Inn Quarter)";
+        case SectorId::DarujhistanCatacombs: return "达鲁基斯坦古墓 (Darujhistan Catacombs)";
+        case SectorId::GadrobiHillsBarrow:   return "加德罗比丘陵墓冢 (Gadrobi Hills Barrow)";
+        default:                             return "未知区块";
+    }
+}
+
 // 派系划分
 enum class Faction : uint8_t {
     NeutralCivilians,    // 达鲁基斯坦平民

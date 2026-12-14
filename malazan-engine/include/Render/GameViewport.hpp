@@ -49,6 +49,7 @@ public:
         : m_width(width), m_height(height) {}
 
     ~GameViewport() {
+        FontRenderer::shutdown_ttf();
         if (m_renderer) SDL_DestroyRenderer(m_renderer);
         if (m_window) SDL_DestroyWindow(m_window);
         SDL_Quit();
@@ -61,7 +62,7 @@ public:
         }
 
         m_window = SDL_CreateWindow(
-            "Malazan: Gardens of the Moon - Darujhistan Tactical Core (Phase 4)",
+            "Malazan: Gardens of the Moon - Darujhistan Tactical Core (Phase 5)",
             m_width, m_height,
             SDL_WINDOW_RESIZABLE
         );
@@ -76,7 +77,12 @@ public:
             return false;
         }
 
-        add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 4] ===");
+        FontRenderer::init_ttf();
+        add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 5] ===");
+        add_log(FontRenderer::is_ttf_active()
+            ? "[字体引擎] 已启用 SDL3_ttf 原生 UTF-8 中文渲染: " + FontRenderer::active_font_path()
+            : "[字体引擎] 当前使用内置 8x8 点阵字库（安装 libsdl3-ttf-dev 可开启窗口原生中文渲染）");
+        add_log("[P] 穿过附近金色传送门实现多区块无缝切图 (凤凰客栈 / 地下古墓 / 加德罗比丘陵)");
         add_log("[TAB] 循环切换 街面 / 屋顶 / 地下墓穴 立体层级视口");
         add_log("[G] 上下穿行下水道铁格栅梯 (Sewer Grates)");
         add_log("[C] 打开/关闭 莫兰斯军火炼金锻造台 (Crafting Workshop)");
@@ -109,6 +115,32 @@ public:
         if (!reg.has<PositionComponent>(kalam)) return;
         auto& pos = reg.get<PositionComponent>(kalam);
         FOVSystem::compute_fov(pos.coord, pos.elevation, 8, map, m_fog_grid);
+    }
+
+    void run(Registry& reg, WorldManager& world, Entity player_kalam, Entity quick_ben, Entity claw_agent) {
+        m_world = &world;
+        bool running = true;
+        SDL_Event event;
+        float pulse_timer = 0.0f;
+
+        if (reg.has<PositionComponent>(player_kalam)) {
+            m_view_elevation = reg.get<PositionComponent>(player_kalam).elevation;
+        }
+        update_fov(reg, m_world->active_map(), player_kalam);
+
+        while (running) {
+            pulse_timer += 0.05f;
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT) {
+                    running = false;
+                } else if (event.type == SDL_EVENT_KEY_DOWN) {
+                    handle_key(event.key.key, reg, m_world->active_map(), player_kalam, quick_ben, claw_agent);
+                }
+            }
+            render(reg, m_world->active_map(), player_kalam, quick_ben, claw_agent, pulse_timer);
+            SDL_Delay(16);
+        }
+        m_world = nullptr;
     }
 
     void run(Registry& reg, DarujhistanMap& map, Entity player_kalam, Entity quick_ben, Entity claw_agent) {
@@ -256,7 +288,7 @@ private:
             case SDLK_F5: {
                 // 快速存档 (ToME4-Grade Quick Save)
                 std::vector<std::string> s_logs;
-                SaveLoadSystem::save_game("assets/saves/quick_save.json", reg, map, kalam, s_logs);
+                SaveLoadSystem::save_game("assets/saves/quick_save.json", reg, map, kalam, s_logs, m_world);
                 for (const auto& l : s_logs) add_log(l);
                 break;
             }
@@ -264,9 +296,26 @@ private:
             case SDLK_F9: {
                 // 快速读档 (ToME4-Grade Quick Load)
                 std::vector<std::string> l_logs;
-                SaveLoadSystem::load_game("assets/saves/quick_save.json", reg, map, kalam, l_logs);
+                SaveLoadSystem::load_game("assets/saves/quick_save.json", reg, map, kalam, l_logs, m_world);
+                if (reg.has<PositionComponent>(kalam)) m_view_elevation = reg.get<PositionComponent>(kalam).elevation;
                 for (const auto& l : l_logs) add_log(l);
                 update_fov(reg, map, kalam);
+                break;
+            }
+
+            case SDLK_P: {
+                // 多区块无缝传送切换 (Multi-Sector Seamless Transition)
+                if (m_world) {
+                    std::vector<std::string> p_logs;
+                    if (m_world->try_transition(kalam, reg, p_logs, {quick_ben})) {
+                        m_view_elevation = reg.get<PositionComponent>(kalam).elevation;
+                        update_fov(reg, m_world->active_map(), kalam);
+                        action_took_turn = true;
+                    }
+                    for (const auto& l : p_logs) add_log(l);
+                } else {
+                    add_log("[区块传送] 当前运行于单区块模式。");
+                }
                 break;
             }
 
@@ -833,6 +882,8 @@ private:
                         if (pos.elevation == ElevationLevel::Rooftop) gz = 1.0f;
                         else if (pos.elevation == ElevationLevel::Underground) gz = -1.0f;
 
+                        if (m_world && pos.sector != m_world->active_sector_id()) continue;
+
                         if (!actor.is_alive) {
                             SDL_FPoint ground = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), 
                                                                                   gz, origin_x, origin_y);
@@ -919,6 +970,31 @@ private:
             }
         }
 
+        // C2. 绘制当前区块的跨区传送门光柱信标 (Sector Portal Beacons)
+        if (m_world) {
+            for (const auto& portal : m_world->active_sector().get_portals()) {
+                bool elev_match = (portal.trigger_elev == m_view_elevation) ||
+                                  (m_view_elevation == ElevationLevel::Rooftop && portal.trigger_elev == ElevationLevel::Street);
+                if (!elev_match) continue;
+                float pz = 0.0f;
+                if (portal.trigger_elev == ElevationLevel::Rooftop) pz = 1.0f;
+                else if (portal.trigger_elev == ElevationLevel::Underground) pz = -1.0f;
+                SDL_FPoint pt = IsometricRenderer::world_to_screen(
+                    static_cast<float>(portal.trigger_pos.x),
+                    static_cast<float>(portal.trigger_pos.y),
+                    pz, origin_x, origin_y
+                );
+                float glow = 0.65f + 0.35f * std::sin(pulse * 2.5f);
+                SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(m_renderer, 255, 215, 70, static_cast<Uint8>(190 * glow));
+                SDL_FRect pillar{pt.x - 5.0f, pt.y - 34.0f, 10.0f, 34.0f};
+                SDL_RenderFillRect(m_renderer, &pillar);
+                SDL_SetRenderDrawColor(m_renderer, 0, 235, 255, 230);
+                SDL_FRect ring{pt.x - 10.0f, pt.y - 4.0f, 20.0f, 8.0f};
+                SDL_RenderRect(m_renderer, &ring);
+            }
+        }
+
         // D. 极寒暴风雪大气粒子特效（暴君出世时席卷达鲁基斯坦）
         if (StorylineSystem::current_act >= StoryAct::Act2_TyrantAwakening) {
             static std::vector<SDL_FPoint> snowflakes;
@@ -976,6 +1052,21 @@ private:
             std::string talk_prompt = ">>> [E] TALK TO: " + reg.get<ActorComponent>(nearby).name;
             FontRenderer::draw_text(m_renderer, talk_prompt, hud_x, y, 1.45f, {255, 220, 0, 255});
             y += 20.0f;
+        }
+
+        // 当前大世界区块与附近传送门提示
+        if (m_world) {
+            std::string sec_str = "[区块] " + m_world->active_sector().name();
+            FontRenderer::draw_text(m_renderer, sec_str, hud_x, y, 1.4f, {255, 210, 120, 255});
+            y += 18.0f;
+            if (reg.has<PositionComponent>(kalam)) {
+                const auto& kp = reg.get<PositionComponent>(kalam);
+                if (const auto* portal = m_world->find_nearby_portal(kp.coord, kp.elevation, 1)) {
+                    std::string p_str = ">>> [P] 传送门: " + portal->portal_name;
+                    FontRenderer::draw_text(m_renderer, p_str, hud_x, y, 1.4f, {0, 255, 220, 255});
+                    y += 18.0f;
+                }
+            }
         }
 
         // 当前高程与迷雾模式指示
@@ -1076,7 +1167,7 @@ private:
         // 操作指引面板
         FontRenderer::draw_text(m_renderer, "TACTICAL COMMANDS:", hud_x, y, 1.55f, {255, 255, 255, 255});
         y += 18.0f;
-        FontRenderer::draw_text(m_renderer, "[W,A,S,D] 3D MOVE | [G] SEWER STAIRS | [TAB] ELEV", hud_x, y, 1.35f, {180, 180, 180, 255});
+        FontRenderer::draw_text(m_renderer, "[W,A,S,D] MOVE | [G] SEWER | [P] PORTAL | [TAB] ELEV", hud_x, y, 1.35f, {180, 180, 180, 255});
         y += 15.0f;
         FontRenderer::draw_text(m_renderer, "[C] CRAFT | [M] MINE | [R] SQUAD COVER", hud_x, y, 1.35f, {255, 140, 0, 255});
         y += 15.0f;
@@ -1348,6 +1439,7 @@ private:
 
     // Phase 4 新增：炼金制作模态
     bool m_show_crafting_modal{false};
+    WorldManager* m_world{nullptr};
 };
 
 } // namespace Malazan

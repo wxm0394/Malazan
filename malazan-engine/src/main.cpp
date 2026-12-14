@@ -66,20 +66,18 @@ int main(int argc, char* argv[]) {
 
     std::cout << "========================================================================\n";
     std::cout << "  《玛拉赞落魄之书》：达鲁基斯坦 (Darujhistan) - 战术与沙盒引擎\n";
-    std::cout << "  Phase 4 完整架构: 地下墓穴 | 瓦斯云爆 | 无损存档 | 沃伦裂隙 | 莫兰斯炼金 | 小队协同\n";
+    std::cout << "  Phase 5 完整架构: 三区块无缝切图 | 原生中文 GUI (SDL3_ttf) | 无损存档 | 沃伦裂隙 | 小队协同\n";
     std::cout << "========================================================================\n\n";
 
     Registry reg;
-    DarujhistanMap city_map(20, 20);
+    WorldManager world = WorldManager::create_darujhistan_world();
+    DarujhistanMap& city_map = world.active_map();
 
     // 1. 数据驱动加载：法术库与角色配置
     auto spells = DataLoader::load_spells("assets/data/spells.json");
     require(!spells.empty() && spells.contains("shadowfire_tempest"), "spells.json 加载失败或缺少 shadowfire_tempest");
     std::cout << "  * 已注册复合术式: 【" << spells["shadowfire_tempest"].name << "】\n";
-
-    // 2. 地图拓扑生成
-    city_map.add_building({4, 4}, 6, 6, TileTerrain::SlateRooftop);
-    city_map.add_building({12, 4}, 5, 6, TileTerrain::FlatTerrace);
+    std::cout << "  * 已构建大世界三区块拓扑: " << world.active_sector().name() << " / 古墓 / 加德罗比丘陵\n";
 
     // 部署达鲁基斯坦蓝火路灯
     Entity gas_lamp = reg.create_entity();
@@ -124,6 +122,9 @@ int main(int argc, char* argv[]) {
     Entity tlan_warrior = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "tlan_imass_warrior", {10, 8}, ElevationLevel::Underground
     );
+    if (reg.has<PositionComponent>(tlan_warrior)) {
+        reg.get<PositionComponent>(tlan_warrior).sector = SectorId::DarujhistanCatacombs;
+    }
     if (reg.has<InventoryComponent>(tlan_warrior)) {
         reg.get<InventoryComponent>(tlan_warrior).equip(ItemFactory::create_tlan_flint_sword());
     }
@@ -154,7 +155,7 @@ int main(int argc, char* argv[]) {
         std::cout << "\n[视口启动] 正在唤醒 SDL3 战术图形视口窗口 (2.5D 等距立体高清 - Phase 4)...\n";
         GameViewport viewport(1440, 860);
         if (viewport.init()) {
-            viewport.run(reg, city_map, kalam, quick_ben, claw_agent);
+            viewport.run(reg, world, kalam, quick_ben, claw_agent);
             return 0;
         } else {
             std::cout << "[降级处理] SDL3 初始化视口失败，切换至终端纯逻辑演算模式。\n";
@@ -284,20 +285,48 @@ int main(int argc, char* argv[]) {
               << " | Tick=" << TurnSystem::global_tick_count
               << " | Backpack=" << reg.get<InventoryComponent>(kalam).backpack.size() << "\n";
 
-    // 8. Phase 3：多区块世界拓扑架构与传送锚点
-    std::cout << "\n--- [测试 8: 多区块大世界拓扑与传送网关 (WorldSector)] --- \n";
-    WorldSector phoenix_sector(
-        SectorId::PhoenixInnQuarter, "Phoenix Inn Quarter", "达鲁基斯坦繁华市街与青石瓦顶"
-    );
-    phoenix_sector.add_portal(SectorPortal{
-        .trigger_pos = {5, 5},
-        .trigger_elev = ElevationLevel::Street,
-        .dest_sector = SectorId::DarujhistanCatacombs,
-        .dest_pos = {5, 5},
-        .dest_elev = ElevationLevel::Underground,
-        .portal_name = "凤凰客栈下水道排水铁井"
-    });
-    require(phoenix_sector.get_portals().size() == 1, "区块传送锚点注册失败");
+    // 8. Phase 5：三区块无缝切图、小队随行迁移与跨区块存档还原校验
+    std::cout << "\n--- [测试 8: 多区块无缝切图与小队迁移 (WorldManager)] --- \n";
+    {
+        auto saved_kalam_pos = reg.get<PositionComponent>(kalam);
+        auto saved_qb_pos = reg.get<PositionComponent>(quick_ben);
+        std::vector<std::string> portal_logs;
+
+        // 8a. 凤凰客栈西区下水道口 (2,4) Street -> 达鲁基斯坦古墓 (2,4) Underground
+        reg.get<PositionComponent>(kalam).coord = {2, 4};
+        reg.get<PositionComponent>(kalam).elevation = ElevationLevel::Street;
+        bool to_catacombs = world.try_transition(kalam, reg, portal_logs, {quick_ben});
+        require(to_catacombs && world.active_sector_id() == SectorId::DarujhistanCatacombs, "切换至古墓区块失败");
+        require(reg.get<PositionComponent>(kalam).sector == SectorId::DarujhistanCatacombs, "卡拉姆区块标识未更新");
+        require(reg.get<PositionComponent>(kalam).elevation == ElevationLevel::Underground, "进入古墓后高程应为地下");
+        require(reg.get<PositionComponent>(quick_ben).sector == SectorId::DarujhistanCatacombs, "随行快班未同步迁移至古墓");
+
+        // 8b. 古墓地脉暗道 (16,10) Underground -> 加德罗比丘陵墓冢地底 (10,14) Underground
+        reg.get<PositionComponent>(kalam).coord = {16, 10};
+        bool to_barrow = world.try_transition(kalam, reg, portal_logs, {quick_ben});
+        require(to_barrow && world.active_sector_id() == SectorId::GadrobiHillsBarrow, "古墓切换至加德罗比丘陵失败");
+        require(reg.get<PositionComponent>(kalam).coord == Vec2i{10, 14}, "丘陵墓冢落点坐标不符");
+
+        // 8c. 跨区块存档/读档一致性验证
+        std::vector<std::string> sec_save_logs, sec_load_logs;
+        require(SaveLoadSystem::save_game("assets/saves/sector_save.json", reg, world.active_map(), kalam, sec_save_logs, &world), "跨区块存档失败");
+        world.set_active_sector(SectorId::PhoenixInnQuarter);
+        reg.get<PositionComponent>(kalam).sector = SectorId::PhoenixInnQuarter;
+        require(SaveLoadSystem::load_game("assets/saves/sector_save.json", reg, world.active_map(), kalam, sec_load_logs, &world), "跨区块读档失败");
+        require(world.active_sector_id() == SectorId::GadrobiHillsBarrow &&
+                reg.get<PositionComponent>(kalam).sector == SectorId::GadrobiHillsBarrow, "读档未恢复所在大世界区块");
+
+        // 8d. 丘陵地面 (2,10) Street -> 凤凰客栈北门 (18,2) Street
+        reg.get<PositionComponent>(kalam).coord = {2, 10};
+        reg.get<PositionComponent>(kalam).elevation = ElevationLevel::Street;
+        bool back_phoenix = world.try_transition(kalam, reg, portal_logs, {quick_ben});
+        require(back_phoenix && world.active_sector_id() == SectorId::PhoenixInnQuarter, "从丘陵返回凤凰客栈失败");
+        for (const auto& pl : portal_logs) std::cout << "  " << pl << "\n";
+
+        // 还原后续测试所需位置
+        reg.get<PositionComponent>(kalam) = saved_kalam_pos;
+        reg.get<PositionComponent>(quick_ben) = saved_qb_pos;
+    }
 
     // 9. Phase 4：莫兰斯军火炼金配方制造测试
     std::cout << "\n--- [测试 9: 莫兰斯军火炼金锻造与配方合成机制 (MoranthCraftingSystem)] --- \n";
