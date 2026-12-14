@@ -72,6 +72,8 @@ public:
                 out_logs.push_back("极度严寒的 Omtose Phellack 坚冰风暴正向达鲁基斯坦压来！");
                 out_logs.push_back("=================================================");
 
+                state.audio.current_bgm = BgmTrack::TyrantBossTheme;
+                state.audio.emit_sfx(SfxEvent::BossRoar);
                 spawn_jaghut_tyrant(reg, map, state);
             }
         }
@@ -122,6 +124,8 @@ public:
             }
 
             st.current_act = StoryAct::Victory;
+            state.audio.current_bgm = BgmTrack::DarujhistanNight;
+            state.audio.emit_sfx(SfxEvent::QuestComplete);
             out_logs.push_back("*************************************************");
             out_logs.push_back("【神迹封印】苍白的树木与古老石屋自石板下悍然破土！");
             out_logs.push_back("漆黑的树根如巨蟒般死死绞住了贾格特暴君的身躯！");
@@ -157,12 +161,16 @@ private:
             .speed = 900
         });
 
+        bool weakened = state.quests.raest_finnest_weakened;
         reg.emplace<JaghutTyrantComponent>(boss, JaghutTyrantComponent{
-            .is_empowered = true,
+            .is_empowered = !weakened,
             .omtose_blizzard_timer = 0.0f,
-            .frost_armor = 100,
+            .frost_armor = weakened ? 60 : 100,
             .aura_radius = 4,
-            .is_sealed_in_azath = false
+            .is_sealed_in_azath = false,
+            .phase = BossPhase::Phase1_FrostBastion,
+            .bulwark_cooldown = 0,
+            .phase3_rift_opened = false
         });
 
         reg.emplace<AIComponent>(boss, AIComponent{

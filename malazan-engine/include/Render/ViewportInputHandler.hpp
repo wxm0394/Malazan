@@ -20,6 +20,7 @@
 #include "Systems/MoranthCraftingSystem.hpp"
 #include "Systems/SquadTacticsSystem.hpp"
 #include "Story/StorylineSystem.hpp"
+#include "Story/SideQuestSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "Render/ViewportState.hpp"
 
@@ -166,6 +167,7 @@ public:
                     if (vp.world->try_transition(kalam, reg, p_logs, {quick_ben}, &state.screen_fx)) {
                         vp.view_elevation = reg.get<PositionComponent>(kalam).elevation;
                         vp.update_fov(reg, vp.world->active_map(), kalam);
+                        SideQuestSystem::on_sector_entered(vp.world->active_sector_id(), reg, state, kalam, p_logs);
                         action_took_turn = true;
                     }
                     for (const auto& l : p_logs) vp.add_log(l);
@@ -206,6 +208,11 @@ public:
                 break;
             }
 
+            case SDLK_V:
+                state.audio.muted = !state.audio.muted;
+                vp.add_log(state.audio.muted ? "[音频] 已静音 (Audio: MUTED)" : "[音频] 音效与 BGM 已开启 (Audio: ON)");
+                break;
+
             case SDLK_F:
                 vp.fog_enabled = !vp.fog_enabled;
                 vp.add_log(vp.fog_enabled
@@ -224,7 +231,9 @@ public:
                 if (!reg.has<PositionComponent>(kalam)) break;
                 auto& p_pos = reg.get<PositionComponent>(kalam);
                 std::vector<std::string> m_logs;
-                SquadTacticsSystem::deploy_mine(kalam, p_pos.coord, p_pos.elevation, reg, state, m_logs);
+                if (SquadTacticsSystem::deploy_mine(kalam, p_pos.coord, p_pos.elevation, reg, state, m_logs)) {
+                    state.audio.emit_sfx(SfxEvent::MineArm);
+                }
                 for (const auto& l : m_logs) vp.add_log(l);
                 action_took_turn = true;
                 break;
@@ -298,6 +307,7 @@ public:
                 };
                 auto& claw_pos = reg.get<PositionComponent>(claw);
                 std::vector<std::string> spell_logs;
+                state.audio.emit_sfx(SfxEvent::WarrenCast);
                 WarrenSystem::cast_multi_warren_spell(quick_ben, reg, state, "暗影灼热风暴", weave, claw_pos.coord, &spell_logs);
                 for (const auto& l : spell_logs) vp.add_log(l);
 
@@ -311,6 +321,7 @@ public:
 
             case SDLK_2: {
                 std::vector<std::string> b_logs;
+                state.audio.emit_sfx(SfxEvent::Explosion);
                 BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Burner, {10, 6}, reg, map, false, &b_logs);
                 for (const auto& l : b_logs) vp.add_log(l);
 
@@ -326,6 +337,7 @@ public:
             case SDLK_3: {
                 if (claw != NULL_ENTITY && reg.has<ActorComponent>(claw) && reg.get<ActorComponent>(claw).is_alive) {
                     std::vector<std::string> amb_logs;
+                    state.audio.emit_sfx(SfxEvent::SwordSlash);
                     RooftopTacticsSystem::execute_plunging_ambush(kalam, claw, reg, map, &amb_logs);
                     for (const auto& l : amb_logs) vp.add_log(l);
 
@@ -425,6 +437,10 @@ public:
             std::vector<std::string> story_logs;
             StorylineSystem::check_progression(reg, active_m, state, story_logs);
             for (const auto& l : story_logs) vp.add_log(l);
+
+            std::vector<std::string> quest_logs;
+            SideQuestSystem::update_quests(reg, state, kalam, quest_logs);
+            for (const auto& ql : quest_logs) vp.add_log(ql);
 
             std::vector<std::string> rift_logs;
             WarrenRiftSystem::update_rifts(reg, active_m, state, rift_logs);

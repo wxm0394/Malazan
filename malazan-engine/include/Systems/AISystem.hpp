@@ -1,23 +1,27 @@
 #pragma once
 #include "Core/ECS.hpp"
+#include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
 #include "Components/AIComponent.hpp"
+#include "Components/BossComponent.hpp"
 #include "Components/OtataralComponent.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "World/DarujhistanMap.hpp"
-#include "Core/WorldState.hpp"
 #include "Systems/DeckOfDragonsSystem.hpp"
 #include "Systems/PathfindingSystem.hpp"
 #include "Systems/OtataralSystem.hpp"
-#include <iostream>
+#include "Systems/WarrenRiftSystem.hpp"
+#include "Render/ScreenEffects.hpp"
+#include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <random>
 
 namespace Malazan {
 
 class AISystem {
 public:
-    // 执行所有 AI 实体的自主战术决策回合（基于 3D A* 空间寻路与感知状态机）
+    // 执行所有 AI 实体的自主战术决策回合（含 Boss 三阶段机制、敌人差异化技能与 3D A* 寻路）
     static void update_ai_turns(
         Registry& reg,
         DarujhistanMap& map,
@@ -25,7 +29,9 @@ public:
         Entity player_ent,
         std::vector<std::string>& out_logs
     ) {
-        if (!reg.has<PositionComponent>(player_ent) || !reg.has<ActorComponent>(player_ent)) return;
+        if (player_ent == NULL_ENTITY || !reg.has<PositionComponent>(player_ent) || !reg.has<ActorComponent>(player_ent)) {
+            return;
+        }
 
         auto& player_pos = reg.get<PositionComponent>(player_ent);
         auto& player_actor = reg.get<ActorComponent>(player_ent);
@@ -38,16 +44,42 @@ public:
             player_stealth_val = st.stealth_power * state.deck.active_card.stealth_mult;
         }
 
-        for (auto [ai_ent, ai_comp, actor, pos, energy] : 
+        // 先收集当前活跃 AI 实体，避免在 Boss 三阶段裂隙生成新实体时影响迭代
+        std::vector<Entity> ai_entities;
+        for (auto [ai_ent, ai_comp, actor, pos, energy] :
              reg.view<AIComponent, ActorComponent, PositionComponent, TurnEnergyComponent>()) {
-            
+            (void)ai_comp;
+            (void)energy;
             if (!actor.is_alive) continue;
-            if (actor.faction == player_actor.faction) continue; // 同阵营不攻击
+            if (actor.faction == player_actor.faction) continue;
+            if (pos.sector != player_pos.sector) continue; // 跨区块隔离
+            ai_entities.push_back(ai_ent);
+        }
 
-            // 1. 感知与警觉检定 (Perception Check)
+        for (Entity ai_ent : ai_entities) {
+            if (!reg.has<AIComponent>(ai_ent) || !reg.has<ActorComponent>(ai_ent) ||
+                !reg.has<PositionComponent>(ai_ent) || !reg.has<TurnEnergyComponent>(ai_ent)) {
+                continue;
+            }
+            auto& ai_comp = reg.get<AIComponent>(ai_ent);
+            auto& actor = reg.get<ActorComponent>(ai_ent);
+            auto& pos = reg.get<PositionComponent>(ai_ent);
+            auto& energy = reg.get<TurnEnergyComponent>(ai_ent);
+            if (!actor.is_alive) continue;
+
+            if (ai_comp.skill_cooldown > 0) {
+                ai_comp.skill_cooldown--;
+            }
+
+            // 0. 若是贾格特暴君 Boss，执行专属三阶段状态机与首领技能
+            if (reg.has<JaghutTyrantComponent>(ai_ent)) {
+                execute_boss_raest_turn(ai_ent, player_ent, reg, map, state, out_logs);
+                energy.consume(1000);
+                continue;
+            }
+
+            // 1. 感知与警觉检定
             int32_t dist_to_player = pos.coord.manhattan_dist(player_pos.coord);
-
-            // 视线检定：同一层级且在视距内，或高处俯视
             bool can_see_player = false;
             if (dist_to_player <= ai_comp.sight_range) {
                 if (pos.elevation == player_pos.elevation || pos.elevation == ElevationLevel::Rooftop) {
@@ -57,27 +89,28 @@ public:
                 }
             }
 
-            // 状态机流转
             if (can_see_player) {
                 ai_comp.state = AIBehaviorState::Combat;
                 ai_comp.target_interest_pos = player_pos.coord;
                 ai_comp.alert_meter = 100.0f;
             } else if (dist_to_player <= ai_comp.hearing_range && ai_comp.state == AIBehaviorState::Patrol) {
-                // 听到刺杀动静或爆炸声，进入怀疑调查状态
                 ai_comp.state = AIBehaviorState::Suspicious;
                 ai_comp.target_interest_pos = player_pos.coord;
             }
 
-            // 2. 行为执行 (结合 3D A* 避障与立体穿插)
+            // 2. 战斗态：优先尝试各阵营专属战术技能，再执行常规攻击或 3D A* 逼近
             if (ai_comp.state == AIBehaviorState::Combat) {
-                // 若已处于攻击射程内
+                if (try_faction_special_skill(ai_ent, player_ent, dist_to_player, reg, map, state, out_logs)) {
+                    energy.consume(1000);
+                    continue;
+                }
+
                 if (dist_to_player <= ai_comp.attack_range) {
                     execute_ai_attack(ai_ent, player_ent, reg, state, out_logs);
                     energy.consume(1000);
                     continue;
                 }
 
-                // 否则调用 3D A* 寻路避开建筑物死角与障碍，全速逼近
                 PathNode start{pos.coord, pos.elevation};
                 PathNode goal{player_pos.coord, player_pos.elevation};
                 auto path = PathfindingSystem::find_path(start, goal, map, pos.can_climb_roofs);
@@ -85,14 +118,13 @@ public:
                 if (path.size() >= 2) {
                     pos.coord = path[1].pos;
                     pos.elevation = path[1].elev;
-                    out_logs.push_back("[" + actor.name + "] 施展暗影步沿巷道绕行逼近 (" 
+                    out_logs.push_back("[" + actor.name + "] 施展暗影步沿巷道绕行逼近 ("
                                        + std::to_string(pos.coord.x) + "," + std::to_string(pos.coord.y) + ")");
                 }
                 energy.consume(1000);
 
             } else if (ai_comp.state == AIBehaviorState::Suspicious) {
                 if (pos.coord == ai_comp.target_interest_pos) {
-                    // 到达怀疑点无果，恢复巡逻
                     ai_comp.state = AIBehaviorState::Patrol;
                     ai_comp.alert_meter = 0.0f;
                 } else {
@@ -106,7 +138,6 @@ public:
                     energy.consume(1000);
                 }
             } else if (ai_comp.state == AIBehaviorState::Patrol) {
-                // 沿巡逻路标移动
                 if (!ai_comp.patrol_waypoints.empty()) {
                     Vec2i target_wp = ai_comp.patrol_waypoints[ai_comp.current_waypoint_idx];
                     if (pos.coord == target_wp) {
@@ -127,6 +158,190 @@ public:
     }
 
 private:
+    // ========================================================================
+    // Boss 雷斯特 (Raest) 三阶段状态机与首领技能
+    // ========================================================================
+    static void execute_boss_raest_turn(
+        Entity boss_ent,
+        Entity player_ent,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        auto& boss_actor = reg.get<ActorComponent>(boss_ent);
+        auto& boss_pos = reg.get<PositionComponent>(boss_ent);
+        auto& tyrant = reg.get<JaghutTyrantComponent>(boss_ent);
+        auto& player_pos = reg.get<PositionComponent>(player_ent);
+        auto& player_actor = reg.get<ActorComponent>(player_ent);
+
+        if (tyrant.is_sealed_in_azath) return;
+
+        // 1. 阶段跃迁判定 (Phase1 -> Phase2 -> Phase3)
+        BossPhase target_phase = BossPhase::Phase1_FrostBastion;
+        float hp_ratio = static_cast<float>(boss_actor.hp) / static_cast<float>(std::max(1, boss_actor.max_hp));
+        if (tyrant.frost_armor <= 0 || hp_ratio <= 0.30f) {
+            target_phase = BossPhase::Phase3_DesperateUnleashing;
+        } else if (tyrant.frost_armor <= 50 || hp_ratio <= 0.60f) {
+            target_phase = BossPhase::Phase2_OmtoseTempest;
+        }
+
+        if (static_cast<uint8_t>(target_phase) > static_cast<uint8_t>(tyrant.phase)) {
+            tyrant.phase = target_phase;
+            ScreenEffects::add_trauma(state.screen_fx, 0.65f);
+            state.audio.emit_sfx(SfxEvent::BossRoar);
+            if (target_phase == BossPhase::Phase2_OmtoseTempest) {
+                out_logs.push_back("=================================================================");
+                out_logs.push_back("【BOSS 阶段二：太古暴风雪 (Omtose Tempest)】");
+                out_logs.push_back("雷斯特双目燃起幽蓝极寒，Omtose Phellack 暴风雪席卷全街区！");
+                out_logs.push_back("=================================================================");
+            } else if (target_phase == BossPhase::Phase3_DesperateUnleashing) {
+                out_logs.push_back("=================================================================");
+                out_logs.push_back("【BOSS 阶段三：绝境释放 (Desperate Unleashing)】");
+                out_logs.push_back("失去冰甲庇护的暴君彻底狂暴，撕裂空间帷幕并引动阿扎斯地脉！");
+                out_logs.push_back("=================================================================");
+                if (!tyrant.phase3_rift_opened) {
+                    tyrant.phase3_rift_opened = true;
+                    WarrenRiftSystem::open_rift(boss_pos.coord, boss_pos.elevation, RiftType::ChaosDistortion, state, out_logs);
+                }
+            }
+        }
+
+        if (tyrant.bulwark_cooldown > 0) tyrant.bulwark_cooldown--;
+        if (tyrant.omtose_blizzard_timer > 0.0f) tyrant.omtose_blizzard_timer = std::max(0.0f, tyrant.omtose_blizzard_timer - 1.0f);
+
+        int32_t dist = boss_pos.coord.manhattan_dist(player_pos.coord);
+
+        // 2. 按当前阶段施放首领技能
+        if (tyrant.phase == BossPhase::Phase1_FrostBastion) {
+            if (tyrant.is_empowered && tyrant.bulwark_cooldown == 0 && tyrant.frost_armor < 100) {
+                tyrant.frost_armor = std::min(100, tyrant.frost_armor + 15);
+                tyrant.bulwark_cooldown = 3;
+                state.audio.emit_sfx(SfxEvent::WarrenCast);
+                out_logs.push_back(">>> [BOSS 技能·坚冰壁垒] 雷斯特抽取精力果寒流，修复 +15 点坚冰护甲！(当前: "
+                                   + std::to_string(tyrant.frost_armor) + ")");
+                return;
+            }
+            if (dist <= 4) {
+                player_actor.take_damage(32, DamageType::WarrenFire);
+                ScreenEffects::trigger_blood_flash(state.screen_fx, 0.45f);
+                state.audio.emit_sfx(SfxEvent::WarrenCast);
+                out_logs.push_back(">>> [BOSS 技能·寒霜长矛] 雷斯特掷出冰晶长矛刺中 [" + player_actor.name
+                                   + "]！造成 32 点极寒穿刺伤害！(HP: " + std::to_string(player_actor.hp) + ")");
+                return;
+            }
+        } else if (tyrant.phase == BossPhase::Phase2_OmtoseTempest) {
+            if (tyrant.omtose_blizzard_timer <= 0.0f && dist <= tyrant.aura_radius) {
+                tyrant.omtose_blizzard_timer = 2.0f;
+                ScreenEffects::add_trauma(state.screen_fx, 0.5f);
+                ScreenEffects::trigger_blood_flash(state.screen_fx, 0.55f);
+                state.audio.emit_sfx(SfxEvent::BossRoar);
+                out_logs.push_back(">>> [BOSS 技能·太古暴风雪] Omtose Phellack 极寒冲击席卷半径 "
+                                   + std::to_string(tyrant.aura_radius) + " 格！");
+                for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
+                    if (!act.is_alive || ent == boss_ent || pos.sector != boss_pos.sector) continue;
+                    if (pos.coord.manhattan_dist(boss_pos.coord) <= tyrant.aura_radius) {
+                        act.take_damage(28, DamageType::WarrenFire);
+                        if (reg.has<TurnEnergyComponent>(ent)) {
+                            reg.get<TurnEnergyComponent>(ent).energy -= 250;
+                        }
+                        out_logs.push_back("    * [" + act.name + "] 遭极寒冻结：-28 HP，行动能量 -250！");
+                    }
+                }
+                return;
+            }
+        } else {
+            // Phase 3: 暴君灵魂震慑
+            if (dist <= 4) {
+                player_actor.take_damage(48, DamageType::ChaosDisruption);
+                state.warren.azath_house_alertness = std::min(100.0f, state.warren.azath_house_alertness + 12.0f);
+                ScreenEffects::add_trauma(state.screen_fx, 0.6f);
+                ScreenEffects::trigger_blood_flash(state.screen_fx, 0.7f);
+                state.audio.emit_sfx(SfxEvent::BossRoar);
+                out_logs.push_back(">>> [BOSS 技能·暴君灵魂震慑] 雷斯特引爆太古精神冲击！[" + player_actor.name
+                                   + "] 承受 48 点混沌真伤，阿扎斯警觉度飙升 +12%！");
+                return;
+            }
+        }
+
+        // 3. 距离过远则向玩家推进
+        PathNode start{boss_pos.coord, boss_pos.elevation};
+        PathNode goal{player_pos.coord, player_pos.elevation};
+        auto path = PathfindingSystem::find_path(start, goal, map, false);
+        if (path.size() >= 2) {
+            boss_pos.coord = path[1].pos;
+            out_logs.push_back("[" + boss_actor.name + "] 踏碎青石板大步逼近 ("
+                               + std::to_string(boss_pos.coord.x) + "," + std::to_string(boss_pos.coord.y) + ")");
+        }
+    }
+
+    // ========================================================================
+    // 普通/精英敌人差异化战术技能
+    // ========================================================================
+    static bool try_faction_special_skill(
+        Entity ai_ent,
+        Entity player_ent,
+        int32_t dist_to_player,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        auto& ai_comp = reg.get<AIComponent>(ai_ent);
+        auto& actor = reg.get<ActorComponent>(ai_ent);
+        auto& pos = reg.get<PositionComponent>(ai_ent);
+        auto& player_pos = reg.get<PositionComponent>(player_ent);
+        auto& player_actor = reg.get<ActorComponent>(player_ent);
+
+        if (ai_comp.skill_cooldown > 0) return false;
+
+        // 1. 帝国爪牙：血量低于 50% 触发【暗影烟雾闪避】
+        if (actor.faction == Faction::ImperialClaw && actor.hp * 2 < actor.max_hp) {
+            actor.hp = std::min(actor.max_hp, actor.hp + 15);
+            ai_comp.skill_cooldown = 3;
+            if (reg.has<StealthComponent>(ai_ent)) {
+                reg.get<StealthComponent>(ai_ent).in_stealth = true;
+            }
+            state.audio.emit_sfx(SfxEvent::WarrenCast);
+            out_logs.push_back(">>> [AI 技能·暗影烟雾闪避] [" + actor.name + "] 掷出暗影烟雾弹，隐入阴影并包扎恢复 +15 HP！");
+            return true;
+        }
+
+        // 2. 泰兰·伊玛斯：中距离 (2~4 格) 触发【提兰化尘步】闪现贴脸斩击
+        if (actor.faction == Faction::TlanImass && dist_to_player >= 2 && dist_to_player <= 4) {
+            const Vec2i dirs[] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (const auto& d : dirs) {
+                Vec2i cand = player_pos.coord + d;
+                if (map.in_bounds(cand) && !map.get_cell(cand, player_pos.elevation).blocks_movement) {
+                    pos.coord = cand;
+                    pos.elevation = player_pos.elevation;
+                    break;
+                }
+            }
+            player_actor.take_damage(36, DamageType::PhysicalSlash);
+            ai_comp.skill_cooldown = 3;
+            ScreenEffects::add_trauma(state.screen_fx, 0.35f);
+            state.audio.emit_sfx(SfxEvent::SwordSlash);
+            out_logs.push_back(">>> [AI 技能·提兰化尘步] [" + actor.name + "] 化作旋风骨尘瞬移贴脸，燧石巨剑重劈 ["
+                               + player_actor.name + "]！(-36 HP)");
+            return true;
+        }
+
+        // 3. 混沌裂隙恶魔：近距离 (<=2 格) 触发【虚空脉冲】拉高空间应力
+        if (actor.faction == Faction::ChaosVoidDemons && dist_to_player <= 2) {
+            player_actor.take_damage(24, DamageType::ChaosDisruption);
+            state.rifts.local_planar_stress += 18.0f;
+            ai_comp.skill_cooldown = 3;
+            ScreenEffects::trigger_distortion_wave(state.screen_fx, 0.5f);
+            state.audio.emit_sfx(SfxEvent::WarrenCast);
+            out_logs.push_back(">>> [AI 技能·虚空脉冲] [" + actor.name + "] 释放紫黑空间震荡！["
+                               + player_actor.name + "] 承受 24 点混沌伤害，局部空间应力 +18！");
+            return true;
+        }
+
+        return false;
+    }
+
     static void execute_ai_attack(
         Entity attacker,
         Entity target,
@@ -140,7 +355,6 @@ private:
 
         int32_t dmg = atk_comp.attack_power;
 
-        // 奥塔拉尔力场对暗影法术附魔攻击的压制检定
         float intensity = 0.0f;
         auto& target_pos = reg.get<PositionComponent>(target);
         if (OtataralSystem::is_suppressed_at(target_pos.coord, target_pos.elevation, reg, &intensity)) {
@@ -148,7 +362,6 @@ private:
             out_logs.push_back("【奥塔拉尔压制!】目标的生锈死域弱化了 [" + atk_actor.name + "] 的暗影淬毒效果!");
         }
 
-        // 奥彭命运判定 (Oponn Gamble)
         if (state.deck.active_card.oponn_gamble_chance > 0.0f) {
             std::uniform_real_distribution<float> d(0.0f, 1.0f);
             if (d(state.ai_rng) < state.deck.active_card.oponn_gamble_chance) {
@@ -158,7 +371,9 @@ private:
         }
 
         vic_actor.take_damage(dmg, DamageType::PhysicalPierce);
-        out_logs.push_back(">>> [" + atk_actor.name + "] 投射淬毒暗影刃，刺伤 [" 
+        ScreenEffects::trigger_blood_flash(state.screen_fx, 0.35f);
+        state.audio.emit_sfx(SfxEvent::SwordSlash);
+        out_logs.push_back(">>> [" + atk_actor.name + "] 投射淬毒暗影刃，刺伤 ["
                            + vic_actor.name + "]！造成 " + std::to_string(dmg) + " 点伤害！");
     }
 };

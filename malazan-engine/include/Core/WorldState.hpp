@@ -26,15 +26,80 @@ struct StorylineState {
 };
 
 // ============================================================================
-// 2. 龙之塔罗牌状态 (DeckState)
+// 2. 跨区块支线任务与动态事件状态 (SideQuestState)
+// ============================================================================
+enum class QuestStatus : uint8_t {
+    Locked,
+    Active,
+    Completed
+};
+
+enum class SideQuestId : uint8_t {
+    CatacombGasSabotage, // 古墓蓝火暗管排查（达鲁基斯坦古墓）
+    BarrowFinnestEcho,   // 加德罗比丘陵·精力果共鸣（削弱暴君雷斯特冰甲）
+    MoonSpawnWhisper     // 漂浮城暗影契约（凤凰客栈雷克支线）
+};
+
+struct SideQuestRecord {
+    SideQuestId id{SideQuestId::CatacombGasSabotage};
+    std::string title;
+    std::string objective;
+    SectorId target_sector{SectorId::PhoenixInnQuarter};
+    QuestStatus status{QuestStatus::Locked};
+    int32_t progress{0};
+    int32_t required{1};
+};
+
+struct SideQuestState {
+    std::vector<SideQuestRecord> quests = default_quests();
+    bool catacombs_entered{false};
+    bool barrow_entered{false};
+    bool barrow_ambush_spawned{false};
+    bool raest_finnest_weakened{false};
+
+    static std::vector<SideQuestRecord> default_quests() {
+        return {
+            {
+                .id = SideQuestId::CatacombGasSabotage,
+                .title = "古墓蓝火暗管排查",
+                .objective = "深入达鲁基斯坦古墓 (10, 10) 排查高压蓝火煤气暗管泄漏",
+                .target_sector = SectorId::DarujhistanCatacombs,
+                .status = QuestStatus::Locked,
+                .progress = 0,
+                .required = 1
+            },
+            {
+                .id = SideQuestId::BarrowFinnestEcho,
+                .title = "加德罗比丘陵·精力果共鸣",
+                .objective = "探索加德罗比丘陵墓冢祭坛 (10, 10) 干扰雷斯特精力果地脉共鸣",
+                .target_sector = SectorId::GadrobiHillsBarrow,
+                .status = QuestStatus::Locked,
+                .progress = 0,
+                .required = 1
+            },
+            {
+                .id = SideQuestId::MoonSpawnWhisper,
+                .title = "漂浮城暗影契约",
+                .objective = "在凤凰客栈屋顶面见阿诺曼德·雷克并清剿至少 1 名帝国爪牙或虚空恶魔",
+                .target_sector = SectorId::PhoenixInnQuarter,
+                .status = QuestStatus::Locked,
+                .progress = 0,
+                .required = 1
+            }
+        };
+    }
+};
+
+// ============================================================================
+// 3. 龙之塔罗牌状态 (DeckState)
 // ============================================================================
 enum class DeckHouse : uint8_t {
-    HighHouseDark,   // 高阶暗之殿 (Rake, Mother Dark)
-    HighHouseShadow, // 高阶暗影之殿 (Shadowthrone, Cotillion)
-    HighHouseDeath,  // 高阶死亡之殿 (Hood)
-    HighHouseLife,   // 高阶生命之殿 (Burn, Queen of Life)
-    HouseOfChains,   // 锁链之殿 (Crippled God)
-    UnalignedOponn   // 无派系·双子运神奥彭 (The Spinner & The Push)
+    HighHouseDark,
+    HighHouseShadow,
+    HighHouseDeath,
+    HighHouseLife,
+    HouseOfChains,
+    UnalignedOponn
 };
 
 struct TarotCard {
@@ -128,27 +193,27 @@ struct DeckState {
 };
 
 // ============================================================================
-// 3. 回合与时间片状态 (TurnState)
+// 4. 回合与时间片状态 (TurnState)
 // ============================================================================
 struct TurnState {
     uint64_t global_tick_count{0};
 };
 
 // ============================================================================
-// 4. 沃伦与地脉状态 (WarrenState)
+// 5. 沃伦与地脉状态 (WarrenState)
 // ============================================================================
 struct WarrenState {
-    float azath_house_alertness{0.0f}; // 达鲁基斯坦地底阿扎斯之屋沉睡/苏醒指数 (0~100)
+    float azath_house_alertness{0.0f};
     std::mt19937 rng{42};
 };
 
 // ============================================================================
-// 5. 沃伦维度裂隙状态 (WarrenRiftState)
+// 6. 沃伦维度裂隙状态 (WarrenRiftState)
 // ============================================================================
 enum class RiftType : uint8_t {
-    ChaosDistortion,   // 混沌裂隙：空间引力撕裂，扭曲现实，释放深渊恶魔
-    KuraldGalainDark,  // 库拉尔德·加兰太古纯暗：漆黑如夜，压制非暗夜阵营视野与心智
-    TellannElderFire   // 提兰太古荒火：金色烈焰翻涌，引燃地脉蓝火煤气，重塑不朽白骨
+    ChaosDistortion,
+    KuraldGalainDark,
+    TellannElderFire
 };
 
 using WarrenRiftType = RiftType;
@@ -171,7 +236,7 @@ struct WarrenRiftState {
 };
 
 // ============================================================================
-// 6. 小队工兵地雷状态 (SquadTacticsState)
+// 7. 小队工兵地雷状态 (SquadTacticsState)
 // ============================================================================
 struct SapperMine {
     Vec2i pos{0, 0};
@@ -189,7 +254,7 @@ struct SquadTacticsState {
 };
 
 // ============================================================================
-// 7. 环境灾害状态 (HazardState)
+// 8. 环境灾害状态 (HazardState)
 // ============================================================================
 struct GasCloud {
     Vec2i pos{0, 0};
@@ -203,7 +268,7 @@ struct HazardState {
 };
 
 // ============================================================================
-// 8. 视口屏幕特效状态 (ScreenEffectsState)
+// 9. 视口屏幕特效状态 (ScreenEffectsState)
 // ============================================================================
 struct ScreenEffectsState {
     float trauma{0.0f};
@@ -212,17 +277,55 @@ struct ScreenEffectsState {
 };
 
 // ============================================================================
-// 9. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
+// 10. 音效与 BGM 状态 (AudioState)
+// ============================================================================
+enum class BgmTrack : uint8_t {
+    None,
+    DarujhistanNight,
+    CatacombDepths,
+    BarrowOmen,
+    TyrantBossTheme
+};
+
+enum class SfxEvent : uint8_t {
+    Footstep,
+    SwordSlash,
+    WarrenCast,
+    Explosion,
+    PortalShift,
+    QuestComplete,
+    BossRoar,
+    MineArm,
+    UiClick
+};
+
+struct AudioState {
+    BgmTrack current_bgm{BgmTrack::DarujhistanNight};
+    bool muted{false};
+    float master_volume{0.65f};
+    std::vector<SfxEvent> pending_sfx;
+    uint64_t total_sfx_triggered{0};
+
+    void emit_sfx(SfxEvent ev) {
+        pending_sfx.push_back(ev);
+        total_sfx_triggered++;
+    }
+};
+
+// ============================================================================
+// 11. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
 // ============================================================================
 struct WorldState {
     TurnState turn;
     StorylineState storyline;
+    SideQuestState quests;
     DeckState deck;
     WarrenState warren;
     WarrenRiftState rifts;
     SquadTacticsState squad;
     HazardState hazards;
     ScreenEffectsState screen_fx;
+    AudioState audio;
     std::mt19937 ai_rng{999};
 
     void reset() {
