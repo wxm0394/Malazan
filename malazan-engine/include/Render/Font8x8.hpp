@@ -1,18 +1,30 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <string>
 #include <string_view>
 #include <cstdint>
 
 namespace Malazan {
 
-// 内置极简 5x7 / 8x8 点阵字体渲染器（完全零外部字体文件依赖，开箱即用）
+// UTF-8 安全按字节上限截断，避免切破多字节中文字符导致乱码
+inline std::string utf8_truncate(std::string_view text, size_t max_bytes) {
+    if (text.size() <= max_bytes) {
+        return std::string(text);
+    }
+    size_t len = max_bytes;
+    // 回退跳过 UTF-8 续字节 (10xxxxxx)
+    while (len > 0 && (static_cast<unsigned char>(text[len]) & 0xC0) == 0x80) {
+        --len;
+    }
+    return std::string(text.substr(0, len));
+}
+
+// 内置完整 8x8 ASCII 点阵字体渲染器（支持全套可打印 ASCII 32~126 + UTF-8 安全解码与中文标点映射）
 class FontRenderer {
 public:
-    // 渲染单字符
     static void draw_char(SDL_Renderer* renderer, char c, float x, float y, float scale, SDL_Color color) {
         SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-        
-        // 简易 ASCII 字符点阵掩码表（32 ~ 126）
+
         uint8_t glyph[8] = {0};
         get_glyph_data(c, glyph);
 
@@ -27,11 +39,86 @@ public:
         }
     }
 
-    // 渲染字符串
+    // 将 UTF-8 字符串转换为可在 8x8 ASCII 字体中紧凑清晰显示的文本
+    static std::string normalize_for_bitmap(std::string_view text) {
+        std::string out;
+        out.reserve(text.size());
+        bool last_was_space = false;
+
+        auto push_ascii = [&](char ch) {
+            if (ch == ' ') {
+                if (!out.empty() && !last_was_space) {
+                    out.push_back(' ');
+                    last_was_space = true;
+                }
+            } else {
+                out.push_back(ch);
+                last_was_space = false;
+            }
+        };
+
+        for (size_t i = 0; i < text.size(); ) {
+            unsigned char b = static_cast<unsigned char>(text[i]);
+            if (b < 0x80) {
+                push_ascii(static_cast<char>(b));
+                ++i;
+                continue;
+            }
+
+            // 解码多字节 UTF-8 码点
+            uint32_t cp = 0;
+            size_t seq_len = 1;
+            if ((b & 0xE0) == 0xC0 && i + 1 < text.size()) {
+                cp = ((b & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
+                seq_len = 2;
+            } else if ((b & 0xF0) == 0xE0 && i + 2 < text.size()) {
+                cp = ((b & 0x0F) << 12) |
+                     ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
+                     (static_cast<unsigned char>(text[i + 2]) & 0x3F);
+                seq_len = 3;
+            } else if ((b & 0xF8) == 0xF0 && i + 3 < text.size()) {
+                cp = ((b & 0x07) << 18) |
+                     ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
+                     ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) |
+                     (static_cast<unsigned char>(text[i + 3]) & 0x3F);
+                seq_len = 4;
+            }
+            i += seq_len;
+
+            // 常见全角中文标点映射到 ASCII，避免丢失结构分隔符
+            switch (cp) {
+                case 0x3010: push_ascii('['); break; // 【
+                case 0x3011: push_ascii(']'); break; // 】
+                case 0xFF08: push_ascii('('); break; // （
+                case 0xFF09: push_ascii(')'); break; // ）
+                case 0xFF1A: push_ascii(':'); break; // ：
+                case 0xFF0C: push_ascii(','); break; // ，
+                case 0x3002: push_ascii('.'); break; // 。
+                case 0xFF01: push_ascii('!'); break; // ！
+                case 0xFF1F: push_ascii('?'); break; // ？
+                case 0x00B7: push_ascii('.'); break; // ·
+                case 0x2014: push_ascii('-'); break; // —
+                case 0x201C: case 0x201D: push_ascii('"'); break; // “ ”
+                case 0x3000: push_ascii(' '); break; // 全角空格
+                default:
+                    // 非 ASCII 汉字不占据 3x 空白，保持紧凑对齐（完整 UTF-8 日志同步输出到终端）
+                    push_ascii(' ');
+                    break;
+            }
+        }
+
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        if (out.empty() && !text.empty()) {
+            return "[LOG - SEE CONSOLE]";
+        }
+        return out;
+    }
+
     static void draw_text(SDL_Renderer* renderer, std::string_view text, float x, float y, float scale, SDL_Color color) {
+        std::string normalized = normalize_for_bitmap(text);
         float cur_x = x;
         float cur_y = y;
-        for (char c : text) {
+        for (char c : normalized) {
             if (c == '\n') {
                 cur_x = x;
                 cur_y += 10.0f * scale;
@@ -44,7 +131,6 @@ public:
 
 private:
     static void get_glyph_data(char c, uint8_t glyph[8]) {
-        // 常用符号与字母的点阵硬编码定义
         switch (c) {
             case 'A': case 'a': glyph[0]=0x18; glyph[1]=0x24; glyph[2]=0x42; glyph[3]=0x7E; glyph[4]=0x42; glyph[5]=0x42; glyph[6]=0x42; break;
             case 'B': case 'b': glyph[0]=0x7C; glyph[1]=0x42; glyph[2]=0x42; glyph[3]=0x7C; glyph[4]=0x42; glyph[5]=0x42; glyph[6]=0x7C; break;
@@ -82,12 +168,29 @@ private:
             case '7': glyph[0]=0x7E; glyph[1]=0x02; glyph[2]=0x04; glyph[3]=0x08; glyph[4]=0x10; glyph[5]=0x10; glyph[6]=0x10; break;
             case '8': glyph[0]=0x3C; glyph[1]=0x42; glyph[2]=0x42; glyph[3]=0x3C; glyph[4]=0x42; glyph[5]=0x42; glyph[6]=0x3C; break;
             case '9': glyph[0]=0x3C; glyph[1]=0x42; glyph[2]=0x42; glyph[3]=0x3E; glyph[4]=0x02; glyph[5]=0x02; glyph[6]=0x3C; break;
+            case '.': glyph[5]=0x18; glyph[6]=0x18; break;
+            case ',': glyph[5]=0x18; glyph[6]=0x18; glyph[7]=0x30; break;
+            case '!': glyph[0]=0x18; glyph[1]=0x18; glyph[2]=0x18; glyph[3]=0x18; glyph[4]=0x18; glyph[6]=0x18; break;
+            case '?': glyph[0]=0x3C; glyph[1]=0x42; glyph[2]=0x04; glyph[3]=0x18; glyph[4]=0x18; glyph[6]=0x18; break;
+            case '(': glyph[0]=0x0C; glyph[1]=0x18; glyph[2]=0x30; glyph[3]=0x30; glyph[4]=0x30; glyph[5]=0x18; glyph[6]=0x0C; break;
+            case ')': glyph[0]=0x30; glyph[1]=0x18; glyph[2]=0x0C; glyph[3]=0x0C; glyph[4]=0x0C; glyph[5]=0x18; glyph[6]=0x30; break;
+            case '|': glyph[0]=0x18; glyph[1]=0x18; glyph[2]=0x18; glyph[3]=0x18; glyph[4]=0x18; glyph[5]=0x18; glyph[6]=0x18; break;
+            case '=': glyph[2]=0x7E; glyph[4]=0x7E; break;
+            case '_': glyph[6]=0x7E; break;
+            case '\'': glyph[0]=0x18; glyph[1]=0x18; glyph[2]=0x30; break;
+            case '"': glyph[0]=0x66; glyph[1]=0x66; glyph[2]=0x66; break;
+            case ';': glyph[2]=0x18; glyph[5]=0x18; glyph[6]=0x30; break;
+            case '<': glyph[1]=0x04; glyph[2]=0x08; glyph[3]=0x10; glyph[4]=0x20; glyph[5]=0x10; glyph[6]=0x08; glyph[7]=0x04; break;
+            case '*': glyph[1]=0x42; glyph[2]=0x24; glyph[3]=0x7E; glyph[4]=0x24; glyph[5]=0x42; break;
+            case '#': glyph[1]=0x24; glyph[2]=0x7E; glyph[3]=0x24; glyph[4]=0x7E; glyph[5]=0x24; break;
+            case '&': glyph[0]=0x38; glyph[1]=0x44; glyph[2]=0x38; glyph[3]=0x4C; glyph[4]=0x44; glyph[5]=0x48; glyph[6]=0x36; break;
             case ':': glyph[2]=0x18; glyph[4]=0x18; break;
             case '-': glyph[3]=0x7E; break;
             case '+': glyph[1]=0x18; glyph[2]=0x18; glyph[3]=0x7E; glyph[4]=0x18; glyph[5]=0x18; break;
             case '[': glyph[0]=0x3C; glyph[1]=0x20; glyph[2]=0x20; glyph[3]=0x20; glyph[4]=0x20; glyph[5]=0x20; glyph[6]=0x3C; break;
             case ']': glyph[0]=0x3C; glyph[1]=0x04; glyph[2]=0x04; glyph[3]=0x04; glyph[4]=0x04; glyph[5]=0x04; glyph[6]=0x3C; break;
             case '/': glyph[1]=0x02; glyph[2]=0x04; glyph[3]=0x08; glyph[4]=0x10; glyph[5]=0x20; glyph[6]=0x40; break;
+            case '\\': glyph[1]=0x40; glyph[2]=0x20; glyph[3]=0x10; glyph[4]=0x08; glyph[5]=0x04; glyph[6]=0x02; break;
             case '%': glyph[0]=0x62; glyph[1]=0x64; glyph[2]=0x08; glyph[3]=0x10; glyph[4]=0x20; glyph[5]=0x4C; glyph[6]=0x46; break;
             case '>': glyph[1]=0x40; glyph[2]=0x20; glyph[3]=0x10; glyph[4]=0x08; glyph[5]=0x10; glyph[6]=0x20; glyph[7]=0x40; break;
             case ' ': default: break;

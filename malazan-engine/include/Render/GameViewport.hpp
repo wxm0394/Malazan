@@ -39,6 +39,7 @@
 #include <deque>
 #include <cmath>
 #include <algorithm>
+#include <iostream>
 
 namespace Malazan {
 
@@ -97,6 +98,7 @@ public:
     }
 
     void add_log(const std::string& msg) {
+        std::cout << msg << "\n";
         m_logs.push_back(msg);
         if (m_logs.size() > 14) {
             m_logs.pop_front();
@@ -1149,7 +1151,7 @@ private:
             std::string item_str = "[" + std::to_string(i + 1) + "] " + item.name + " (x" + std::to_string(item.charges) + ")";
             FontRenderer::draw_text(m_renderer, item_str, px + 10.0f, py, 1.4f, {220, 220, 220, 255});
             py += 18.0f;
-            FontRenderer::draw_text(m_renderer, "    " + item.description.substr(0, 50) + "...", px + 10.0f, py, 1.15f, {150, 150, 150, 255});
+            FontRenderer::draw_text(m_renderer, "    " + utf8_truncate(item.description, 50) + "...", px + 10.0f, py, 1.15f, {150, 150, 150, 255});
             py += 24.0f;
         }
 

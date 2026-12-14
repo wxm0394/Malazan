@@ -25,12 +25,36 @@
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/MoranthCraftingSystem.hpp"
 #include "Systems/SquadTacticsSystem.hpp"
+#ifndef MALAZAN_HEADLESS_ONLY
 #include "Render/GameViewport.hpp"
+#endif
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
+#include <string_view>
 
 using namespace Malazan;
+
+namespace {
+
+std::string safe_utf8_preview(std::string_view text, size_t max_bytes) {
+    if (text.size() <= max_bytes) return std::string(text);
+    size_t len = max_bytes;
+    while (len > 0 && (static_cast<unsigned char>(text[len]) & 0xC0) == 0x80) {
+        --len;
+    }
+    return std::string(text.substr(0, len));
+}
+
+void require(bool cond, const std::string& msg) {
+    if (!cond) {
+        std::cerr << "[FAIL] 断言失败: " << msg << "\n";
+        std::exit(1);
+    }
+}
+
+} // namespace
 
 int main(int argc, char* argv[]) {
     bool headless = false;
@@ -42,7 +66,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "========================================================================\n";
     std::cout << "  《玛拉赞落魄之书》：达鲁基斯坦 (Darujhistan) - 战术与沙盒引擎\n";
-    std::cout << "  Phase 3 三层立体架构: 地下古老墓穴 | 瓦斯云爆灾害 | 状态持久化 | 泰兰·伊玛斯\n";
+    std::cout << "  Phase 4 完整架构: 地下墓穴 | 瓦斯云爆 | 无损存档 | 沃伦裂隙 | 莫兰斯炼金 | 小队协同\n";
     std::cout << "========================================================================\n\n";
 
     Registry reg;
@@ -50,12 +74,11 @@ int main(int argc, char* argv[]) {
 
     // 1. 数据驱动加载：法术库与角色配置
     auto spells = DataLoader::load_spells("assets/data/spells.json");
+    require(!spells.empty() && spells.contains("shadowfire_tempest"), "spells.json 加载失败或缺少 shadowfire_tempest");
     std::cout << "  * 已注册复合术式: 【" << spells["shadowfire_tempest"].name << "】\n";
 
     // 2. 地图拓扑生成
-    // 凤凰客栈 (Phoenix Inn) 建筑群：占据 (4,4) 到 (9,9)
     city_map.add_building({4, 4}, 6, 6, TileTerrain::SlateRooftop);
-    // 对街的富商宅邸：占据 (12, 4) 到 (16, 9)
     city_map.add_building({12, 4}, 5, 6, TileTerrain::FlatTerrace);
 
     // 部署达鲁基斯坦蓝火路灯
@@ -72,7 +95,7 @@ int main(int argc, char* argv[]) {
     // 部署地下墓穴高压易爆瓦斯气云 (HazardSystem)
     HazardSystem::spawn_gas_leak({10, 10}, ElevationLevel::Underground, 85.0f);
 
-    // 3. 数据驱动实体生成 (从 JSON 实例化角色并挂载专属装备库)
+    // 3. 数据驱动实体生成
     Entity kalam = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "kalam_mekhar", {6, 6}, ElevationLevel::Rooftop
     );
@@ -105,11 +128,11 @@ int main(int argc, char* argv[]) {
         reg.get<InventoryComponent>(tlan_warrior).equip(ItemFactory::create_tlan_flint_sword());
     }
 
+    require(kalam != NULL_ENTITY && quick_ben != NULL_ENTITY && claw_agent != NULL_ENTITY, "核心角色实体生成失败");
     std::cout << "  * 破桥军小队、克鲁普、克罗库斯、城防守卫、雷克与地下墓穴【泰兰·伊玛斯】已全部就位。\n";
 
     if (reg.has<InventoryComponent>(kalam)) {
         auto& inv = reg.get<InventoryComponent>(kalam);
-        // Phase 4 军火炼金原材料配给
         inv.backpack.push_back(ItemFactory::create_moranth_chitin_casing(6));
         inv.backpack.push_back(ItemFactory::create_sulfur_crystal(6));
         inv.backpack.push_back(ItemFactory::create_blue_fire_residue(6));
@@ -126,6 +149,7 @@ int main(int argc, char* argv[]) {
                   << drag.trapped_souls.size() << " | 纯暗大车自重: " << drag.wagon_weight << "\n";
     }
 
+#ifndef MALAZAN_HEADLESS_ONLY
     if (!headless) {
         std::cout << "\n[视口启动] 正在唤醒 SDL3 战术图形视口窗口 (2.5D 等距立体高清 - Phase 4)...\n";
         GameViewport viewport(1440, 860);
@@ -136,119 +160,131 @@ int main(int argc, char* argv[]) {
             std::cout << "[降级处理] SDL3 初始化视口失败，切换至终端纯逻辑演算模式。\n";
         }
     }
+#else
+    (void)headless;
+#endif
 
-    // 无头测试模式（自动化 Phase 1 & 2 战术与沙盒生态完整回归）
-    std::cout << "\n[无头测试模式] 开始回归测试 Phase 2 实体与沙盒生态模块...\n";
+    // 无头自动化回归测试（带严格断言）
+    std::cout << "\n[无头测试模式] 开始回归测试 Phase 1-4 核心模块...\n";
 
     // 1. NPC 交互与对话分支测试
     std::cout << "\n--- [测试 1: NPC 交互与深度剧情对话系统] --- \n";
     auto dlg_kruppe = DialogueSystem::get_dialogue_for(kruppe, kalam, reg);
+    require(!dlg_kruppe.speaker_name.empty() && !dlg_kruppe.dialogue_text.empty(), "克鲁普对话为空");
     std::cout << "  说话者: " << dlg_kruppe.speaker_name << " (" << dlg_kruppe.speaker_title << ")\n";
-    std::cout << "  开场白: " << dlg_kruppe.dialogue_text.substr(0, 70) << "...\n";
+    std::cout << "  开场白: " << safe_utf8_preview(dlg_kruppe.dialogue_text, 70) << "...\n";
     std::vector<std::string> choice_logs;
     DialogueSystem::apply_dialogue_choice(kruppe, kalam, 0, reg, choice_logs);
+    require(!choice_logs.empty(), "克鲁普对话分支未产出效果日志");
     for (const auto& cl : choice_logs) std::cout << "    " << cl << "\n";
 
-    auto dlg_crokus = DialogueSystem::get_dialogue_for(crokus, kalam, reg);
+    int32_t jump_before = reg.get<PositionComponent>(kalam).rooftop_jump_range;
     choice_logs.clear();
     DialogueSystem::apply_dialogue_choice(crokus, kalam, 0, reg, choice_logs);
+    require(reg.get<PositionComponent>(kalam).rooftop_jump_range == jump_before + 1, "克罗库斯对话未提升屋顶飞跃距离");
     for (const auto& cl : choice_logs) std::cout << "    " << cl << "\n";
 
     // 2. 德拉格尼普尔摄魂与纯暗大车推进测试
     std::cout << "\n--- [测试 2: 德拉格尼普尔 (Dragnipur) 锁链摄魂机制] --- \n";
-    // 实例化一名潜伏的帝国特工并由雷克挥剑处决
+    size_t souls_before = reg.get<DragnipurComponent>(rake).trapped_souls.size();
     Entity test_target = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "claw_assassin", {14, 5}, ElevationLevel::Rooftop
     );
     std::vector<std::string> drag_logs;
     DragnipurSystem::slay_and_trap(rake, test_target, reg, drag_logs);
+    require(reg.get<DragnipurComponent>(rake).trapped_souls.size() == souls_before + 1, "德拉格尼普尔摄魂数量未增加");
+    require(!reg.get<ActorComponent>(test_target).is_alive, "被摄魂目标应处于阵亡状态");
     for (const auto& dl : drag_logs) std::cout << "  " << dl << "\n";
 
     // 3. 阵营声望矩阵与仇恨演化测试
     std::cout << "\n--- [测试 3: 阵营外交声望动态反馈] --- \n";
+    int32_t guild_before = reg.get<FactionReputationComponent>(kalam).get(Faction::CityAssassinsGuild);
     std::vector<std::string> rep_logs;
     FactionSystem::on_kill(kalam, claw_agent, reg, rep_logs);
+    require(reg.get<FactionReputationComponent>(kalam).get(Faction::CityAssassinsGuild) > guild_before, "击杀爪牙后刺客公会声望未上升");
     for (const auto& rl : rep_logs) std::cout << "  " << rl << "\n";
-
-    if (reg.has<FactionReputationComponent>(kalam)) {
-        auto& rep = reg.get<FactionReputationComponent>(kalam);
-        std::cout << "  当前阵营好感度一览:\n";
-        std::cout << "    * 凤凰客栈同盟: " << rep.get(Faction::PhoenixInnCircle) 
-                  << " (" << FactionReputationComponent::relation_to_string(rep.get_relation(Faction::PhoenixInnCircle)) << ")\n";
-        std::cout << "    * 刺客公会: " << rep.get(Faction::CityAssassinsGuild) 
-                  << " (" << FactionReputationComponent::relation_to_string(rep.get_relation(Faction::CityAssassinsGuild)) << ")\n";
-        std::cout << "    * 帝国爪牙: " << rep.get(Faction::ImperialClaw) 
-                  << " (" << FactionReputationComponent::relation_to_string(rep.get_relation(Faction::ImperialClaw)) << ")\n";
-    }
 
     // 4. 主线三幕流程贯通回归测试
     std::cout << "\n--- [测试 4: 主线全剧幕贯通回归] --- \n";
     std::cout << ">>> 当前主线: 【" << StorylineSystem::get_act_title() << "】\n";
-    // 刺杀爪牙触发第二幕暴君出世
-    RooftopTacticsSystem::execute_plunging_ambush(kalam, claw_agent, reg, city_map);
-    reg.get<ActorComponent>(claw_agent).is_alive = false;
+    // 将卡拉姆移动至凤凰客栈东缘屋顶 (9,6)，紧邻街面爪牙 (10,6)，真实执行高空俯冲暗杀
+    reg.get<PositionComponent>(kalam).coord = {9, 6};
+    reg.get<PositionComponent>(kalam).elevation = ElevationLevel::Rooftop;
+    int32_t claw_hp_before = reg.get<ActorComponent>(claw_agent).hp;
+    bool ambush_ok = RooftopTacticsSystem::execute_plunging_ambush(kalam, claw_agent, reg, city_map);
+    require(ambush_ok, "高空俯冲暗杀应当在屋顶邻格成功触发");
+    require(reg.get<ActorComponent>(claw_agent).hp < claw_hp_before, "俯冲暗杀未对目标造成伤害");
+    // 补刀确保击杀触发第二幕
+    reg.get<ActorComponent>(claw_agent).take_damage(500, DamageType::PhysicalSlash);
+    require(!reg.get<ActorComponent>(claw_agent).is_alive, "爪牙目标应已阵亡");
+
     std::vector<std::string> story_logs;
     StorylineSystem::check_progression(reg, city_map, story_logs);
+    require(StorylineSystem::current_act == StoryAct::Act2_TyrantAwakening, "未正确推进至第二幕");
     for (const auto& log : story_logs) std::cout << "  " << log << "\n";
 
-    // 第二幕：暴君出世
     std::cout << "\n>>> 推进至: 【" << StorylineSystem::get_act_title() << "】\n";
-    if (StorylineSystem::boss_raest_entity != NULL_ENTITY) {
-        reg.get<PositionComponent>(StorylineSystem::boss_raest_entity).coord = {10, 6};
-        reg.get<JaghutTyrantComponent>(StorylineSystem::boss_raest_entity).frost_armor = 0;
-    }
+    require(StorylineSystem::boss_raest_entity != NULL_ENTITY, "第二幕未生成暴君雷斯特");
+    reg.get<PositionComponent>(StorylineSystem::boss_raest_entity).coord = {10, 6};
+    reg.get<JaghutTyrantComponent>(StorylineSystem::boss_raest_entity).frost_armor = 0;
     story_logs.clear();
     StorylineSystem::check_progression(reg, city_map, story_logs);
+    require(StorylineSystem::current_act == StoryAct::Act3_AzathConvergence, "破甲后未推进至第三幕");
     for (const auto& log : story_logs) std::cout << "  " << log << "\n";
 
-    // 第三幕：阿扎斯封印
     std::cout << "\n>>> 推进至: 【" << StorylineSystem::get_act_title() << "】\n";
     story_logs.clear();
     StorylineSystem::trigger_azath_sealing(reg, city_map, story_logs);
+    require(StorylineSystem::current_act == StoryAct::Victory, "阿扎斯封印后未达成胜利状态");
     for (const auto& log : story_logs) std::cout << "  " << log << "\n";
 
-    // 5. Phase 3 新增：3D A* 地下墓穴与垂直下水道阶梯导航测试
+    // 5. Phase 3：3D A* 地下墓穴与垂直下水道阶梯导航测试
     std::cout << "\n--- [测试 5: 3D A* 穿行地下墓穴与垂直下水道铁梯] --- \n";
-    // 从西区街面 (2,3) 穿过 (2,4) 下水道铁格栅梯，深入地下墓道抵达泰兰·伊玛斯 (10,8)
     auto path_to_underground = PathfindingSystem::find_path_3d(
         city_map, {2, 3}, ElevationLevel::Street, {10, 8}, ElevationLevel::Underground
     );
+    require(!path_to_underground.empty() && path_to_underground.back().elevation == ElevationLevel::Underground, "3D A* 未找到通往地下墓穴的路径");
     std::cout << "  3D 导航寻路结果: 成功生成 " << path_to_underground.size() << " 步立体移动路径\n";
-    for (size_t i = 0; i < std::min<size_t>(5, path_to_underground.size()); ++i) {
-        std::cout << "    * 步骤 [" << i + 1 << "]: (" << path_to_underground[i].coord.x 
-                  << ", " << path_to_underground[i].coord.y << ") [" 
-                  << (path_to_underground[i].elevation == ElevationLevel::Underground ? "地下墓穴" : "街面层") << "]\n";
-    }
 
-    // 6. Phase 3 新增：地下高压易燃瓦斯云爆与震荡连环引爆测试
+    // 6. Phase 3：地下高压易燃瓦斯云爆与震荡连环引爆测试
     std::cout << "\n--- [测试 6: 地下高压易爆瓦斯云爆与连环毁伤 (HazardSystem)] --- \n";
     HazardSystem::spawn_gas_leak({10, 6}, ElevationLevel::Street, 95.0f);
     std::vector<std::string> haz_logs;
     bool haz_detonated = HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Street, reg, city_map, haz_logs);
-    std::cout << "  瓦斯诱爆状态: " << (haz_detonated ? "成功引爆燃料空气震荡冲击波!" : "未诱爆") << "\n";
+    require(haz_detonated, "高压瓦斯云爆未引爆");
     for (const auto& hl : haz_logs) std::cout << "    " << hl << "\n";
 
-    // 7. Phase 3 新增：ToME4 级 JSON 状态持久化与无损读档校验
-    std::cout << "\n--- [测试 7: ToME4 级 JSON 全局状态保存与无损加载 (SaveLoadSystem)] --- \n";
+    // 7. Phase 3：JSON 状态持久化与无损读档校验（含背包/装备/屋顶/瓦斯）
+    std::cout << "\n--- [测试 7: JSON 全局状态保存与无损加载 (SaveLoadSystem)] --- \n";
+    int32_t saved_hp = reg.get<ActorComponent>(kalam).hp;
+    size_t saved_backpack_count = reg.get<InventoryComponent>(kalam).backpack.size();
+    uint64_t saved_tick = TurnSystem::global_tick_count;
+    size_t saved_gas_count = HazardSystem::active_gas_clouds.size();
+
     std::vector<std::string> save_logs;
     bool save_ok = SaveLoadSystem::save_game("assets/saves/quick_save.json", reg, city_map, kalam, save_logs);
-    std::cout << "  存档状态: " << (save_ok ? "成功生成 quick_save.json" : "失败") << "\n";
-    for (const auto& sl : save_logs) std::cout << "    " << sl << "\n";
+    require(save_ok, "存档写入失败");
 
-    // 模拟世界状态剧变：卡拉姆受伤且时间流逝
+    // 模拟世界状态剧变：玩家受伤、清空背包、塌陷新屋顶、清空瓦斯、时间推移
     reg.get<ActorComponent>(kalam).hp = 42;
+    reg.get<InventoryComponent>(kalam).backpack.clear();
+    city_map.collapse_rooftop({5, 5});
+    HazardSystem::active_gas_clouds.clear();
     TurnSystem::global_tick_count += 88;
-    std::cout << "  [模拟篡改] 玩家 HP 降至 42, 时间推移至 Tick " << TurnSystem::global_tick_count << "\n";
 
-    // 读档还原
     std::vector<std::string> load_logs;
     bool load_ok = SaveLoadSystem::load_game("assets/saves/quick_save.json", reg, city_map, kalam, load_logs);
-    std::cout << "  读档状态: " << (load_ok ? "成功读取并恢复全局快照" : "失败") << "\n";
-    for (const auto& ll : load_logs) std::cout << "    " << ll << "\n";
-    std::cout << "  [状态还原验证] 玩家 HP: " << reg.get<ActorComponent>(kalam).hp 
-              << " | 全局 Tick: " << TurnSystem::global_tick_count << "\n";
+    require(load_ok, "读档加载失败");
+    require(reg.get<ActorComponent>(kalam).hp == saved_hp, "读档未恢复玩家 HP");
+    require(TurnSystem::global_tick_count == saved_tick, "读档未恢复全局 Tick");
+    require(reg.get<InventoryComponent>(kalam).backpack.size() == saved_backpack_count, "读档未无损恢复玩家背包");
+    require(!city_map.get_cell({5, 5}, ElevationLevel::Rooftop).roof_collapsed, "读档未还原存档后新坍塌的屋顶");
+    require(HazardSystem::active_gas_clouds.size() == saved_gas_count, "读档未恢复瓦斯气云状态");
+    std::cout << "  [无损还原校验通过] HP=" << reg.get<ActorComponent>(kalam).hp
+              << " | Tick=" << TurnSystem::global_tick_count
+              << " | Backpack=" << reg.get<InventoryComponent>(kalam).backpack.size() << "\n";
 
-    // 8. Phase 3 新增：多区块世界拓扑架构与传送锚点 (WorldSector)
+    // 8. Phase 3：多区块世界拓扑架构与传送锚点
     std::cout << "\n--- [测试 8: 多区块大世界拓扑与传送网关 (WorldSector)] --- \n";
     WorldSector phoenix_sector(
         SectorId::PhoenixInnQuarter, "Phoenix Inn Quarter", "达鲁基斯坦繁华市街与青石瓦顶"
@@ -261,69 +297,69 @@ int main(int argc, char* argv[]) {
         .dest_elev = ElevationLevel::Underground,
         .portal_name = "凤凰客栈下水道排水铁井"
     });
-    std::cout << "  * 区块注册: 【" << phoenix_sector.name() << "】包含 " 
-              << phoenix_sector.get_portals().size() << " 个世界跳跃锚点 -> 目标区块: " 
-              << phoenix_sector.get_portals()[0].portal_name << "\n";
+    require(phoenix_sector.get_portals().size() == 1, "区块传送锚点注册失败");
 
-    // 9. Phase 4 新增：莫兰斯军火炼金配方制造测试 (MoranthCraftingSystem)
+    // 9. Phase 4：莫兰斯军火炼金配方制造测试
     std::cout << "\n--- [测试 9: 莫兰斯军火炼金锻造与配方合成机制 (MoranthCraftingSystem)] --- \n";
     bool can_mine = MoranthCraftingSystem::can_craft(kalam, MoranthRecipeType::DirectionalMine, reg);
-    std::cout << "  配方校验 (工兵定向防步兵地雷): " << (can_mine ? "材料充足" : "材料不足") << "\n";
+    require(can_mine, "定向地雷材料校验应当充足");
     std::vector<std::string> craft_logs;
     bool crafted_mine = MoranthCraftingSystem::craft(kalam, MoranthRecipeType::DirectionalMine, reg, craft_logs);
-    for (const auto& cl : craft_logs) std::cout << "    " << cl << "\n";
-
-    craft_logs.clear();
     bool crafted_cusser = MoranthCraftingSystem::craft(kalam, MoranthRecipeType::Cusser, reg, craft_logs);
-    for (const auto& cl : craft_logs) std::cout << "    " << cl << "\n";
+    require(crafted_mine && crafted_cusser, "莫兰斯地雷或卡瑟巨弹合成失败");
 
-    std::cout << "  军火合成校验: 地雷合成=" << (crafted_mine ? "成功" : "失败") 
-              << " | 毁灭巨弹合成=" << (crafted_cusser ? "成功" : "失败") << "\n";
-
-    // 10. Phase 4 新增：动态次元裂隙、魔法撕裂与虚空恶魔入侵 (WarrenRiftSystem)
+    // 10. Phase 4：动态次元裂隙、魔法撕裂与虚空恶魔入侵 (0~100 量纲)
     std::cout << "\n--- [测试 10: 动态次元裂隙、魔法撕裂与虚空恶魔入侵 (WarrenRiftSystem)] --- \n";
-    WarrenRiftSystem::open_rift({12, 8}, ElevationLevel::Street, WarrenRiftType::ChaosDistortion, 0.45f);
-    std::cout << "  次元空间破裂: 混沌裂隙在坐标 (12, 8) 撕裂开启，当前活跃裂隙总数: " 
-              << WarrenRiftSystem::active_rifts.size() << "\n";
+    WarrenRiftSystem::open_rift({12, 8}, ElevationLevel::Street, WarrenRiftType::ChaosDistortion, 75.0f);
+    require(WarrenRiftSystem::active_rifts.size() == 1, "混沌裂隙未能开启");
 
-    // 累积施法导致裂隙撕裂度暴增，恶魔破界降临
     std::vector<std::string> rift_logs;
-    WarrenRiftSystem::active_rifts[0].instability = 0.95f; // 极不稳定
+    WarrenRiftSystem::active_rifts[0].instability = 95.0f;
     WarrenRiftSystem::update_rifts(reg, city_map, rift_logs);
     for (const auto& rl : rift_logs) std::cout << "    " << rl << "\n";
-    std::cout << "  空间创伤震颤: 当前屏幕震颤创伤度 (Trauma) = " << ScreenEffects::trauma << "\n";
+    require(WarrenRiftSystem::active_rifts.size() == 1 && WarrenRiftSystem::active_rifts[0].demon_spawned,
+            "高不稳定度混沌裂隙应当触发深渊恶魔入侵且尚未闭合");
 
-    // 11. Phase 4 新增：焚桥者工兵定向地雷布设与触发引爆 (SquadTacticsSystem)
+    // 11. Phase 4：焚桥者工兵定向地雷布设与触发引爆
     std::cout << "\n--- [测试 11: 焚桥者工兵定向地雷布设与触发引爆 (SquadTacticsSystem)] --- \n";
     std::vector<std::string> mine_logs;
     bool deployed = SquadTacticsSystem::deploy_mine(kalam, {10, 7}, ElevationLevel::Street, reg, mine_logs);
-    for (const auto& ml : mine_logs) std::cout << "    " << ml << "\n";
-    std::cout << "  地雷布设校验: " << (deployed ? "成功埋设" : "失败") 
-              << " | 当前战场布设地雷数: " << SquadTacticsSystem::deployed_mines.size() << "\n";
+    require(deployed && SquadTacticsSystem::deployed_mines.size() == 1, "定向地雷布设失败");
 
-    // 生成一名敌对爪牙走上雷区触发引爆
     Entity bait_claw = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "claw_assassin", {10, 7}, ElevationLevel::Street
     );
     std::vector<std::string> trigger_logs;
     SquadTacticsSystem::check_mine_triggers(reg, city_map, trigger_logs);
-    for (const auto& tl : trigger_logs) std::cout << "    " << tl << "\n";
-    std::cout << "  踩雷判定: 敌对爪牙承受定向爆风，当前生命值 = " 
-              << reg.get<ActorComponent>(bait_claw).hp << "/" << reg.get<ActorComponent>(bait_claw).max_hp << "\n";
+    require(!reg.get<ActorComponent>(bait_claw).is_alive && SquadTacticsSystem::deployed_mines.empty(),
+            "敌对爪牙踩雷后应被炸死且地雷被消耗");
 
-    // 12. Phase 4 新增：焚桥者小队战术协同与全城多阵营混战 (SquadTacticsSystem)
+    // 12. Phase 4：焚桥者小队战术协同与全城多阵营混战
     std::cout << "\n--- [测试 12: 焚桥者小队协同火力与多阵营混战对抗 (SquadTacticsSystem)] --- \n";
+    // 将卡拉姆拉离快班反魔范围外再测试火力掩护，确保快班未被奥塔拉尔反魔压制
+    reg.get<PositionComponent>(kalam).coord = {14, 14};
     std::vector<std::string> squad_logs;
-    // 快班为卡拉姆提供 Telas 火力压制掩护
-    SquadTacticsSystem::trigger_covering_fire(quick_ben, kalam, {10, 7}, reg, squad_logs);
-    for (const auto& sl : squad_logs) std::cout << "    " << sl << "\n";
+    bool cover_ok = SquadTacticsSystem::trigger_covering_fire(quick_ben, kalam, {10, 7}, reg, squad_logs);
+    require(cover_ok, "快班火力掩护失败");
 
-    // 快班施展 Meanas 迷雾掩护卡拉姆隐匿撤退
+    if (reg.has<StealthComponent>(kalam)) {
+        reg.get<StealthComponent>(kalam).in_stealth = false;
+    }
     squad_logs.clear();
-    SquadTacticsSystem::trigger_meanas_veil(quick_ben, kalam, reg, squad_logs);
-    for (const auto& sl : squad_logs) std::cout << "    " << sl << "\n";
+    bool veil_ok = SquadTacticsSystem::trigger_meanas_veil(quick_ben, kalam, reg, squad_logs);
+    require(veil_ok && reg.has<StealthComponent>(kalam) && reg.get<StealthComponent>(kalam).in_stealth,
+            "米纳斯幻象帷幕未使卡拉姆真正进入隐蔽状态");
 
-    // 全城多阵营混战模拟 (帝国爪牙 vs 虚空恶魔 vs 城市守卫 vs 泰兰伊玛斯)
+    // 验证同阵营虚空恶魔不会互相残杀，而异阵营会爆发混战
+    Entity demon_a = DataLoader::spawn_actor_from_json(
+        reg, "assets/data/actors.json", "chaos_void_demon", {18, 18}, ElevationLevel::Street
+    );
+    Entity demon_b = DataLoader::spawn_actor_from_json(
+        reg, "assets/data/actors.json", "chaos_void_demon", {18, 17}, ElevationLevel::Street
+    );
+    int32_t demon_a_hp = reg.get<ActorComponent>(demon_a).hp;
+    int32_t demon_b_hp = reg.get<ActorComponent>(demon_b).hp;
+
     Entity skirm_claw = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "claw_assassin", {14, 8}, ElevationLevel::Street
     );
@@ -333,17 +369,15 @@ int main(int argc, char* argv[]) {
 
     std::vector<std::string> skirm_logs;
     SquadTacticsSystem::update_cross_faction_skirmishes(reg, city_map, skirm_logs);
-    std::cout << "  多阵营混战演算结算条目数: " << skirm_logs.size() << "\n";
-    for (const auto& skl : skirm_logs) std::cout << "    " << skl << "\n";
+    require(reg.get<ActorComponent>(demon_a).hp == demon_a_hp && reg.get<ActorComponent>(demon_b).hp == demon_b_hp,
+            "同阵营虚空恶魔发生了互相攻击");
+    require(!skirm_logs.empty(), "异阵营爪牙与虚空恶魔应当爆发混战");
 
     std::cout << "\n========================================================================\n";
-    std::cout << "  Phase 4 沃伦裂隙、莫兰斯炼金锻造、小队协同与全城混战测试全部通过!\n";
-    std::cout << "  活跃次元裂隙数: " << WarrenRiftSystem::active_rifts.size() 
-              << " | 战场布雷数: " << SquadTacticsSystem::deployed_mines.size() << "\n";
+    std::cout << "  全部 12 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;
-    (void)bait_claw;
     (void)skirm_claw;
     (void)skirm_demon;
     return 0;
