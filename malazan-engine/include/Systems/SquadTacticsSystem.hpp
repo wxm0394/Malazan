@@ -3,6 +3,7 @@
 #include "Core/Types.hpp"
 #include "Components/Components.hpp"
 #include "Components/InventoryComponent.hpp"
+#include "Systems/OtataralSystem.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "World/HazardSystem.hpp"
 #include "Render/ScreenEffects.hpp"
@@ -57,7 +58,14 @@ public:
             return false;
         }
 
-        Faction placer_faction = reg.has<ActorComponent>(sapper) ? reg.get<ActorComponent>(sapper).faction : Faction::Bridgeburners;
+        Faction placer_faction = Faction::Bridgeburners;
+        std::string placer_name = "工兵";
+        if (reg.has<ActorComponent>(sapper)) {
+            const auto& sapper_act = reg.get<ActorComponent>(sapper);
+            placer_faction = sapper_act.faction;
+            placer_name = sapper_act.name;
+        }
+
         deployed_mines.push_back(SapperMine{
             .pos = pos,
             .elev = elev,
@@ -69,7 +77,7 @@ public:
             .is_armed = true
         });
 
-        out_logs.push_back(">>> 【工兵布设完成】卡拉姆在 (" + std::to_string(pos.x) + ", " 
+        out_logs.push_back(">>> 【工兵布设完成】" + placer_name + " 在 (" + std::to_string(pos.x) + ", " 
                            + std::to_string(pos.y) + ") 埋设了莫兰斯定向死域雷！");
         return true;
     }
@@ -157,6 +165,22 @@ public:
         Registry& reg,
         std::vector<std::string>& out_logs
     ) {
+        // 校验施法支援单位存活与反魔压制
+        if (source != NULL_ENTITY) {
+            if (!reg.has<ActorComponent>(source) || !reg.get<ActorComponent>(source).is_alive) {
+                out_logs.push_back("[小队协同失败] 支援法师已倒下，无法提供火力掩护！");
+                return false;
+            }
+            if (reg.has<WarrenChannelerComponent>(source)) {
+                std::vector<std::string> ota_logs;
+                if (OtataralSystem::check_and_suppress_spell(source, target_coord, reg, ota_logs)) {
+                    for (const auto& l : ota_logs) out_logs.push_back(l);
+                    return false;
+                }
+                reg.get<WarrenChannelerComponent>(source).current_stress += 10.0f;
+            }
+        }
+
         Entity target_ent = NULL_ENTITY;
         for (auto [e, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
             if (actor.is_alive && pos.coord == target_coord) {
@@ -174,7 +198,6 @@ public:
         out_logs.push_back("快班向目标区域 (" + std::to_string(target_coord.x) + ", " 
                            + std::to_string(target_coord.y) + ") 轰出一道特拉斯炽焰弹！");
         out_logs.push_back("=================================================");
-        (void)source;
         return true;
     }
 
@@ -188,6 +211,16 @@ public:
         auto& kalam_act = reg.get<ActorComponent>(kalam);
 
         kalam_act.hp = std::min(kalam_act.max_hp, kalam_act.hp + 40);
+        if (reg.has<StealthComponent>(kalam)) {
+            auto& stealth = reg.get<StealthComponent>(kalam);
+            stealth.in_stealth = true;
+            stealth.stealth_power = std::max(stealth.stealth_power, 85.0f);
+        } else {
+            reg.emplace<StealthComponent>(kalam, StealthComponent{
+                .in_stealth = true,
+                .stealth_power = 85.0f
+            });
+        }
         ScreenEffects::trigger_distortion_wave(0.6f);
 
         out_logs.push_back("=================================================");
@@ -204,7 +237,15 @@ public:
         Registry& reg,
         std::vector<std::string>& out_logs
     ) {
-        (void)source;
+        if (source != NULL_ENTITY) {
+            if (!reg.has<ActorComponent>(source) || !reg.get<ActorComponent>(source).is_alive) {
+                out_logs.push_back("[小队协同失败] 支援法师已倒下，无法展开幻象帷幕！");
+                return false;
+            }
+            if (reg.has<WarrenChannelerComponent>(source)) {
+                reg.get<WarrenChannelerComponent>(source).current_stress += 8.0f;
+            }
+        }
         return trigger_meanas_veil(kalam, reg, out_logs);
     }
 
@@ -222,6 +263,7 @@ public:
                 if (e1 >= e2) continue; // 避免重复处理
                 if (!a2.is_alive) continue;
                 if (p1.elevation != p2.elevation) continue;
+                if (a1.faction == a2.faction) continue; // 同阵营不内讧（防止虚空恶魔互相攻击）
 
                 // 判断是否是敌对阵营相遇
                 bool is_hostile = false;

@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import './App.css'
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
 function App() {
   const [isProcessing, setIsProcessing] = useState(false);
@@ -7,10 +9,18 @@ function App() {
   const [fileName, setFileName] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
 
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) {
+        window.URL.revokeObjectURL(downloadUrl);
+      }
+    };
+  }, [downloadUrl]);
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.name.endsWith('.epub')) {
+    if (!file.name.toLowerCase().endsWith('.epub')) {
       setErrorMsg("Please upload an EPUB file.");
       return;
     }
@@ -18,34 +28,47 @@ function App() {
     setFileName(file.name);
     setErrorMsg('');
     setIsProcessing(true);
-    setDownloadUrl(null);
+    if (downloadUrl) {
+      window.URL.revokeObjectURL(downloadUrl);
+      setDownloadUrl(null);
+    }
 
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      const response = await fetch("http://localhost:8000/api/upload", {
+      const response = await fetch(`${API_BASE_URL}/api/upload`, {
         method: "POST",
         body: formData,
       });
 
-      if (!response.ok) {
-        throw new Error("Failed to process document");
+      const contentType = response.headers.get("content-type") || "";
+      if (!response.ok || contentType.includes("application/json")) {
+        let message = "Failed to process document";
+        try {
+          const errJson = await response.json();
+          message = errJson.detail || errJson.error || message;
+        } catch {
+          // ignore non-JSON error body
+        }
+        throw new Error(message);
       }
 
-      // Convert response to blob for downloading
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       setDownloadUrl(url);
 
-    } catch (err: any) {
-      setErrorMsg(err.message || "An error occurred");
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "An error occurred");
     } finally {
       setIsProcessing(false);
     }
   };
 
   const reset = () => {
+    if (downloadUrl) {
+      window.URL.revokeObjectURL(downloadUrl);
+    }
     setDownloadUrl(null);
     setFileName('');
     setErrorMsg('');
@@ -82,7 +105,7 @@ function App() {
           <p>Your annotated book is ready.</p>
           <a 
             href={downloadUrl} 
-            download={fileName.replace('.epub', '_annotated.epub')}
+            download={fileName.replace(/\.epub$/i, '_annotated.epub')}
             className="download-btn"
           >
             Download Annotated EPUB

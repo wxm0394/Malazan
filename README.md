@@ -1,61 +1,60 @@
-# The Malazan Book of the Fallen - Tactical Core Engine
+# The Malazan Book of the Fallen — Tactical Core Engine & Reader Tools
 
-> 《玛拉赞落魄之书》（*The Malazan Book of the Fallen*）第一卷《月之花园》（*Gardens of the Moon*）达鲁基斯坦（Darujhistan）战役核心引擎。
-> 架构：自研现代 C++20 Sparse-Set ECS + 2.5D Isometric 3D 等距立体图形渲染（基于 SDL3） + 能量时间片驱动 + JSON 数据驱动。
+> 《玛拉赞落魄之书》（*The Malazan Book of the Fallen*）第一卷《月之花园》（*Gardens of the Moon*）达鲁基斯坦（Darujhistan）战役核心引擎与配套阅读注音工具。
 
----
+## 仓库结构
 
-## 核心系统与原著还原
+- `malazan-engine/`：自研现代 C++20 Sparse-Set ECS + 2.5D Isometric 3D 等距立体战术引擎（SDL3 视口 + 无头回归模式）
+- `reader-saas/`：英文原版 EPUB 自动难度分级与 `<ruby>` 生词注音导出工具（FastAPI + React/Vite）
 
-1. **立体双层战术高程 (Vertical Elevation)**：
-   * **街面层 (Street Level, Z=0)**：鹅卵石小巷、集市广场、不灭蓝火煤气路灯。
-   * **屋顶层 (Rooftop Level, Z=1)**：青石斜瓦与露台（飞贼与刺客通道），支持高空俯冲暗杀与高地伤害加成。
-2. **多重沃伦法门编织与反噬 (Multi-Warren Channeling)**：
-   * 真实还原快班（Quick Ben）的多法门调谐能力（Telas 火、Rashan 阴影、Meanas 幻术、Denul 治愈、Tellann 远古死火）。
-   * 施法压力过载会诱发深渊裂隙反噬，剧烈共振将唤醒地底**阿扎斯之屋（Azath House）**。
-3. **达鲁基斯坦蓝火煤气管网 (Blue Fire Gas System)**：
-   * 街道路灯连通不灭蓝火管线，被火法或莫兰斯炸药（Moranth Munitions）命中将诱发连环殉爆，炸塌周围立体屋顶。
-4. **龙之塔罗命理系统 (Deck of Dragons Fate Engine)**：
-   * 动态翻开神格卡牌（暗之骑士、暗影绳索、双子运神奥彭、死神胡德、锁链之主），实时重塑全城物理与法术规则。
-5. **达鲁基斯坦三幕完整主线 (Three-Act Storyline)**：
-   * **第一幕**：暗巷围猎·凤凰客栈保卫战（清除帝国爪牙特工）。
-   * **第二幕**：太古坚冰·贾格特暴君雷斯特（Raest）破封降临（破碎其 Omtose Phellack 坚冰护甲）。
-   * **第三幕**：万神汇聚·阿扎斯破土永恒封印（古木神迹囚禁暴君）。
+## `malazan-engine` 核心系统（Phase 1–4）
 
----
+1. **三层立体高程与 3D A\* 寻路**：地下墓穴（Underground）、街面层（Street）、屋顶层（Rooftop）互联，支持下水道铁栅梯垂直通行、战争迷雾（FOV）与高空俯冲暗杀。
+2. **多重沃伦法门、奥塔拉尔反魔与次元裂隙**：快班多法门编织、奥塔拉尔反魔压制、施法过载触发阿扎斯警觉与混沌沃伦裂隙（含深渊恶魔入侵）。
+3. **达鲁基斯坦蓝火管网与高压瓦斯灾害**：街道路灯与地下高压煤气管网连环引爆，可轰塌立体屋顶。
+4. **活化沙盒生态与神器机制**：凤凰客栈 NPC 对话分支（克鲁普、克罗库斯、安诺曼德·雷克）、阵营声望矩阵、德拉格尼普尔黑剑摄魂大车、多阵营街市混战。
+5. **莫兰斯炼金锻造、小队协同与 JSON 存档**：莫兰斯地雷/卡瑟巨弹配方合成、工兵布雷与快班火力掩护/米纳斯幻象帷幕、`F5`/`F9` 快速存取档。
 
-## 依赖与快速构建
+### 构建与运行
 
-### 依赖环境
-* C++20 兼容编译器（推荐 GCC 13+ / GCC 15 / Clang 17+）
-* CMake 3.20+
-* SDL3 (`libsdl3-dev`)
-
-### 编译与运行
 ```bash
-# 构建引擎
+# 完整 SDL3 图形视口构建（需安装 libsdl3-dev）
 cmake -B build -S malazan-engine
 cmake --build build
-
-# 启动 2.5D 高清等距立体战术视口
 ./build/darujhistan_slice
 
-# 运行全主线逻辑自动化回归验证
-./build/darujhistan_slice --headless
+# 无 SDL3 环境下的无头逻辑回归构建与校验
+cmake -B build-headless -S malazan-engine -DMALAZAN_HEADLESS_ONLY=ON
+cmake --build build-headless
+(cd build-headless && ./darujhistan_slice --headless)
 ```
 
----
-
-## 战术视口操作快捷键
+### 视口常用快捷键
 
 | 按键 | 功能说明 |
 | :--- | :--- |
-| `[W, A, S, D / 方向键]` | 控制卡拉姆移动 / 斜瓦间轻功飞跃（每次移动推进世界时间片） |
-| `[TAB]` | 切换街面 (Street) / 屋顶 (Rooftop) 立体视口 |
-| `[1]` | 指令快班释放【暗影灼热风暴】（Telas + Rashan 复合轰击） |
-| `[2]` | 指令卡拉姆掷出莫兰斯燃烧弹诱爆蓝火煤气管网 |
-| `[3]` | 屋顶向下俯冲突刺暗杀 |
-| `[4]` | 占卜翻开下一张**龙之塔罗牌（Deck of Dragons）** |
-| `[5]` | 触发第三幕终局**阿扎斯破土神迹封印** |
-| `[SPACE]` | 空过时间片，推进全城敌对 AI 巡逻与感知决策 |
-| `[ESC]` | 退出视口 |
+| `[W, A, S, D]` | 移动 / 屋顶轻功飞跃 / 地下墓穴探索 |
+| `[TAB]` / `[G]` | 循环切换 街面 / 屋顶 / 地下墓穴 视角；沿下水道铁栅梯上下穿行 |
+| `[1]` / `[2]` / `[3]` | 暗影灼热风暴 / 莫兰斯燃烧弹 / 高空俯冲暗杀 |
+| `[4]` / `[5]` | 占卜龙之塔罗牌 / 触发阿扎斯终局封印 |
+| `[6]` / `[7]` / `[8/X]` | 德努尔愈合合剂 / 莫兰斯·卡瑟巨弹 / 凝视德拉格尼普尔大车 |
+| `[C]` / `[M]` / `[R]` | 莫兰斯炼金工坊 / 工兵布雷 / 呼叫快班小队协同 |
+| `[E]` / `[I]` / `[F]` | 与周边 NPC 交谈 / 打开行囊 / 切换战争迷雾 |
+| `[F5]` / `[F9]` | 快速存档 / 快速读档 |
+| `[SPACE]` / `[ESC]` | 推进世界时间片 / 关闭弹窗或退出 |
+
+## `reader-saas` 快速启动
+
+```bash
+# 后端（Python 3.10+）
+cd reader-saas/backend
+pip install -r requirements.txt
+python -m spacy download en_core_web_sm
+python setup_db.py
+uvicorn main:app --reload --port 8000
+
+# 前端（Node 18+）
+cd reader-saas/frontend
+npm install
+npm run dev
+```
