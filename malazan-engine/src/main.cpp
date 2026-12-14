@@ -27,6 +27,9 @@
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/MoranthCraftingSystem.hpp"
 #include "Systems/SquadTacticsSystem.hpp"
+#include "Systems/AISystem.hpp"
+#include "Story/SideQuestSystem.hpp"
+#include "Render/AudioSystem.hpp"
 #ifndef MALAZAN_HEADLESS_ONLY
 #include "Render/GameViewport.hpp"
 #endif
@@ -68,7 +71,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "========================================================================\n";
     std::cout << "  《玛拉赞落魄之书》：达鲁基斯坦 (Darujhistan) - 战术与沙盒引擎\n";
-    std::cout << "  Phase 5 完整架构: 三区块无缝切图 | 原生中文 GUI | 全实体无损存档 | 零全局状态\n";
+    std::cout << "  Phase 6 完整架构: 跨区支线事件 | Boss三阶段与阵营AI | SDL3原生音频 | 全实体无损存档\n";
     std::cout << "========================================================================\n\n";
 
     Registry reg;
@@ -461,8 +464,239 @@ int main(int argc, char* argv[]) {
                   << " 个实体（含 Boss 雷斯特、" << rebuilt_demons << " 头虚空恶魔、雷克黑剑与跨区块 NPC）\n";
     }
 
+    // 14. Phase 6：跨区块支线任务、动态事件触发与全实体存档持久性
+    std::cout << "\n--- [测试 14: 跨区块支线任务、动态事件与存档持久性 (SideQuestSystem)] --- \n";
+    {
+        Registry q_reg;
+        WorldState q_state;
+        WorldManager q_world = WorldManager::create_darujhistan_world();
+
+        Entity q_kalam = DataLoader::spawn_actor_from_json(
+            q_reg, "assets/data/actors.json", "kalam_mekhar", {6, 6}, ElevationLevel::Street
+        );
+        Entity q_rake = q_reg.create_entity();
+        q_reg.emplace<ActorComponent>(q_rake, ActorComponent{"阿诺曼德·雷克", Faction::TisteAndii, 500, 500, true});
+        q_reg.emplace<PositionComponent>(q_rake, PositionComponent{{7, 6}, ElevationLevel::Street, false, 0, SectorId::PhoenixInnQuarter});
+
+        Entity q_claw = DataLoader::spawn_actor_from_json(
+            q_reg, "assets/data/actors.json", "claw_assassin", {12, 12}, ElevationLevel::Street
+        );
+
+        std::vector<std::string> q_logs;
+        // 触发支线三：《漂浮城暗影契约》接取 -> 击杀爪牙 -> 完成
+        SideQuestSystem::update_quests(q_reg, q_state, q_kalam, q_logs);
+        require(SideQuestSystem::find_quest(q_state, SideQuestId::MoonSpawnWhisper)->status == QuestStatus::Active,
+                "靠近雷克后应接取《漂浮城暗影契约》");
+
+        int32_t pre_max_hp = q_reg.get<ActorComponent>(q_kalam).max_hp;
+        q_reg.get<ActorComponent>(q_claw).is_alive = false;
+        SideQuestSystem::update_quests(q_reg, q_state, q_kalam, q_logs);
+        require(SideQuestSystem::find_quest(q_state, SideQuestId::MoonSpawnWhisper)->status == QuestStatus::Completed,
+                "击杀爪牙后《漂浮城暗影契约》应完成");
+        require(q_reg.get<ActorComponent>(q_kalam).max_hp == pre_max_hp + 20, "《漂浮城暗影契约》生命上限奖励未生效");
+
+        // 触发支线一：进入达鲁基斯坦古墓 -> 到达 (10,10) 封堵蓝火主阀
+        q_world.set_active_sector(SectorId::DarujhistanCatacombs);
+        q_reg.get<PositionComponent>(q_kalam).sector = SectorId::DarujhistanCatacombs;
+        q_reg.get<PositionComponent>(q_kalam).elevation = ElevationLevel::Underground;
+        q_state.warren.azath_house_alertness = 40.0f;
+        SideQuestSystem::on_sector_entered(SectorId::DarujhistanCatacombs, q_reg, q_state, q_kalam, q_logs);
+        require(q_state.quests.catacombs_entered && q_state.audio.current_bgm == BgmTrack::CatacombDepths,
+                "进入古墓后应标记事件并切换古墓 BGM");
+        require(SideQuestSystem::find_quest(q_state, SideQuestId::CatacombGasSabotage)->status == QuestStatus::Active,
+                "首次进入古墓应激活《古墓蓝火暗管排查》");
+
+        q_reg.get<PositionComponent>(q_kalam).coord = {10, 10};
+        SideQuestSystem::update_quests(q_reg, q_state, q_kalam, q_logs);
+        require(SideQuestSystem::find_quest(q_state, SideQuestId::CatacombGasSabotage)->status == QuestStatus::Completed,
+                "古墓坐标 (10,10) 应结算《古墓蓝火暗管排查》");
+        require(q_state.warren.azath_house_alertness <= 30.1f, "古墓支线应降低 10% 阿扎斯警觉度");
+
+        // 触发支线二：进入加德罗比丘陵墓冢 -> 动态生成精力果与伏兵 -> 扰乱共鸣
+        q_world.set_active_sector(SectorId::GadrobiHillsBarrow);
+        q_reg.get<PositionComponent>(q_kalam).sector = SectorId::GadrobiHillsBarrow;
+        SideQuestSystem::on_sector_entered(SectorId::GadrobiHillsBarrow, q_reg, q_state, q_kalam, q_logs);
+        require(q_state.quests.barrow_entered && q_state.quests.barrow_ambush_spawned,
+                "进入加德罗比丘陵应触发精力果与伏兵动态事件");
+        require(q_state.audio.current_bgm == BgmTrack::BarrowOmen, "进入丘陵应切换丘陵 BGM");
+
+        size_t relic_cnt = 0;
+        size_t scout_cnt = 0;
+        for (auto [ent, rel] : q_reg.view<FinnestRelicComponent>()) { (void)ent; (void)rel; relic_cnt++; }
+        for (auto [ent, act] : q_reg.view<ActorComponent>()) {
+            (void)ent;
+            if (act.name.find("丘陵暗影斥候") != std::string::npos) scout_cnt++;
+        }
+        require(relic_cnt == 1 && scout_cnt == 1, "丘陵墓冢应动态生成 1 枚精力果遗物与 1 名暗影斥候伏兵");
+
+        q_reg.get<PositionComponent>(q_kalam).coord = {10, 10};
+        SideQuestSystem::update_quests(q_reg, q_state, q_kalam, q_logs);
+        require(SideQuestSystem::find_quest(q_state, SideQuestId::BarrowFinnestEcho)->status == QuestStatus::Completed,
+                "丘陵坐标 (10,10) 应结算《加德罗比丘陵·精力果共鸣》");
+        require(q_state.quests.raest_finnest_weakened, "完成丘陵支线后应标记雷斯特护甲削弱标志");
+        require(SideQuestSystem::get_active_quest_summary(q_state).find("支线全清") != std::string::npos,
+                "全支线完成后 HUD 摘要应显示支线全清");
+
+        // 验证支线状态与音频状态写入存档并完整反序列化到空 Registry
+        std::vector<std::string> qs_logs, ql_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase6_quests_verify.json", q_reg, q_world.active_map(), q_state, q_kalam, qs_logs, &q_world),
+                "Phase 6 支线存档保存失败");
+        Registry q_fresh_reg;
+        WorldState q_fresh_state;
+        WorldManager q_fresh_world = WorldManager::create_darujhistan_world();
+        Entity q_rebuilt_player = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase6_quests_verify.json", q_fresh_reg, q_fresh_world.active_map(), q_fresh_state, q_rebuilt_player, ql_logs, &q_fresh_world),
+                "Phase 6 支线存档反序列化失败");
+        require(q_fresh_state.quests.raest_finnest_weakened && q_fresh_state.quests.barrow_ambush_spawned,
+                "读档后支线事件标记未恢复");
+        require(SideQuestSystem::find_quest(q_fresh_state, SideQuestId::BarrowFinnestEcho)->status == QuestStatus::Completed &&
+                SideQuestSystem::find_quest(q_fresh_state, SideQuestId::CatacombGasSabotage)->status == QuestStatus::Completed &&
+                SideQuestSystem::find_quest(q_fresh_state, SideQuestId::MoonSpawnWhisper)->status == QuestStatus::Completed,
+                "读档后 3 条支线完成状态未完整恢复");
+        require(q_fresh_state.audio.current_bgm == BgmTrack::BarrowOmen, "读档后当前 BGM 状态未恢复");
+        std::cout << "  [跨区支线通过] 3 条跨区支线全部完成，动态生成精力果/伏兵并通过空 Registry 存档往返校验\n";
+    }
+
+    // 15. Phase 6：Boss 雷斯特三阶段机制与敌人阵营差异化 AI 技能
+    std::cout << "\n--- [测试 15: Boss 雷斯特三阶段机制与敌人阵营差异化 AI (AISystem)] --- \n";
+    {
+        Registry ai_reg;
+        WorldState ai_state;
+        WorldManager ai_world = WorldManager::create_darujhistan_world();
+        auto& ai_map = ai_world.active_map();
+
+        Entity hero = DataLoader::spawn_actor_from_json(
+            ai_reg, "assets/data/actors.json", "kalam_mekhar", {10, 10}, ElevationLevel::Street
+        );
+        ai_reg.get<ActorComponent>(hero).max_hp = 500;
+        ai_reg.get<ActorComponent>(hero).hp = 500;
+        if (ai_reg.has<StealthComponent>(hero)) {
+            ai_reg.get<StealthComponent>(hero).in_stealth = false;
+        }
+
+        // 15A. 召唤 Boss 雷斯特（未削弱，测试 P1 -> P2 -> P3 全阶段演进）
+        std::vector<std::string> boss_logs;
+        ai_state.storyline.current_act = StoryAct::Act2_TyrantAwakening;
+        Entity boss = ai_reg.create_entity();
+        ai_reg.emplace<ActorComponent>(boss, ActorComponent{"贾格特暴君·雷斯特 (Raest)", Faction::JaghutTyrantRaest, 450, 450, true});
+        ai_reg.emplace<PositionComponent>(boss, PositionComponent{{10, 12}, ElevationLevel::Street, false, 0, SectorId::PhoenixInnQuarter});
+        ai_reg.emplace<TurnEnergyComponent>(boss, TurnEnergyComponent{1000, 1100});
+        ai_reg.emplace<AIComponent>(boss, AIComponent{AIBehaviorState::Combat, {10, 10}, 10, 12, 2, 35, 100.0f, {}, 0, 0});
+        ai_reg.emplace<JaghutTyrantComponent>(boss, JaghutTyrantComponent{.is_empowered = true, .omtose_blizzard_timer = 0.0f, .frost_armor = 80, .aura_radius = 4, .is_sealed_in_azath = false, .phase = BossPhase::Phase1_FrostBastion, .bulwark_cooldown = 0, .phase3_rift_opened = false});
+
+        // P1: 坚冰壁垒（frost_armor 80 < 100 且 is_empowered 且 bulwark_cooldown == 0）
+        AISystem::update_ai_turns(ai_reg, ai_map, ai_state, hero, boss_logs);
+        require(ai_reg.get<JaghutTyrantComponent>(boss).phase == BossPhase::Phase1_FrostBastion, "P1 阶段判定异常");
+        require(ai_reg.get<JaghutTyrantComponent>(boss).frost_armor == 95 && ai_reg.get<JaghutTyrantComponent>(boss).bulwark_cooldown == 3,
+                "P1 坚冰壁垒应修复 +15 护甲并进入 3 回合冷却");
+
+        // P1 冷却中：寒霜长矛（dist=2 <= 4）
+        int32_t hp_before_lance = ai_reg.get<ActorComponent>(hero).hp;
+        AISystem::update_ai_turns(ai_reg, ai_map, ai_state, hero, boss_logs);
+        require(ai_reg.get<ActorComponent>(hero).hp == hp_before_lance - 32, "P1 寒霜长矛应造成 32 点极寒伤害");
+
+        // P2: 护甲降到 40 (<= 50) -> 切换 Phase2_OmtoseTempest 并释放太古暴风雪 AoE + 削减行动能量
+        ai_reg.get<JaghutTyrantComponent>(boss).frost_armor = 40;
+        ai_reg.get<TurnEnergyComponent>(hero).energy = 500;
+        int32_t hp_before_blizz = ai_reg.get<ActorComponent>(hero).hp;
+        AISystem::update_ai_turns(ai_reg, ai_map, ai_state, hero, boss_logs);
+        require(ai_reg.get<JaghutTyrantComponent>(boss).phase == BossPhase::Phase2_OmtoseTempest, "护甲 <= 50 应转入 P2 极寒风暴");
+        require(ai_reg.get<ActorComponent>(hero).hp == hp_before_blizz - 28 && ai_reg.get<TurnEnergyComponent>(hero).energy == 250,
+                "P2 太古暴风雪应造成 28 伤害并冻结 -250 行动能量");
+
+        // P3: 护甲归零 -> 切换 Phase3_DesperateUnleashing，撕裂混沌裂隙并释放暴君灵魂震慑 (48 伤害 + 阿扎斯警觉 +12%)
+        ai_reg.get<JaghutTyrantComponent>(boss).frost_armor = 0;
+        float azath_before_p3 = ai_state.warren.azath_house_alertness;
+        int32_t hp_before_p3 = ai_reg.get<ActorComponent>(hero).hp;
+        AISystem::update_ai_turns(ai_reg, ai_map, ai_state, hero, boss_logs);
+        require(ai_reg.get<JaghutTyrantComponent>(boss).phase == BossPhase::Phase3_DesperateUnleashing, "护甲归零应转入 P3 绝境释放");
+        require(ai_reg.get<JaghutTyrantComponent>(boss).phase3_rift_opened && !ai_state.rifts.active_rifts.empty(),
+                "P3 应撕裂一道混沌裂隙");
+        require(ai_reg.get<ActorComponent>(hero).hp == hp_before_p3 - 48 && ai_state.warren.azath_house_alertness >= azath_before_p3 + 11.9f,
+                "P3 暴君灵魂震慑应造成 48 点混沌伤害并提升 12% 阿扎斯警觉度");
+
+        // 停用 Boss，检验三大阵营普通/精英敌人差异化技能
+        ai_reg.get<ActorComponent>(boss).is_alive = false;
+
+        // 15B. 帝国爪牙（残血触发暗影烟雾闪避 +15 HP + stealth + cd=3）
+        Entity claw_u = DataLoader::spawn_actor_from_json(ai_reg, "assets/data/actors.json", "claw_assassin", {10, 11}, ElevationLevel::Street);
+        ai_reg.get<ActorComponent>(claw_u).hp = 30;
+        ai_reg.get<StealthComponent>(claw_u).in_stealth = false;
+
+        // 15C. 泰兰·伊玛斯（中距离 3 格触发提兰化尘步贴脸 -36 HP + cd=3）
+        Entity tlan_u = ai_reg.create_entity();
+        ai_reg.emplace<ActorComponent>(tlan_u, ActorComponent{"泰兰·伊玛斯先驱", Faction::TlanImass, 180, 180, true});
+        ai_reg.emplace<PositionComponent>(tlan_u, PositionComponent{{10, 13}, ElevationLevel::Street, false, 0, SectorId::PhoenixInnQuarter});
+        ai_reg.emplace<TurnEnergyComponent>(tlan_u, TurnEnergyComponent{1000, 1000});
+        ai_reg.emplace<AIComponent>(tlan_u, AIComponent{AIBehaviorState::Combat, {10, 10}, 8, 8, 1, 25, 100.0f, {}, 0, 0});
+
+        // 15D. 混沌裂隙恶魔（近距离 2 格触发虚空脉冲 -24 HP + local_planar_stress +18 + cd=3）
+        Entity demon_u = DataLoader::spawn_actor_from_json(ai_reg, "assets/data/actors.json", "chaos_void_demon", {12, 10}, ElevationLevel::Street);
+        ai_reg.emplace<AIComponent>(demon_u, AIComponent{AIBehaviorState::Combat, {10, 10}, 8, 8, 1, 20, 100.0f, {}, 0, 0});
+
+        float stress_before = ai_state.rifts.local_planar_stress;
+        int32_t hero_hp_before_factions = ai_reg.get<ActorComponent>(hero).hp;
+        std::vector<std::string> faction_logs;
+        AISystem::update_ai_turns(ai_reg, ai_map, ai_state, hero, faction_logs);
+
+        require(ai_reg.get<ActorComponent>(claw_u).hp == 45 && ai_reg.get<StealthComponent>(claw_u).in_stealth && ai_reg.get<AIComponent>(claw_u).skill_cooldown == 3,
+                "帝国爪牙残血应触发【暗影烟雾闪避】(+15 HP、隐身、CD=3)");
+        require(ai_reg.get<PositionComponent>(tlan_u).coord.manhattan_dist({10, 10}) == 1 && ai_reg.get<AIComponent>(tlan_u).skill_cooldown == 3,
+                "泰兰·伊玛斯应触发【提兰化尘步】闪现至相邻格并进入 CD=3");
+        require(ai_state.rifts.local_planar_stress >= stress_before + 17.9f && ai_reg.get<AIComponent>(demon_u).skill_cooldown == 3,
+                "混沌裂隙恶魔应触发【虚空脉冲】增加 18 点空间应力并进入 CD=3");
+        require(ai_reg.get<ActorComponent>(hero).hp == hero_hp_before_factions - 36 - 24,
+                "泰兰化尘步(36)与虚空脉冲(24)累计伤害应为 60");
+
+        std::cout << "  [Boss 与阵营 AI 通过] 雷斯特 P1->P2->P3 全阶段与爪牙/泰兰/虚空恶魔专属技能验证完成\n";
+    }
+
+    // 16. Phase 6：SDL3 音频/BGM 系统事件队列与程序化 PCM 波形校验
+    std::cout << "\n--- [测试 16: SDL3 音效/BGM 系统与程序化波形合成校验 (AudioSystem)] --- \n";
+    {
+        AudioSystem audio_sys;
+        require(audio_sys.init() && audio_sys.is_ready(), "AudioSystem 初始化失败");
+
+        const SfxEvent all_sfx[] = {
+            SfxEvent::Footstep, SfxEvent::SwordSlash, SfxEvent::WarrenCast,
+            SfxEvent::Explosion, SfxEvent::PortalShift, SfxEvent::QuestComplete,
+            SfxEvent::BossRoar, SfxEvent::MineArm, SfxEvent::UiClick
+        };
+        for (SfxEvent ev : all_sfx) {
+            auto pcm = AudioSystem::synthesize_sfx(ev, 0.7f);
+            require(!pcm.empty(), "程序化 SFX PCM 缓冲区不应为空");
+            for (float s : pcm) {
+                require(s >= -0.95f && s <= 0.95f, "PCM 采样值超出安全限幅 [-0.95, 0.95]");
+            }
+        }
+
+        AudioState astate;
+        astate.current_bgm = BgmTrack::DarujhistanNight;
+        astate.emit_sfx(SfxEvent::SwordSlash);
+        astate.emit_sfx(SfxEvent::BossRoar);
+        audio_sys.update(astate);
+        require(astate.pending_sfx.empty() && audio_sys.headless_consumed_sfx() == 2,
+                "AudioSystem::update 应消费全部待处理 SFX 事件");
+        require(audio_sys.active_bgm() == BgmTrack::DarujhistanNight, "BGM 轨道状态未同步为 DarujhistanNight");
+
+        astate.current_bgm = BgmTrack::TyrantBossTheme;
+        audio_sys.update(astate);
+        require(audio_sys.active_bgm() == BgmTrack::TyrantBossTheme, "BGM 轨道状态未切换为 TyrantBossTheme");
+
+        // 静音状态下不应增加消费计数，且清空队列
+        astate.muted = true;
+        astate.emit_sfx(SfxEvent::Explosion);
+        audio_sys.update(astate);
+        require(astate.pending_sfx.empty() && audio_sys.headless_consumed_sfx() == 2,
+                "静音状态下应丢弃待处理 SFX 且不递增播放计数");
+
+        audio_sys.shutdown();
+        require(!audio_sys.is_ready(), "AudioSystem::shutdown 后应处于未就绪状态");
+        std::cout << "  [音频系统通过] 9 类程序化 SFX 波形限幅合规，BGM 跨区切轨与静音控制校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 13 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 16 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

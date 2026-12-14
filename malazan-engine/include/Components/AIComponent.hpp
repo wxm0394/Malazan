@@ -16,12 +16,15 @@ struct AIComponent {
     Vec2i target_interest_pos{0, 0}; // 当前巡逻/追踪的目标兴趣点
     int32_t sight_range{6};          // 基础视距
     int32_t hearing_range{8};        // 听觉范围（感知爆炸、屋顶跳跃声）
-    int32_t attack_range{2};         // 攻击攻击距离（2格：毒飞刀/暗影弩）
+    int32_t attack_range{2};         // 攻击距离（2格：毒飞刀/暗影弩）
     int32_t attack_power{28};        // 基础近战/暗器伤害
     float alert_meter{0.0f};         // 警觉槽 (0 ~ 100)
 
     std::vector<Vec2i> patrol_waypoints; // 预设巡逻路径节点
     size_t current_waypoint_idx{0};
+
+    // Phase 6: 敌人差异化战术技能冷却（烟雾闪避 / 提兰化尘步 / 虚空脉冲）
+    int32_t skill_cooldown{0};
 };
 
 } // namespace Malazan

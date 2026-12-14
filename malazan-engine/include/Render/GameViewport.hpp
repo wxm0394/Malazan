@@ -6,6 +6,7 @@
 #include "World/DarujhistanMap.hpp"
 #include "World/WorldSector.hpp"
 #include "Render/Font8x8.hpp"
+#include "Render/AudioSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include "Render/ViewportState.hpp"
 #include "Render/IsoWorldRenderer.hpp"
@@ -26,6 +27,7 @@ public:
     }
 
     ~GameViewport() {
+        m_audio.shutdown();
         FontRenderer::shutdown_ttf();
         if (m_renderer) SDL_DestroyRenderer(m_renderer);
         if (m_window) SDL_DestroyWindow(m_window);
@@ -55,7 +57,9 @@ public:
         }
 
         FontRenderer::init_ttf();
-        m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 5] ===");
+        bool audio_ok = m_audio.init();
+        m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 6] ===");
+        m_vp.add_log(audio_ok ? "[音频引擎] SDL3 原生音效与动态 BGM 已启用 ([V] 静音切换)" : "[音频引擎] 静音降级模式");
         m_vp.add_log(FontRenderer::is_ttf_active()
             ? "[字体引擎] 已启用 SDL3_ttf 原生 UTF-8 中文渲染: " + FontRenderer::active_font_path()
             : "[字体引擎] 当前使用内置 8x8 点阵字库（安装 libsdl3-ttf-dev 可开启窗口原生中文渲染）");
@@ -157,6 +161,7 @@ private:
             ModalRenderer::render_dragnipur_modal(m_renderer, reg);
         }
 
+        m_audio.update(state.audio);
         ScreenEffects::update_frame(state.screen_fx);
         SDL_RenderPresent(m_renderer);
     }
@@ -164,6 +169,7 @@ private:
     SDL_Window* m_window{nullptr};
     SDL_Renderer* m_renderer{nullptr};
     ViewportState m_vp;
+    AudioSystem m_audio;
 };
 
 } // namespace Malazan

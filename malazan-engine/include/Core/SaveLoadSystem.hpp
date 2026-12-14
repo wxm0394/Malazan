@@ -213,7 +213,8 @@ public:
                         {"attack_power", ai.attack_power},
                         {"alert_meter", ai.alert_meter},
                         {"patrol_waypoints", wps},
-                        {"current_waypoint_idx", ai.current_waypoint_idx}
+                        {"current_waypoint_idx", ai.current_waypoint_idx},
+                        {"skill_cooldown", ai.skill_cooldown}
                     };
                 }
 
@@ -224,7 +225,10 @@ public:
                         {"omtose_blizzard_timer", jt.omtose_blizzard_timer},
                         {"frost_armor", jt.frost_armor},
                         {"aura_radius", jt.aura_radius},
-                        {"is_sealed_in_azath", jt.is_sealed_in_azath}
+                        {"is_sealed_in_azath", jt.is_sealed_in_azath},
+                        {"phase", static_cast<uint8_t>(jt.phase)},
+                        {"bulwark_cooldown", jt.bulwark_cooldown},
+                        {"phase3_rift_opened", jt.phase3_rift_opened}
                     };
                 }
 
@@ -353,6 +357,31 @@ public:
                 });
             }
             root["deployed_mines"] = mines_arr;
+
+            // 7. 跨区块支线与事件状态 (SideQuestState)
+            json quests_arr = json::array();
+            for (const auto& q : state.quests.quests) {
+                quests_arr.push_back({
+                    {"id", static_cast<uint8_t>(q.id)},
+                    {"title", q.title},
+                    {"objective", q.objective},
+                    {"target_sector", static_cast<uint8_t>(q.target_sector)},
+                    {"status", static_cast<uint8_t>(q.status)},
+                    {"progress", q.progress},
+                    {"required", q.required}
+                });
+            }
+            root["side_quests"] = {
+                {"quests", quests_arr},
+                {"catacombs_entered", state.quests.catacombs_entered},
+                {"barrow_entered", state.quests.barrow_entered},
+                {"barrow_ambush_spawned", state.quests.barrow_ambush_spawned},
+                {"raest_finnest_weakened", state.quests.raest_finnest_weakened}
+            };
+            root["audio"] = {
+                {"current_bgm", static_cast<uint8_t>(state.audio.current_bgm)},
+                {"muted", state.audio.muted}
+            };
 
             std::ofstream out_file(filepath);
             if (!out_file.is_open()) {
@@ -538,6 +567,7 @@ public:
                         ai.attack_power = ai_j.value("attack_power", 28);
                         ai.alert_meter = ai_j.value("alert_meter", 0.0f);
                         ai.current_waypoint_idx = ai_j.value("current_waypoint_idx", static_cast<size_t>(0));
+                        ai.skill_cooldown = ai_j.value("skill_cooldown", 0);
                         if (ai_j.contains("patrol_waypoints") && ai_j["patrol_waypoints"].is_array()) {
                             for (const auto& wp : ai_j["patrol_waypoints"]) {
                                 ai.patrol_waypoints.push_back({wp[0].get<int32_t>(), wp[1].get<int32_t>()});
@@ -553,7 +583,10 @@ public:
                             .omtose_blizzard_timer = jt.value("omtose_blizzard_timer", 0.0f),
                             .frost_armor = jt.value("frost_armor", 80),
                             .aura_radius = jt.value("aura_radius", 4),
-                            .is_sealed_in_azath = jt.value("is_sealed_in_azath", false)
+                            .is_sealed_in_azath = jt.value("is_sealed_in_azath", false),
+                            .phase = static_cast<BossPhase>(jt.value("phase", static_cast<uint8_t>(BossPhase::Phase1_FrostBastion))),
+                            .bulwark_cooldown = jt.value("bulwark_cooldown", 0),
+                            .phase3_rift_opened = jt.value("phase3_rift_opened", false)
                         });
                     }
 
@@ -704,6 +737,33 @@ public:
                         .is_armed = m.value("is_armed", true)
                     });
                 }
+            }
+
+            // 8. 恢复跨区块支线与音频状态
+            if (root.contains("side_quests") && root["side_quests"].is_object()) {
+                const auto& sq = root["side_quests"];
+                state.quests.catacombs_entered = sq.value("catacombs_entered", false);
+                state.quests.barrow_entered = sq.value("barrow_entered", false);
+                state.quests.barrow_ambush_spawned = sq.value("barrow_ambush_spawned", false);
+                state.quests.raest_finnest_weakened = sq.value("raest_finnest_weakened", false);
+                if (sq.contains("quests") && sq["quests"].is_array()) {
+                    state.quests.quests.clear();
+                    for (const auto& qj : sq["quests"]) {
+                        state.quests.quests.push_back(SideQuestRecord{
+                            .id = static_cast<SideQuestId>(qj.value("id", static_cast<uint8_t>(0))),
+                            .title = qj.value("title", ""),
+                            .objective = qj.value("objective", ""),
+                            .target_sector = static_cast<SectorId>(qj.value("target_sector", static_cast<uint8_t>(0))),
+                            .status = static_cast<QuestStatus>(qj.value("status", static_cast<uint8_t>(0))),
+                            .progress = qj.value("progress", 0),
+                            .required = qj.value("required", 1)
+                        });
+                    }
+                }
+            }
+            if (root.contains("audio") && root["audio"].is_object()) {
+                state.audio.current_bgm = static_cast<BgmTrack>(root["audio"].value("current_bgm", static_cast<uint8_t>(BgmTrack::DarujhistanNight)));
+                state.audio.muted = root["audio"].value("muted", false);
             }
 
             int32_t player_hp = (player != NULL_ENTITY && reg.has<ActorComponent>(player))

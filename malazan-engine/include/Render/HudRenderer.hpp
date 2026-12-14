@@ -8,6 +8,8 @@
 #include "Components/FactionReputationComponent.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Story/StorylineSystem.hpp"
+#include "Story/SideQuestSystem.hpp"
+#include "Render/AudioSystem.hpp"
 #include "Render/Font8x8.hpp"
 #include "Render/ViewportState.hpp"
 
@@ -44,7 +46,15 @@ public:
         FontRenderer::draw_text(renderer, act_title, hud_x + 8.0f, y + 6.0f, 1.45f, {0, 229, 255, 255});
         std::string obj_text = "OBJ: " + StorylineSystem::get_current_objective(state);
         FontRenderer::draw_text(renderer, obj_text, hud_x + 8.0f, y + 24.0f, 1.2f, {220, 220, 220, 255});
-        y += 52.0f;
+        y += 48.0f;
+
+        // 跨区块支线追踪与音频 BGM 状态
+        FontRenderer::draw_text(renderer, SideQuestSystem::get_active_quest_summary(state), hud_x, y, 1.3f, {255, 225, 130, 255});
+        y += 17.0f;
+        std::string bgm_str = std::string("[V] BGM: ") + AudioSystem::bgm_track_name(state.audio.current_bgm)
+                            + (state.audio.muted ? " (MUTED)" : " (ON)");
+        FontRenderer::draw_text(renderer, bgm_str, hud_x, y, 1.25f, state.audio.muted ? SDL_Color{150, 150, 150, 255} : SDL_Color{130, 220, 255, 255});
+        y += 18.0f;
 
         // 阵营声望矩阵显示
         if (kalam != NULL_ENTITY && reg.has<FactionReputationComponent>(kalam)) {
@@ -166,8 +176,9 @@ public:
         if (boss_ent != NULL_ENTITY && reg.has<ActorComponent>(boss_ent) && reg.has<JaghutTyrantComponent>(boss_ent)) {
             auto& boss_a = reg.get<ActorComponent>(boss_ent);
             auto& boss_c = reg.get<JaghutTyrantComponent>(boss_ent);
-            std::string boss_str = "[BOSS: RAEST] HP: " + std::to_string(boss_a.hp) + "/" + std::to_string(boss_a.max_hp)
-                                   + " | FROST ARMOR: " + std::to_string(boss_c.frost_armor);
+            std::string boss_str = "[BOSS: RAEST P" + std::to_string(static_cast<int>(boss_c.phase)) + "] HP: "
+                                   + std::to_string(boss_a.hp) + "/" + std::to_string(boss_a.max_hp)
+                                   + " | FROST: " + std::to_string(boss_c.frost_armor);
             FontRenderer::draw_text(renderer, boss_str, hud_x, y, 1.45f, {0, 229, 255, 255});
             y += 18.0f;
         }
