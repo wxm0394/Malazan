@@ -55,7 +55,6 @@ public:
         size_t last_idx = m_dense.size() - 1;
 
         if (dense_idx != last_idx) {
-            // Swap with last element for O(1) removal
             Entity last_entity = m_dense_entities[last_idx];
             m_dense[dense_idx] = std::move(m_dense[last_idx]);
             m_dense_entities[dense_idx] = last_entity;
@@ -110,11 +109,50 @@ public:
         return id;
     }
 
+    // 按指定实体 ID 重建实体（供全实体级存档反序列化使用）
+    Entity create_entity_with_id(Entity id) {
+        if (id == NULL_ENTITY) {
+            return create_entity();
+        }
+        if (std::find(m_active_entities.begin(), m_active_entities.end(), id) == m_active_entities.end()) {
+            m_active_entities.push_back(id);
+        }
+        if (id >= m_next_entity_id) {
+            m_next_entity_id = id + 1;
+        }
+        return id;
+    }
+
     void destroy_entity(Entity entity) {
         for (auto& [type, pool] : m_pools) {
             pool->remove(entity);
         }
         std::erase(m_active_entities, entity);
+    }
+
+    // 清空全部实体与组件池，重置实体 ID 分配器
+    void clear() {
+        m_pools.clear();
+        m_active_entities.clear();
+        m_next_entity_id = 1;
+    }
+
+    [[nodiscard]] const std::vector<Entity>& active_entities() const {
+        return m_active_entities;
+    }
+
+    [[nodiscard]] size_t entity_count() const {
+        return m_active_entities.size();
+    }
+
+    [[nodiscard]] Entity next_entity_id() const {
+        return m_next_entity_id;
+    }
+
+    void set_next_entity_id(Entity next_id) {
+        if (next_id > m_next_entity_id) {
+            m_next_entity_id = next_id;
+        }
     }
 
     template <typename T, typename... Args>
@@ -142,7 +180,6 @@ public:
     class MultiView {
     public:
         MultiView(Registry* reg) : m_reg(reg) {
-            // 找到包含元素最少的组件池以优化遍历迭代次数
             find_smallest_pool();
         }
 

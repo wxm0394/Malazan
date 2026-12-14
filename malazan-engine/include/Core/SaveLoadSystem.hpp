@@ -1,8 +1,10 @@
 #pragma once
 #include "Core/ECS.hpp"
 #include "Core/Types.hpp"
+#include "Core/WorldState.hpp"
 #include "Core/json.hpp"
 #include "Components/Components.hpp"
+#include "Components/AIComponent.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Components/OtataralComponent.hpp"
 #include "Components/DragnipurComponent.hpp"
@@ -10,13 +12,8 @@
 #include "Components/BossComponent.hpp"
 #include "Items/Item.hpp"
 #include "World/DarujhistanMap.hpp"
-#include "World/HazardSystem.hpp"
-#include "Systems/TurnSystem.hpp"
-#include "Systems/WarrenSystem.hpp"
-#include "Systems/WarrenRiftSystem.hpp"
-#include "Systems/SquadTacticsSystem.hpp"
+#include "World/WorldSector.hpp"
 #include "Story/StorylineSystem.hpp"
-#include "Systems/DeckOfDragonsSystem.hpp"
 
 #include <chrono>
 #include <ctime>
@@ -48,12 +45,33 @@ public:
         return oss.str();
     }
 
+    // 读档全量重建后，按角色特征重新解析核心实体句柄（供视口与小队协同使用）
+    static void resolve_key_entities(
+        Registry& reg,
+        Entity& out_quick_ben,
+        Entity& out_claw
+    ) {
+        out_quick_ben = NULL_ENTITY;
+        out_claw = NULL_ENTITY;
+        for (auto [ent, actor] : reg.view<ActorComponent>()) {
+            if (out_quick_ben == NULL_ENTITY &&
+                (actor.name.find("Quick Ben") != std::string::npos || actor.name.find("快班") != std::string::npos)) {
+                out_quick_ben = ent;
+            }
+            if (out_claw == NULL_ENTITY && actor.faction == Faction::ImperialClaw) {
+                out_claw = ent;
+            }
+        }
+    }
+
     static bool save_game(
         const std::string& filepath,
         Registry& reg,
         const DarujhistanMap& map,
+        const WorldState& state,
         Entity player,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        const WorldManager* world = nullptr
     ) {
         try {
             std::filesystem::path p(filepath);
@@ -62,98 +80,238 @@ public:
             }
 
             json root;
-            root["engine_version"] = "Malazan-0.4.0-Phase4";
+            root["engine_version"] = "Malazan-0.6.0-FullEntity";
             root["save_timestamp"] = current_utc_timestamp();
-            root["global_tick"] = TurnSystem::global_tick_count;
-            root["current_act"] = static_cast<uint8_t>(StorylineSystem::current_act);
-            root["azath_alertness"] = WarrenSystem::azath_house_alertness;
-            root["active_tarot_card"] = DeckOfDragonsSystem::active_card.title;
 
-            // 1. 玩家专属数据保存
-            if (reg.has<ActorComponent>(player) && reg.has<PositionComponent>(player)) {
-                auto& p_actor = reg.get<ActorComponent>(player);
-                auto& p_pos = reg.get<PositionComponent>(player);
+            // 1. 世界全局状态 (WorldState)
+            root["global_tick"] = state.turn.global_tick_count;
+            root["storyline"] = {
+                {"current_act", static_cast<uint8_t>(state.storyline.current_act)},
+                {"claws_eliminated", state.storyline.claws_eliminated},
+                {"claws_required", state.storyline.claws_required},
+                {"boss_raest_entity", state.storyline.boss_raest_entity}
+            };
+            root["azath_alertness"] = state.warren.azath_house_alertness;
+            root["active_tarot_card"] = {
+                {"title", state.deck.active_card.title},
+                {"house", static_cast<uint8_t>(state.deck.active_card.house)},
+                {"patron_name", state.deck.active_card.patron_name},
+                {"omen_description", state.deck.active_card.omen_description},
+                {"warren_power_mult", state.deck.active_card.warren_power_mult},
+                {"stealth_mult", state.deck.active_card.stealth_mult},
+                {"oponn_gamble_chance", state.deck.active_card.oponn_gamble_chance},
+                {"backfire_mult", state.deck.active_card.backfire_mult},
+                {"moranth_blast_mult", state.deck.active_card.moranth_blast_mult}
+            };
+            root["active_sector"] = static_cast<uint8_t>(world ? world->active_sector_id() : SectorId::PhoenixInnQuarter);
+            root["player_entity"] = player;
+            root["next_entity_id"] = reg.next_entity_id();
 
-                json p_json;
-                p_json["name"] = p_actor.name;
-                p_json["hp"] = p_actor.hp;
-                p_json["max_hp"] = p_actor.max_hp;
-                p_json["is_alive"] = p_actor.is_alive;
-                p_json["x"] = p_pos.coord.x;
-                p_json["y"] = p_pos.coord.y;
-                p_json["elevation"] = static_cast<uint8_t>(p_pos.elevation);
-                p_json["rooftop_jump_range"] = p_pos.rooftop_jump_range;
+            // 2. 全实体级完整序列化（覆盖所有 NPC、队友、敌人、Boss、蓝火节点与全部 15 种 ECS 组件）
+            json entities_arr = json::array();
+            for (Entity ent : reg.active_entities()) {
+                json ej;
+                ej["id"] = ent;
 
-                // 背包与装备保存
-                if (reg.has<InventoryComponent>(player)) {
-                    auto& inv = reg.get<InventoryComponent>(player);
-                    if (inv.equipped_main_hand.has_value()) {
-                        p_json["equipped_main_hand"] = inv.equipped_main_hand->id;
+                if (reg.has<ActorComponent>(ent)) {
+                    const auto& a = reg.get<ActorComponent>(ent);
+                    ej["actor"] = {
+                        {"name", a.name},
+                        {"faction", static_cast<uint8_t>(a.faction)},
+                        {"hp", a.hp},
+                        {"max_hp", a.max_hp},
+                        {"is_alive", a.is_alive}
+                    };
+                }
+
+                if (reg.has<PositionComponent>(ent)) {
+                    const auto& pos = reg.get<PositionComponent>(ent);
+                    ej["position"] = {
+                        {"x", pos.coord.x},
+                        {"y", pos.coord.y},
+                        {"elevation", static_cast<uint8_t>(pos.elevation)},
+                        {"can_climb_roofs", pos.can_climb_roofs},
+                        {"rooftop_jump_range", pos.rooftop_jump_range},
+                        {"sector", static_cast<uint8_t>(pos.sector)}
+                    };
+                }
+
+                if (reg.has<TurnEnergyComponent>(ent)) {
+                    const auto& te = reg.get<TurnEnergyComponent>(ent);
+                    ej["turn_energy"] = {
+                        {"energy", te.energy},
+                        {"speed", te.speed}
+                    };
+                }
+
+                if (reg.has<WarrenChannelerComponent>(ent)) {
+                    const auto& wc = reg.get<WarrenChannelerComponent>(ent);
+                    json aff_obj = json::object();
+                    for (const auto& [wtype, val] : wc.affinities) {
+                        aff_obj[std::to_string(static_cast<uint8_t>(wtype))] = val;
                     }
-                    if (inv.equipped_off_hand.has_value()) {
-                        p_json["equipped_off_hand"] = inv.equipped_off_hand->id;
+                    ej["warren_channeler"] = {
+                        {"affinities", aff_obj},
+                        {"current_stress", wc.current_stress},
+                        {"max_safe_stress", wc.max_safe_stress},
+                        {"chaos_corruption", wc.chaos_corruption}
+                    };
+                }
+
+                if (reg.has<StealthComponent>(ent)) {
+                    const auto& st = reg.get<StealthComponent>(ent);
+                    ej["stealth"] = {
+                        {"in_stealth", st.in_stealth},
+                        {"stealth_power", st.stealth_power},
+                        {"noise_radius", st.noise_radius}
+                    };
+                }
+
+                if (reg.has<BlueFireNodeComponent>(ent)) {
+                    const auto& bf = reg.get<BlueFireNodeComponent>(ent);
+                    ej["blue_fire_node"] = {
+                        {"x", bf.coord.x},
+                        {"y", bf.coord.y},
+                        {"gas_pressure", bf.gas_pressure},
+                        {"is_lit", bf.is_lit},
+                        {"is_leaking", bf.is_leaking},
+                        {"blast_yield", bf.blast_yield},
+                        {"blast_radius", bf.blast_radius}
+                    };
+                }
+
+                if (reg.has<MoranthMunitionComponent>(ent)) {
+                    const auto& mm = reg.get<MoranthMunitionComponent>(ent);
+                    json ammo_obj = json::object();
+                    for (const auto& [mtype, count] : mm.ammo) {
+                        ammo_obj[std::to_string(static_cast<uint8_t>(mtype))] = count;
                     }
-                    json backpack_arr = json::array();
-                    for (const auto& item : inv.backpack) {
-                        backpack_arr.push_back({
-                            {"id", item.id},
-                            {"name", item.name},
-                            {"charges", item.charges}
+                    ej["moranth_munition"] = {{"ammo", ammo_obj}};
+                }
+
+                if (reg.has<TacticalElevationComponent>(ent)) {
+                    const auto& tec = reg.get<TacticalElevationComponent>(ent);
+                    ej["tactical_elevation"] = {
+                        {"high_ground_dmg_bonus", tec.high_ground_dmg_bonus},
+                        {"low_ground_hit_penalty", tec.low_ground_hit_penalty}
+                    };
+                }
+
+                if (reg.has<AIComponent>(ent)) {
+                    const auto& ai = reg.get<AIComponent>(ent);
+                    json wps = json::array();
+                    for (const auto& wp : ai.patrol_waypoints) {
+                        wps.push_back({wp.x, wp.y});
+                    }
+                    ej["ai"] = {
+                        {"state", static_cast<uint8_t>(ai.state)},
+                        {"target_x", ai.target_interest_pos.x},
+                        {"target_y", ai.target_interest_pos.y},
+                        {"sight_range", ai.sight_range},
+                        {"hearing_range", ai.hearing_range},
+                        {"attack_range", ai.attack_range},
+                        {"attack_power", ai.attack_power},
+                        {"alert_meter", ai.alert_meter},
+                        {"patrol_waypoints", wps},
+                        {"current_waypoint_idx", ai.current_waypoint_idx}
+                    };
+                }
+
+                if (reg.has<JaghutTyrantComponent>(ent)) {
+                    const auto& jt = reg.get<JaghutTyrantComponent>(ent);
+                    ej["jaghut_tyrant"] = {
+                        {"is_empowered", jt.is_empowered},
+                        {"omtose_blizzard_timer", jt.omtose_blizzard_timer},
+                        {"frost_armor", jt.frost_armor},
+                        {"aura_radius", jt.aura_radius},
+                        {"is_sealed_in_azath", jt.is_sealed_in_azath}
+                    };
+                }
+
+                if (reg.has<FinnestRelicComponent>(ent)) {
+                    const auto& fr = reg.get<FinnestRelicComponent>(ent);
+                    ej["finnest_relic"] = {
+                        {"x", fr.current_coord.x},
+                        {"y", fr.current_coord.y},
+                        {"is_unsealed", fr.is_unsealed},
+                        {"chaotic_attraction", fr.chaotic_attraction}
+                    };
+                }
+
+                if (reg.has<DragnipurComponent>(ent)) {
+                    const auto& drag = reg.get<DragnipurComponent>(ent);
+                    json souls_arr = json::array();
+                    for (const auto& s : drag.trapped_souls) {
+                        souls_arr.push_back({
+                            {"name", s.name},
+                            {"former_faction", static_cast<uint8_t>(s.former_faction)},
+                            {"combat_power", s.combat_power},
+                            {"pull_effort", s.pull_effort}
                         });
                     }
-                    p_json["backpack"] = backpack_arr;
+                    ej["dragnipur"] = {
+                        {"trapped_souls", souls_arr},
+                        {"wagon_weight", drag.wagon_weight},
+                        {"chaos_pursuit_distance", drag.chaos_pursuit_distance},
+                        {"terror_aura_radius", drag.terror_aura_radius},
+                        {"is_drawn", drag.is_drawn}
+                    };
                 }
 
-                // 阵营声望保存
-                if (reg.has<FactionReputationComponent>(player)) {
-                    auto& rep = reg.get<FactionReputationComponent>(player);
-                    json rep_json;
-                    for (auto& [fac, val] : rep.standing) {
-                        rep_json[std::to_string(static_cast<uint8_t>(fac))] = val;
+                if (reg.has<InventoryComponent>(ent)) {
+                    const auto& inv = reg.get<InventoryComponent>(ent);
+                    json inv_j;
+                    inv_j["max_capacity"] = inv.max_capacity;
+                    if (inv.equipped_main_hand.has_value()) {
+                        inv_j["equipped_main_hand"] = serialize_item(*inv.equipped_main_hand);
                     }
-                    p_json["faction_standing"] = rep_json;
-                }
-
-                root["player"] = p_json;
-            }
-
-            // 2. 德拉格尼普尔黑剑世界状态保存
-            for (auto [ent, drag, actor] : reg.view<DragnipurComponent, ActorComponent>()) {
-                (void)ent;
-                json drag_json;
-                drag_json["bearer"] = actor.name;
-                drag_json["wagon_weight"] = drag.wagon_weight;
-                drag_json["chaos_distance"] = drag.chaos_pursuit_distance;
-                json souls_arr = json::array();
-                for (const auto& s : drag.trapped_souls) {
-                    souls_arr.push_back({
-                        {"name", s.name},
-                        {"former_faction", static_cast<uint8_t>(s.former_faction)},
-                        {"combat_power", s.combat_power},
-                        {"pull_effort", s.pull_effort}
-                    });
-                }
-                drag_json["trapped_souls"] = souls_arr;
-                root["dragnipur"] = drag_json;
-                break;
-            }
-
-            // 3. 地图状态保存 (坍塌的屋顶)
-            json collapsed_arr = json::array();
-            for (int32_t y = 0; y < map.height(); ++y) {
-                for (int32_t x = 0; x < map.width(); ++x) {
-                    Vec2i p_tile{x, y};
-                    const auto& r_cell = map.get_cell(p_tile, ElevationLevel::Rooftop);
-                    if (r_cell.roof_collapsed) {
-                        collapsed_arr.push_back({x, y});
+                    if (inv.equipped_off_hand.has_value()) {
+                        inv_j["equipped_off_hand"] = serialize_item(*inv.equipped_off_hand);
                     }
+                    json bp_arr = json::array();
+                    for (const auto& item : inv.backpack) {
+                        bp_arr.push_back(serialize_item(item));
+                    }
+                    inv_j["backpack"] = bp_arr;
+                    ej["inventory"] = inv_j;
                 }
+
+                if (reg.has<OtataralComponent>(ent)) {
+                    const auto& ota = reg.get<OtataralComponent>(ent);
+                    ej["otataral"] = {
+                        {"radius", ota.radius},
+                        {"deaden_intensity", ota.deaden_intensity},
+                        {"is_active", ota.is_active}
+                    };
+                }
+
+                if (reg.has<FactionReputationComponent>(ent)) {
+                    const auto& rep = reg.get<FactionReputationComponent>(ent);
+                    json rep_j = json::object();
+                    for (const auto& [fac, val] : rep.standing) {
+                        rep_j[std::to_string(static_cast<uint8_t>(fac))] = val;
+                    }
+                    ej["faction_reputation"] = {{"standing", rep_j}};
+                }
+
+                entities_arr.push_back(std::move(ej));
             }
-            root["map_collapsed_roofs"] = collapsed_arr;
+            root["entities"] = std::move(entities_arr);
+
+            // 3. 地图状态保存 (支持多区块坍塌屋顶 + 单地图兼容)
+            if (world) {
+                json sector_roofs = json::object();
+                for (const auto& [sid, sec_ptr] : world->sectors()) {
+                    if (!sec_ptr) continue;
+                    sector_roofs[std::to_string(static_cast<uint8_t>(sid))] = collect_collapsed_roofs(sec_ptr->map());
+                }
+                root["sector_collapsed_roofs"] = std::move(sector_roofs);
+            }
+            root["map_collapsed_roofs"] = collect_collapsed_roofs(map);
 
             // 4. 灾害系统 (瓦斯气云)
             json gas_arr = json::array();
-            for (const auto& g : HazardSystem::active_gas_clouds) {
+            for (const auto& g : state.hazards.active_gas_clouds) {
                 gas_arr.push_back({
                     {"x", g.pos.x},
                     {"y", g.pos.y},
@@ -165,9 +323,9 @@ public:
             root["gas_clouds"] = gas_arr;
 
             // 5. 沃伦裂隙状态
-            root["local_planar_stress"] = WarrenRiftSystem::local_planar_stress;
+            root["local_planar_stress"] = state.rifts.local_planar_stress;
             json rifts_arr = json::array();
-            for (const auto& r : WarrenRiftSystem::active_rifts) {
+            for (const auto& r : state.rifts.active_rifts) {
                 rifts_arr.push_back({
                     {"x", r.pos.x},
                     {"y", r.pos.y},
@@ -183,7 +341,7 @@ public:
 
             // 6. 工兵已布设地雷
             json mines_arr = json::array();
-            for (const auto& m : SquadTacticsSystem::deployed_mines) {
+            for (const auto& m : state.squad.deployed_mines) {
                 mines_arr.push_back({
                     {"x", m.pos.x},
                     {"y", m.pos.y},
@@ -196,7 +354,6 @@ public:
             }
             root["deployed_mines"] = mines_arr;
 
-            // 写入磁盘文件
             std::ofstream out_file(filepath);
             if (!out_file.is_open()) {
                 out_logs.push_back("[存档失败] 无法创建存档文件: " + filepath);
@@ -204,9 +361,10 @@ public:
             }
             out_file << root.dump(2);
             out_logs.push_back("=================================================================");
-            out_logs.push_back("【世界存档成功】进度已安全写入: " + filepath);
-            out_logs.push_back("当前世界时间片: Tick " + std::to_string(TurnSystem::global_tick_count)
-                               + " | 剧幕: " + StorylineSystem::get_act_title());
+            out_logs.push_back("【全实体世界存档成功】进度已安全写入: " + filepath);
+            out_logs.push_back("已序列化实体数: " + std::to_string(reg.entity_count())
+                               + " | 时间片: Tick " + std::to_string(state.turn.global_tick_count)
+                               + " | 剧幕: " + StorylineSystem::get_act_title(state));
             out_logs.push_back("=================================================================");
             return true;
         } catch (const std::exception& e) {
@@ -215,12 +373,15 @@ public:
         }
     }
 
+    // 支持从完全空的 Registry + 初始 WorldState 完整重建所有动态生成的 NPC、敌人、Boss 与环境状态
     static bool load_game(
         const std::string& filepath,
         Registry& reg,
         DarujhistanMap& map,
+        WorldState& state,
         Entity& player,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        WorldManager* world = nullptr
     ) {
         try {
             std::ifstream in_file(filepath);
@@ -231,106 +392,272 @@ public:
 
             json root = json::parse(in_file);
 
-            // 恢复全局状态
-            TurnSystem::global_tick_count = root.value("global_tick", static_cast<uint64_t>(0));
-            StorylineSystem::current_act = static_cast<StoryAct>(root.value("current_act", 1));
-            WarrenSystem::azath_house_alertness = root.value("azath_alertness", 0.0f);
+            // 1. 清空现有世界与 ECS 注册表，确保可从空 Registry 无损重建
+            state.reset();
+            reg.clear();
 
-            // 恢复当前龙之塔罗牌
+            // 2. 恢复 WorldState 全局状态
+            state.turn.global_tick_count = root.value("global_tick", static_cast<uint64_t>(0));
+            if (root.contains("storyline") && root["storyline"].is_object()) {
+                const auto& st = root["storyline"];
+                state.storyline.current_act = static_cast<StoryAct>(st.value("current_act", static_cast<uint8_t>(StoryAct::Act1_Infiltration)));
+                state.storyline.claws_eliminated = st.value("claws_eliminated", 0);
+                state.storyline.claws_required = st.value("claws_required", 1);
+                state.storyline.boss_raest_entity = st.value("boss_raest_entity", NULL_ENTITY);
+            } else {
+                state.storyline.current_act = static_cast<StoryAct>(root.value("current_act", static_cast<uint8_t>(StoryAct::Act1_Infiltration)));
+            }
+
+            state.warren.azath_house_alertness = root.value("azath_alertness", 0.0f);
+            if (world && root.contains("active_sector")) {
+                world->set_active_sector(static_cast<SectorId>(root["active_sector"].get<uint8_t>()));
+            }
+
             if (root.contains("active_tarot_card")) {
-                std::string saved_title = root["active_tarot_card"].get<std::string>();
-                for (const auto& card : DeckOfDragonsSystem::deck) {
-                    if (card.title == saved_title) {
-                        DeckOfDragonsSystem::active_card = card;
-                        break;
-                    }
-                }
-            }
-
-            // 恢复玩家状态
-            if (root.contains("player") && reg.has<ActorComponent>(player) && reg.has<PositionComponent>(player)) {
-                const auto& p_json = root["player"];
-                auto& p_actor = reg.get<ActorComponent>(player);
-                auto& p_pos = reg.get<PositionComponent>(player);
-
-                p_actor.hp = p_json.value("hp", 100);
-                p_actor.max_hp = p_json.value("max_hp", 100);
-                p_actor.is_alive = p_json.value("is_alive", true);
-                p_pos.coord = {p_json.value("x", 6), p_json.value("y", 6)};
-                p_pos.elevation = static_cast<ElevationLevel>(p_json.value("elevation", 2));
-                p_pos.rooftop_jump_range = p_json.value("rooftop_jump_range", 3);
-
-                // 恢复装备与背包
-                if (reg.has<InventoryComponent>(player)) {
-                    auto& inv = reg.get<InventoryComponent>(player);
-                    if (p_json.contains("equipped_main_hand")) {
-                        inv.equipped_main_hand = ItemFactory::create_by_id(p_json["equipped_main_hand"].get<std::string>());
-                    } else {
-                        inv.equipped_main_hand.reset();
-                    }
-                    if (p_json.contains("equipped_off_hand")) {
-                        inv.equipped_off_hand = ItemFactory::create_by_id(p_json["equipped_off_hand"].get<std::string>());
-                    } else {
-                        inv.equipped_off_hand.reset();
-                    }
-                    if (p_json.contains("backpack")) {
-                        inv.backpack.clear();
-                        for (const auto& item_j : p_json["backpack"]) {
-                            std::string item_id = item_j.value("id", "unknown_item");
-                            int32_t charges = item_j.value("charges", 1);
-                            inv.backpack.push_back(ItemFactory::create_by_id(item_id, charges));
+                if (root["active_tarot_card"].is_object()) {
+                    const auto& c = root["active_tarot_card"];
+                    state.deck.active_card = TarotCard{
+                        .title = c.value("title", "沉睡地母 (The Sleeping Mother)"),
+                        .house = static_cast<DeckHouse>(c.value("house", static_cast<uint8_t>(DeckHouse::HighHouseLife))),
+                        .patron_name = c.value("patron_name", "伯恩 (Burn)"),
+                        .omen_description = c.value("omen_description", ""),
+                        .warren_power_mult = c.value("warren_power_mult", 1.0f),
+                        .stealth_mult = c.value("stealth_mult", 1.0f),
+                        .oponn_gamble_chance = c.value("oponn_gamble_chance", 0.0f),
+                        .backfire_mult = c.value("backfire_mult", 1.0f),
+                        .moranth_blast_mult = c.value("moranth_blast_mult", 1.0f)
+                    };
+                } else if (root["active_tarot_card"].is_string()) {
+                    std::string saved_title = root["active_tarot_card"].get<std::string>();
+                    for (const auto& card : state.deck.deck) {
+                        if (card.title == saved_title) {
+                            state.deck.active_card = card;
+                            break;
                         }
                     }
                 }
+            }
 
-                // 恢复阵营声望
-                if (p_json.contains("faction_standing") && reg.has<FactionReputationComponent>(player)) {
-                    auto& rep = reg.get<FactionReputationComponent>(player);
-                    rep.standing.clear();
-                    for (auto& [k, v] : p_json["faction_standing"].items()) {
-                        Faction f = static_cast<Faction>(std::stoi(k));
-                        rep.standing[f] = v.get<int32_t>();
+            // 3. 全实体重建
+            if (root.contains("entities") && root["entities"].is_array()) {
+                for (const auto& ej : root["entities"]) {
+                    Entity ent = reg.create_entity_with_id(ej.value("id", NULL_ENTITY));
+
+                    if (ej.contains("actor")) {
+                        const auto& a = ej["actor"];
+                        reg.emplace<ActorComponent>(ent, ActorComponent{
+                            .name = a.value("name", "Unnamed"),
+                            .faction = static_cast<Faction>(a.value("faction", static_cast<uint8_t>(Faction::NeutralCivilians))),
+                            .hp = a.value("hp", 100),
+                            .max_hp = a.value("max_hp", 100),
+                            .is_alive = a.value("is_alive", true)
+                        });
+                    }
+
+                    if (ej.contains("position")) {
+                        const auto& pos = ej["position"];
+                        reg.emplace<PositionComponent>(ent, PositionComponent{
+                            .coord = {pos.value("x", 0), pos.value("y", 0)},
+                            .elevation = static_cast<ElevationLevel>(pos.value("elevation", static_cast<uint8_t>(ElevationLevel::Street))),
+                            .can_climb_roofs = pos.value("can_climb_roofs", false),
+                            .rooftop_jump_range = pos.value("rooftop_jump_range", 2),
+                            .sector = static_cast<SectorId>(pos.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
+                        });
+                    }
+
+                    if (ej.contains("turn_energy")) {
+                        const auto& te = ej["turn_energy"];
+                        reg.emplace<TurnEnergyComponent>(ent, TurnEnergyComponent{
+                            .energy = te.value("energy", 0),
+                            .speed = te.value("speed", 1000)
+                        });
+                    }
+
+                    if (ej.contains("warren_channeler")) {
+                        const auto& wc_j = ej["warren_channeler"];
+                        WarrenChannelerComponent wc;
+                        wc.current_stress = wc_j.value("current_stress", 0.0f);
+                        wc.max_safe_stress = wc_j.value("max_safe_stress", 100.0f);
+                        wc.chaos_corruption = wc_j.value("chaos_corruption", 0.0f);
+                        if (wc_j.contains("affinities") && wc_j["affinities"].is_object()) {
+                            for (auto& [k, v] : wc_j["affinities"].items()) {
+                                wc.affinities[static_cast<WarrenType>(std::stoi(k))] = v.get<float>();
+                            }
+                        }
+                        reg.emplace<WarrenChannelerComponent>(ent, std::move(wc));
+                    }
+
+                    if (ej.contains("stealth")) {
+                        const auto& st = ej["stealth"];
+                        reg.emplace<StealthComponent>(ent, StealthComponent{
+                            .in_stealth = st.value("in_stealth", false),
+                            .stealth_power = st.value("stealth_power", 60.0f),
+                            .noise_radius = st.value("noise_radius", 0.0f)
+                        });
+                    }
+
+                    if (ej.contains("blue_fire_node")) {
+                        const auto& bf = ej["blue_fire_node"];
+                        reg.emplace<BlueFireNodeComponent>(ent, BlueFireNodeComponent{
+                            .coord = {bf.value("x", 0), bf.value("y", 0)},
+                            .gas_pressure = bf.value("gas_pressure", 100.0f),
+                            .is_lit = bf.value("is_lit", true),
+                            .is_leaking = bf.value("is_leaking", false),
+                            .blast_yield = bf.value("blast_yield", 65),
+                            .blast_radius = bf.value("blast_radius", 3)
+                        });
+                    }
+
+                    if (ej.contains("moranth_munition")) {
+                        const auto& mm_j = ej["moranth_munition"];
+                        MoranthMunitionComponent mm;
+                        if (mm_j.contains("ammo") && mm_j["ammo"].is_object()) {
+                            for (auto& [k, v] : mm_j["ammo"].items()) {
+                                mm.ammo[static_cast<MoranthMunitionType>(std::stoi(k))] = v.get<uint32_t>();
+                            }
+                        }
+                        reg.emplace<MoranthMunitionComponent>(ent, std::move(mm));
+                    }
+
+                    if (ej.contains("tactical_elevation")) {
+                        const auto& tec = ej["tactical_elevation"];
+                        reg.emplace<TacticalElevationComponent>(ent, TacticalElevationComponent{
+                            .high_ground_dmg_bonus = tec.value("high_ground_dmg_bonus", 0.35f),
+                            .low_ground_hit_penalty = tec.value("low_ground_hit_penalty", 0.25f)
+                        });
+                    }
+
+                    if (ej.contains("ai")) {
+                        const auto& ai_j = ej["ai"];
+                        AIComponent ai;
+                        ai.state = static_cast<AIBehaviorState>(ai_j.value("state", static_cast<uint8_t>(AIBehaviorState::Patrol)));
+                        ai.target_interest_pos = {ai_j.value("target_x", 0), ai_j.value("target_y", 0)};
+                        ai.sight_range = ai_j.value("sight_range", 6);
+                        ai.hearing_range = ai_j.value("hearing_range", 8);
+                        ai.attack_range = ai_j.value("attack_range", 2);
+                        ai.attack_power = ai_j.value("attack_power", 28);
+                        ai.alert_meter = ai_j.value("alert_meter", 0.0f);
+                        ai.current_waypoint_idx = ai_j.value("current_waypoint_idx", static_cast<size_t>(0));
+                        if (ai_j.contains("patrol_waypoints") && ai_j["patrol_waypoints"].is_array()) {
+                            for (const auto& wp : ai_j["patrol_waypoints"]) {
+                                ai.patrol_waypoints.push_back({wp[0].get<int32_t>(), wp[1].get<int32_t>()});
+                            }
+                        }
+                        reg.emplace<AIComponent>(ent, std::move(ai));
+                    }
+
+                    if (ej.contains("jaghut_tyrant")) {
+                        const auto& jt = ej["jaghut_tyrant"];
+                        reg.emplace<JaghutTyrantComponent>(ent, JaghutTyrantComponent{
+                            .is_empowered = jt.value("is_empowered", true),
+                            .omtose_blizzard_timer = jt.value("omtose_blizzard_timer", 0.0f),
+                            .frost_armor = jt.value("frost_armor", 80),
+                            .aura_radius = jt.value("aura_radius", 4),
+                            .is_sealed_in_azath = jt.value("is_sealed_in_azath", false)
+                        });
+                    }
+
+                    if (ej.contains("finnest_relic")) {
+                        const auto& fr = ej["finnest_relic"];
+                        reg.emplace<FinnestRelicComponent>(ent, FinnestRelicComponent{
+                            .current_coord = {fr.value("x", 10), fr.value("y", 6)},
+                            .is_unsealed = fr.value("is_unsealed", false),
+                            .chaotic_attraction = fr.value("chaotic_attraction", 100.0f)
+                        });
+                    }
+
+                    if (ej.contains("dragnipur")) {
+                        const auto& d_j = ej["dragnipur"];
+                        DragnipurComponent drag;
+                        drag.wagon_weight = d_j.value("wagon_weight", 1200.0f);
+                        drag.chaos_pursuit_distance = d_j.value("chaos_pursuit_distance", 85.0f);
+                        drag.terror_aura_radius = d_j.value("terror_aura_radius", 5.0f);
+                        drag.is_drawn = d_j.value("is_drawn", true);
+                        if (d_j.contains("trapped_souls") && d_j["trapped_souls"].is_array()) {
+                            for (const auto& s : d_j["trapped_souls"]) {
+                                drag.trapped_souls.push_back(TrappedSoul{
+                                    .name = s.value("name", "Unknown Soul"),
+                                    .former_faction = static_cast<Faction>(s.value("former_faction", static_cast<uint8_t>(Faction::NeutralCivilians))),
+                                    .combat_power = s.value("combat_power", 100),
+                                    .pull_effort = s.value("pull_effort", 1.0f)
+                                });
+                            }
+                        }
+                        reg.emplace<DragnipurComponent>(ent, std::move(drag));
+                    }
+
+                    if (ej.contains("inventory")) {
+                        const auto& inv_j = ej["inventory"];
+                        InventoryComponent inv;
+                        inv.max_capacity = inv_j.value("max_capacity", static_cast<size_t>(16));
+                        if (inv_j.contains("equipped_main_hand")) {
+                            inv.equipped_main_hand = deserialize_item(inv_j["equipped_main_hand"]);
+                        }
+                        if (inv_j.contains("equipped_off_hand")) {
+                            inv.equipped_off_hand = deserialize_item(inv_j["equipped_off_hand"]);
+                        }
+                        if (inv_j.contains("backpack") && inv_j["backpack"].is_array()) {
+                            for (const auto& ij : inv_j["backpack"]) {
+                                inv.backpack.push_back(deserialize_item(ij));
+                            }
+                        }
+                        reg.emplace<InventoryComponent>(ent, std::move(inv));
+                    }
+
+                    if (ej.contains("otataral")) {
+                        const auto& ota = ej["otataral"];
+                        reg.emplace<OtataralComponent>(ent, OtataralComponent{
+                            .radius = ota.value("radius", 3.5f),
+                            .deaden_intensity = ota.value("deaden_intensity", 1.0f),
+                            .is_active = ota.value("is_active", true)
+                        });
+                    }
+
+                    if (ej.contains("faction_reputation")) {
+                        const auto& rep_j = ej["faction_reputation"];
+                        FactionReputationComponent rep;
+                        rep.standing.clear();
+                        if (rep_j.contains("standing") && rep_j["standing"].is_object()) {
+                            for (auto& [k, v] : rep_j["standing"].items()) {
+                                rep.standing[static_cast<Faction>(std::stoi(k))] = v.get<int32_t>();
+                            }
+                        }
+                        reg.emplace<FactionReputationComponent>(ent, std::move(rep));
                     }
                 }
             }
 
-            // 恢复德拉格尼普尔状态
-            if (root.contains("dragnipur")) {
-                const auto& d_json = root["dragnipur"];
-                for (auto [ent, drag, actor] : reg.view<DragnipurComponent, ActorComponent>()) {
-                    (void)ent;
-                    (void)actor;
-                    drag.wagon_weight = d_json.value("wagon_weight", 1200.0f);
-                    drag.chaos_pursuit_distance = d_json.value("chaos_distance", 85.0f);
-                    if (d_json.contains("trapped_souls")) {
-                        drag.trapped_souls.clear();
-                        for (const auto& s : d_json["trapped_souls"]) {
-                            drag.trapped_souls.push_back(TrappedSoul{
-                                .name = s.value("name", "Unknown Soul"),
-                                .former_faction = static_cast<Faction>(s.value("former_faction", static_cast<uint8_t>(Faction::NeutralCivilians))),
-                                .combat_power = s.value("combat_power", 100),
-                                .pull_effort = s.value("pull_effort", 1.0f)
-                            });
+            if (root.contains("next_entity_id")) {
+                reg.set_next_entity_id(root["next_entity_id"].get<Entity>());
+            }
+            player = root.value("player_entity", NULL_ENTITY);
+
+            // 4. 恢复多区块/单地图坍塌屋顶
+            if (world && root.contains("sector_collapsed_roofs") && root["sector_collapsed_roofs"].is_object()) {
+                for (auto& [sid, sec_ptr] : world->sectors()) {
+                    if (!sec_ptr) continue;
+                    sec_ptr->map().restore_all_rooftops();
+                    std::string key = std::to_string(static_cast<uint8_t>(sid));
+                    if (root["sector_collapsed_roofs"].contains(key)) {
+                        for (const auto& c_pt : root["sector_collapsed_roofs"][key]) {
+                            sec_ptr->map().collapse_rooftop({c_pt[0].get<int32_t>(), c_pt[1].get<int32_t>()});
                         }
                     }
-                    break;
+                }
+            } else {
+                map.restore_all_rooftops();
+                if (root.contains("map_collapsed_roofs")) {
+                    for (const auto& c_pt : root["map_collapsed_roofs"]) {
+                        map.collapse_rooftop({c_pt[0].get<int32_t>(), c_pt[1].get<int32_t>()});
+                    }
                 }
             }
 
-            // 恢复地图坍塌瓦砾（先还原存档后新坍塌的屋顶，再重放存档中的坍塌记录）
-            map.restore_all_rooftops();
-            if (root.contains("map_collapsed_roofs")) {
-                for (const auto& c_pt : root["map_collapsed_roofs"]) {
-                    Vec2i p_tile{c_pt[0].get<int32_t>(), c_pt[1].get<int32_t>()};
-                    map.collapse_rooftop(p_tile);
-                }
-            }
-
-            // 恢复瓦斯气云
+            // 5. 恢复瓦斯气云
             if (root.contains("gas_clouds")) {
-                HazardSystem::active_gas_clouds.clear();
+                state.hazards.active_gas_clouds.clear();
                 for (const auto& g : root["gas_clouds"]) {
-                    HazardSystem::active_gas_clouds.push_back(GasCloud{
+                    state.hazards.active_gas_clouds.push_back(GasCloud{
                         .pos = {g.value("x", 0), g.value("y", 0)},
                         .elev = static_cast<ElevationLevel>(g.value("elevation", static_cast<uint8_t>(ElevationLevel::Street))),
                         .concentration = g.value("concentration", 80.0f),
@@ -339,14 +666,14 @@ public:
                 }
             }
 
-            // 恢复沃伦裂隙
-            WarrenRiftSystem::local_planar_stress = root.value("local_planar_stress", 0.0f);
+            // 6. 恢复沃伦裂隙
+            state.rifts.local_planar_stress = root.value("local_planar_stress", 0.0f);
             if (root.contains("warren_rifts")) {
-                WarrenRiftSystem::active_rifts.clear();
+                state.rifts.active_rifts.clear();
                 for (const auto& r : root["warren_rifts"]) {
                     Vec2i rp{r.value("x", 0), r.value("y", 0)};
                     auto re = static_cast<ElevationLevel>(r.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)));
-                    WarrenRiftSystem::active_rifts.push_back(WarrenRift{
+                    state.rifts.active_rifts.push_back(WarrenRift{
                         .pos = rp,
                         .elev = re,
                         .coord = rp,
@@ -360,13 +687,13 @@ public:
                 }
             }
 
-            // 恢复工兵地雷
+            // 7. 恢复工兵地雷
             if (root.contains("deployed_mines")) {
-                SquadTacticsSystem::deployed_mines.clear();
+                state.squad.deployed_mines.clear();
                 for (const auto& m : root["deployed_mines"]) {
                     Vec2i mp{m.value("x", 0), m.value("y", 0)};
                     auto me = static_cast<ElevationLevel>(m.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)));
-                    SquadTacticsSystem::deployed_mines.push_back(SapperMine{
+                    state.squad.deployed_mines.push_back(SapperMine{
                         .pos = mp,
                         .elev = me,
                         .coord = mp,
@@ -379,17 +706,76 @@ public:
                 }
             }
 
+            int32_t player_hp = (player != NULL_ENTITY && reg.has<ActorComponent>(player))
+                ? reg.get<ActorComponent>(player).hp : 0;
             out_logs.push_back("=================================================================");
-            out_logs.push_back("【世界读档成功】已成功恢复达鲁基斯坦战术局势!");
-            out_logs.push_back("当前主线: " + StorylineSystem::get_act_title() 
-                               + " | 玩家 HP: " + std::to_string(reg.get<ActorComponent>(player).hp)
-                               + " | 恢复世界时间片: Tick " + std::to_string(TurnSystem::global_tick_count));
+            out_logs.push_back("【全实体世界读档成功】已从存档完整重建达鲁基斯坦战术局势!");
+            out_logs.push_back("重建实体数: " + std::to_string(reg.entity_count())
+                               + " | 当前主线: " + StorylineSystem::get_act_title(state)
+                               + " | 玩家 HP: " + std::to_string(player_hp)
+                               + " | Tick " + std::to_string(state.turn.global_tick_count));
             out_logs.push_back("=================================================================");
             return true;
         } catch (const std::exception& e) {
             out_logs.push_back(std::string("[读档异常] ") + e.what());
             return false;
         }
+    }
+
+private:
+    static json collect_collapsed_roofs(const DarujhistanMap& map) {
+        json collapsed_arr = json::array();
+        for (int32_t y = 0; y < map.height(); ++y) {
+            for (int32_t x = 0; x < map.width(); ++x) {
+                Vec2i p_tile{x, y};
+                if (map.get_cell(p_tile, ElevationLevel::Rooftop).roof_collapsed) {
+                    collapsed_arr.push_back({x, y});
+                }
+            }
+        }
+        return collapsed_arr;
+    }
+
+    static json serialize_item(const Item& item) {
+        return json{
+            {"id", item.id},
+            {"name", item.name},
+            {"description", item.description},
+            {"category", static_cast<uint8_t>(item.category)},
+            {"rarity", static_cast<uint8_t>(item.rarity)},
+            {"damage", item.damage},
+            {"damage_type", static_cast<uint8_t>(item.damage_type)},
+            {"armor_bonus", item.armor_bonus},
+            {"has_otataral", item.has_otataral},
+            {"otataral_radius", item.otataral_radius},
+            {"is_munition", item.is_munition},
+            {"munition_type", static_cast<uint8_t>(item.munition_type)},
+            {"heal_amount", item.heal_amount},
+            {"charges", item.charges},
+            {"max_charges", item.max_charges}
+        };
+    }
+
+    static Item deserialize_item(const json& j) {
+        if (j.is_string()) {
+            return ItemFactory::create_by_id(j.get<std::string>());
+        }
+        Item item = ItemFactory::create_by_id(j.value("id", "unknown_item"), j.value("charges", 1));
+        if (j.contains("name")) item.name = j["name"].get<std::string>();
+        if (j.contains("description")) item.description = j["description"].get<std::string>();
+        if (j.contains("category")) item.category = static_cast<ItemCategory>(j["category"].get<uint8_t>());
+        if (j.contains("rarity")) item.rarity = static_cast<ItemRarity>(j["rarity"].get<uint8_t>());
+        if (j.contains("damage")) item.damage = j["damage"].get<int32_t>();
+        if (j.contains("damage_type")) item.damage_type = static_cast<DamageType>(j["damage_type"].get<uint8_t>());
+        if (j.contains("armor_bonus")) item.armor_bonus = j["armor_bonus"].get<int32_t>();
+        if (j.contains("has_otataral")) item.has_otataral = j["has_otataral"].get<bool>();
+        if (j.contains("otataral_radius")) item.otataral_radius = j["otataral_radius"].get<float>();
+        if (j.contains("is_munition")) item.is_munition = j["is_munition"].get<bool>();
+        if (j.contains("munition_type")) item.munition_type = static_cast<MoranthMunitionType>(j["munition_type"].get<uint8_t>());
+        if (j.contains("heal_amount")) item.heal_amount = j["heal_amount"].get<int32_t>();
+        if (j.contains("charges")) item.charges = j["charges"].get<int32_t>();
+        if (j.contains("max_charges")) item.max_charges = j["max_charges"].get<int32_t>();
+        return item;
     }
 };
 

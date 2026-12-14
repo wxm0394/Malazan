@@ -3,6 +3,7 @@
 #include "Core/Types.hpp"
 #include "Components/Components.hpp"
 #include "Components/FactionReputationComponent.hpp"
+#include "Core/WorldState.hpp"
 #include "Systems/WarrenSystem.hpp"
 #include <string>
 #include <vector>
@@ -112,6 +113,7 @@ public:
         Entity player,
         int choice_idx,
         Registry& reg,
+        WorldState& state,
         std::vector<std::string>& out_logs
     ) {
         if (!reg.has<ActorComponent>(npc) || !reg.has<ActorComponent>(player)) return;
@@ -122,10 +124,10 @@ public:
             if (choice_idx == 0) {
                 // 获得大梦庇护
                 player_actor.hp = std::min(player_actor.max_hp, player_actor.hp + 30);
-                WarrenSystem::azath_house_alertness = std::max(0.0f, WarrenSystem::azath_house_alertness - 15.0f);
+                state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 15.0f);
                 out_logs.push_back(">>> 【大梦哲人恩赐】克鲁普塞给你一块热气腾腾的蜂蜜糕点!");
                 out_logs.push_back("古泉法力抚平了达鲁基斯坦地脉异动: 阿扎斯警觉度回落至 " 
-                                   + std::to_string(WarrenSystem::azath_house_alertness).substr(0, 4) + "%!");
+                                   + std::to_string(state.warren.azath_house_alertness).substr(0, 4) + "%!");
             }
         } else if (npc_actor.name.find("Crokus") != std::string::npos || npc_actor.name.find("克罗库斯") != std::string::npos) {
             if (choice_idx == 0) {

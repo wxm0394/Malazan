@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MalazanEngine VERSION 0.4.0 LANGUAGES CXX)
+project(MalazanEngine VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,17 @@ else()
     pkg_check_modules(SDL3 REQUIRED sdl3)
     target_include_directories(darujhistan_slice PRIVATE ${SDL3_INCLUDE_DIRS})
     target_link_libraries(darujhistan_slice PRIVATE ${SDL3_LIBRARIES})
+
+    # 可选启用 SDL3_ttf 原生 UTF-8 中文 TrueType 渲染（无此库时自动降级到内置 8x8 点阵字库）
+    pkg_check_modules(SDL3_TTF sdl3-ttf)
+    if(SDL3_TTF_FOUND)
+        message(STATUS "SDL3_ttf found: Native UTF-8 CJK GUI rendering ENABLED")
+        target_compile_definitions(darujhistan_slice PRIVATE MALAZAN_HAS_SDL3_TTF)
+        target_include_directories(darujhistan_slice PRIVATE ${SDL3_TTF_INCLUDE_DIRS})
+        target_link_libraries(darujhistan_slice PRIVATE ${SDL3_TTF_LIBRARIES})
+    else()
+        message(STATUS "SDL3_ttf not found: Using built-in 8x8 bitmap font fallback (install libsdl3-ttf-dev for native CJK GUI)")
+    endif()
 endif()
 
 add_custom_command(TARGET darujhistan_slice POST_BUILD

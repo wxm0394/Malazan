@@ -1,8 +1,16 @@
 #pragma once
 #include <SDL3/SDL.h>
+#ifdef MALAZAN_HAS_SDL3_TTF
+#include <SDL3_ttf/SDL_ttf.h>
+#endif
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
-#include <cstdint>
+#include <unordered_map>
+#include <vector>
 
 namespace Malazan {
 
@@ -12,16 +20,106 @@ inline std::string utf8_truncate(std::string_view text, size_t max_bytes) {
         return std::string(text);
     }
     size_t len = max_bytes;
-    // 回退跳过 UTF-8 续字节 (10xxxxxx)
     while (len > 0 && (static_cast<unsigned char>(text[len]) & 0xC0) == 0x80) {
         --len;
     }
     return std::string(text.substr(0, len));
 }
 
-// 内置完整 8x8 ASCII 点阵字体渲染器（支持全套可打印 ASCII 32~126 + UTF-8 安全解码与中文标点映射）
+// 双后端字体渲染器：
+// 1. 优先使用 SDL3_ttf 加载系统/项目内中文字体，实现原生 UTF-8 中文抗锯齿渲染与纹理缓存；
+// 2. 无 SDL3_ttf 或未找到系统字体时，自动降级为内置全套 ASCII 8x8 点阵字体。
 class FontRenderer {
 public:
+    static bool init_ttf(const std::string& custom_font_path = "") {
+#ifdef MALAZAN_HAS_SDL3_TTF
+        if (s_ttf_ready) return true;
+        if (!TTF_Init()) {
+            SDL_Log("TTF_Init failed: %s (falling back to 8x8 bitmap font)", SDL_GetError());
+            return false;
+        }
+
+        std::vector<std::string> candidates;
+        if (!custom_font_path.empty()) {
+            candidates.push_back(custom_font_path);
+        }
+        // 项目内置字体路径优先
+        candidates.push_back("assets/fonts/NotoSansCJK-Regular.ttc");
+        candidates.push_back("assets/fonts/SourceHanSansSC-Regular.otf");
+        candidates.push_back("assets/fonts/font.ttf");
+        // Linux 常见中文字体（Debian / Kali / Ubuntu / Arch / Fedora）
+        candidates.push_back("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc");
+        candidates.push_back("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc");
+        candidates.push_back("/usr/share/fonts/truetype/noto/NotoSansSC-Regular.otf");
+        candidates.push_back("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc");
+        candidates.push_back("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc");
+        candidates.push_back("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf");
+        candidates.push_back("/usr/share/fonts/truetype/arphic/uming.ttc");
+        candidates.push_back("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+        // macOS & Windows 常见中文字体
+        candidates.push_back("/System/Library/Fonts/PingFang.ttc");
+        candidates.push_back("/System/Library/Fonts/STHeiti Medium.ttc");
+        candidates.push_back("C:/Windows/Fonts/msyh.ttc");
+        candidates.push_back("C:/Windows/Fonts/simhei.ttf");
+
+        for (const auto& path : candidates) {
+            if (std::filesystem::exists(path)) {
+                TTF_Font* probe = TTF_OpenFont(path.c_str(), 16.0f);
+                if (probe) {
+                    s_font_path = path;
+                    s_fonts[16] = probe;
+                    s_ttf_ready = true;
+                    SDL_Log("Native CJK TTF font loaded: %s", path.c_str());
+                    return true;
+                }
+            }
+        }
+
+        SDL_Log("No CJK TTF font found on system; falling back to 8x8 bitmap font.");
+        TTF_Quit();
+        return false;
+#else
+        (void)custom_font_path;
+        return false;
+#endif
+    }
+
+    static void shutdown_ttf() {
+#ifdef MALAZAN_HAS_SDL3_TTF
+        for (auto& [key, entry] : s_tex_cache) {
+            if (entry.texture) {
+                SDL_DestroyTexture(entry.texture);
+            }
+        }
+        s_tex_cache.clear();
+
+        for (auto& [sz, font] : s_fonts) {
+            if (font) {
+                TTF_CloseFont(font);
+            }
+        }
+        s_fonts.clear();
+
+        if (s_ttf_ready) {
+            TTF_Quit();
+            s_ttf_ready = false;
+        }
+        s_font_path.clear();
+#endif
+    }
+
+    [[nodiscard]] static bool is_ttf_active() {
+#ifdef MALAZAN_HAS_SDL3_TTF
+        return s_ttf_ready;
+#else
+        return false;
+#endif
+    }
+
+    [[nodiscard]] static const std::string& active_font_path() {
+        return s_font_path;
+    }
+
     static void draw_char(SDL_Renderer* renderer, char c, float x, float y, float scale, SDL_Color color) {
         SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
 
@@ -39,7 +137,7 @@ public:
         }
     }
 
-    // 将 UTF-8 字符串转换为可在 8x8 ASCII 字体中紧凑清晰显示的文本
+    // 将 UTF-8 字符串转换为可在 8x8 ASCII 降级字体中紧凑清晰显示的文本
     static std::string normalize_for_bitmap(std::string_view text) {
         std::string out;
         out.reserve(text.size());
@@ -65,7 +163,6 @@ public:
                 continue;
             }
 
-            // 解码多字节 UTF-8 码点
             uint32_t cp = 0;
             size_t seq_len = 1;
             if ((b & 0xE0) == 0xC0 && i + 1 < text.size()) {
@@ -85,25 +182,21 @@ public:
             }
             i += seq_len;
 
-            // 常见全角中文标点映射到 ASCII，避免丢失结构分隔符
             switch (cp) {
-                case 0x3010: push_ascii('['); break; // 【
-                case 0x3011: push_ascii(']'); break; // 】
-                case 0xFF08: push_ascii('('); break; // （
-                case 0xFF09: push_ascii(')'); break; // ）
-                case 0xFF1A: push_ascii(':'); break; // ：
-                case 0xFF0C: push_ascii(','); break; // ，
-                case 0x3002: push_ascii('.'); break; // 。
-                case 0xFF01: push_ascii('!'); break; // ！
-                case 0xFF1F: push_ascii('?'); break; // ？
-                case 0x00B7: push_ascii('.'); break; // ·
-                case 0x2014: push_ascii('-'); break; // —
-                case 0x201C: case 0x201D: push_ascii('"'); break; // “ ”
-                case 0x3000: push_ascii(' '); break; // 全角空格
-                default:
-                    // 非 ASCII 汉字不占据 3x 空白，保持紧凑对齐（完整 UTF-8 日志同步输出到终端）
-                    push_ascii(' ');
-                    break;
+                case 0x3010: push_ascii('['); break;
+                case 0x3011: push_ascii(']'); break;
+                case 0xFF08: push_ascii('('); break;
+                case 0xFF09: push_ascii(')'); break;
+                case 0xFF1A: push_ascii(':'); break;
+                case 0xFF0C: push_ascii(','); break;
+                case 0x3002: push_ascii('.'); break;
+                case 0xFF01: push_ascii('!'); break;
+                case 0xFF1F: push_ascii('?'); break;
+                case 0x00B7: push_ascii('.'); break;
+                case 0x2014: push_ascii('-'); break;
+                case 0x201C: case 0x201D: push_ascii('"'); break;
+                case 0x3000: push_ascii(' '); break;
+                default: push_ascii(' '); break;
             }
         }
 
@@ -115,6 +208,14 @@ public:
     }
 
     static void draw_text(SDL_Renderer* renderer, std::string_view text, float x, float y, float scale, SDL_Color color) {
+        if (text.empty()) return;
+
+#ifdef MALAZAN_HAS_SDL3_TTF
+        if (s_ttf_ready) {
+            draw_text_ttf(renderer, text, x, y, scale, color);
+            return;
+        }
+#endif
         std::string normalized = normalize_for_bitmap(text);
         float cur_x = x;
         float cur_y = y;
@@ -130,6 +231,82 @@ public:
     }
 
 private:
+#ifdef MALAZAN_HAS_SDL3_TTF
+    struct CachedTexture {
+        SDL_Texture* texture{nullptr};
+        float w{0.0f};
+        float h{0.0f};
+    };
+
+    static TTF_Font* get_font_for_size(int pt_size) {
+        auto it = s_fonts.find(pt_size);
+        if (it != s_fonts.end()) return it->second;
+        TTF_Font* font = TTF_OpenFont(s_font_path.c_str(), static_cast<float>(pt_size));
+        if (font) {
+            s_fonts[pt_size] = font;
+        }
+        return font;
+    }
+
+    static void draw_text_ttf(SDL_Renderer* renderer, std::string_view text, float x, float y, float scale, SDL_Color color) {
+        int pt_size = std::clamp(static_cast<int>(scale * 11.0f), 11, 36);
+        TTF_Font* font = get_font_for_size(pt_size);
+        if (!font) return;
+
+        float cur_y = y;
+        size_t start = 0;
+        while (start < text.size()) {
+            size_t end = text.find('\n', start);
+            if (end == std::string_view::npos) end = text.size();
+            std::string_view line = text.substr(start, end - start);
+
+            if (!line.empty()) {
+                std::string key;
+                key.reserve(line.size() + 24);
+                key.append(std::to_string(pt_size)).push_back('|');
+                key.append(std::to_string(color.r)).push_back(',');
+                key.append(std::to_string(color.g)).push_back(',');
+                key.append(std::to_string(color.b)).push_back(',');
+                key.append(std::to_string(color.a)).push_back('|');
+                key.append(line);
+
+                auto it = s_tex_cache.find(key);
+                if (it == s_tex_cache.end()) {
+                    // 控制缓存上限，避免长局游戏显存膨胀
+                    if (s_tex_cache.size() >= 512) {
+                        for (auto& [k, e] : s_tex_cache) {
+                            if (e.texture) SDL_DestroyTexture(e.texture);
+                        }
+                        s_tex_cache.clear();
+                    }
+
+                    SDL_Surface* surf = TTF_RenderText_Blended(font, line.data(), line.size(), color);
+                    if (surf) {
+                        SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
+                        CachedTexture entry{tex, static_cast<float>(surf->w), static_cast<float>(surf->h)};
+                        SDL_DestroySurface(surf);
+                        it = s_tex_cache.emplace(std::move(key), entry).first;
+                    }
+                }
+
+                if (it != s_tex_cache.end() && it->second.texture) {
+                    SDL_FRect dst{x, cur_y, it->second.w, it->second.h};
+                    SDL_RenderTexture(renderer, it->second.texture, nullptr, &dst);
+                }
+            }
+
+            cur_y += static_cast<float>(pt_size) + 4.0f;
+            if (end == text.size()) break;
+            start = end + 1;
+        }
+    }
+
+    static inline bool s_ttf_ready{false};
+    static inline std::unordered_map<int, TTF_Font*> s_fonts;
+    static inline std::unordered_map<std::string, CachedTexture> s_tex_cache;
+#endif
+    static inline std::string s_font_path;
+
     static void get_glyph_data(char c, uint8_t glyph[8]) {
         switch (c) {
             case 'A': case 'a': glyph[0]=0x18; glyph[1]=0x24; glyph[2]=0x42; glyph[3]=0x7E; glyph[4]=0x42; glyph[5]=0x42; glyph[6]=0x42; break;
