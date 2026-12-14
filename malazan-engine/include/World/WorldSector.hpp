@@ -203,6 +203,7 @@ public:
         Registry& reg,
         std::vector<std::string>& out_logs,
         const std::vector<Entity>& companions = {},
+        ScreenEffectsState* screen_fx = nullptr,
         int32_t max_dist = 1
     ) {
         if (!reg.has<PositionComponent>(player)) return false;
@@ -212,7 +213,7 @@ public:
             out_logs.push_back("[区块传送] 周围没有可通行的跨区块网关（请靠近金色光柱传送门按 [P]）。");
             return false;
         }
-        return switch_sector(portal->dest_sector, portal->dest_pos, portal->dest_elev, portal->portal_name, player, reg, out_logs, companions);
+        return switch_sector(portal->dest_sector, portal->dest_pos, portal->dest_elev, portal->portal_name, player, reg, out_logs, companions, screen_fx);
     }
 
     bool switch_sector(
@@ -223,7 +224,8 @@ public:
         Entity player,
         Registry& reg,
         std::vector<std::string>& out_logs,
-        const std::vector<Entity>& companions = {}
+        const std::vector<Entity>& companions = {},
+        ScreenEffectsState* screen_fx = nullptr
     ) {
         if (!has_sector(target_sector) || !reg.has<PositionComponent>(player)) {
             return false;
@@ -259,7 +261,9 @@ public:
             c_pos.sector = target_sector;
         }
 
-        ScreenEffects::trigger_distortion_wave(0.45f);
+        if (screen_fx) {
+            ScreenEffects::trigger_distortion_wave(*screen_fx, 0.45f);
+        }
         out_logs.push_back("=================================================================");
         out_logs.push_back("【区块无缝切换】经由 [" + via_portal_name + "]");
         out_logs.push_back("  " + from_name + "  -->  " + to_name);
@@ -267,6 +271,14 @@ public:
                            + ") | 层级: " + std::string(elevation_to_string(dest_elev)));
         out_logs.push_back("=================================================================");
         return true;
+    }
+
+    [[nodiscard]] const std::unordered_map<SectorId, std::unique_ptr<WorldSector>>& sectors() const {
+        return m_sectors;
+    }
+
+    [[nodiscard]] std::unordered_map<SectorId, std::unique_ptr<WorldSector>>& sectors() {
+        return m_sectors;
     }
 
 private:

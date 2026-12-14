@@ -1,0 +1,204 @@
+#pragma once
+#include <SDL3/SDL.h>
+#include "Core/ECS.hpp"
+#include "Core/Types.hpp"
+#include "Core/WorldState.hpp"
+#include "Components/Components.hpp"
+#include "Components/BossComponent.hpp"
+#include "Components/FactionReputationComponent.hpp"
+#include "Systems/InteractionSystem.hpp"
+#include "Story/StorylineSystem.hpp"
+#include "Render/Font8x8.hpp"
+#include "Render/ViewportState.hpp"
+
+#include <algorithm>
+#include <string>
+
+namespace Malazan {
+
+class HudRenderer {
+public:
+    static void render_hud(
+        SDL_Renderer* renderer,
+        const ViewportState& vp,
+        Registry& reg,
+        const WorldState& state,
+        Entity kalam,
+        Entity quick_ben,
+        Entity claw
+    ) {
+        float hud_x = 880.0f;
+        float y = 30.0f;
+
+        FontRenderer::draw_text(renderer, "DARUJHISTAN: CITY OF BLUE FIRE", hud_x, y, 2.2f, {230, 200, 120, 255});
+        y += 34.0f;
+
+        // 主线战役任务追踪指示
+        SDL_FRect quest_bg{hud_x, y, 520.0f, 44.0f};
+        SDL_SetRenderDrawColor(renderer, 20, 28, 42, 255);
+        SDL_RenderFillRect(renderer, &quest_bg);
+        SDL_SetRenderDrawColor(renderer, 0, 180, 255, 255);
+        SDL_RenderRect(renderer, &quest_bg);
+
+        std::string act_title = "[MAIN QUEST] " + StorylineSystem::get_act_title(state);
+        FontRenderer::draw_text(renderer, act_title, hud_x + 8.0f, y + 6.0f, 1.45f, {0, 229, 255, 255});
+        std::string obj_text = "OBJ: " + StorylineSystem::get_current_objective(state);
+        FontRenderer::draw_text(renderer, obj_text, hud_x + 8.0f, y + 24.0f, 1.2f, {220, 220, 220, 255});
+        y += 52.0f;
+
+        // 阵营声望矩阵显示
+        if (kalam != NULL_ENTITY && reg.has<FactionReputationComponent>(kalam)) {
+            auto& rep = reg.get<FactionReputationComponent>(kalam);
+            std::string rep_str = "[REP] PHOENIX: " + std::to_string(rep.get(Faction::PhoenixInnCircle))
+                                + " | GUILD: " + std::to_string(rep.get(Faction::CityAssassinsGuild))
+                                + " | CLAW: " + std::to_string(rep.get(Faction::ImperialClaw));
+            FontRenderer::draw_text(renderer, rep_str, hud_x, y, 1.4f, {200, 230, 180, 255});
+            y += 20.0f;
+        }
+
+        // 附近 NPC 交互提示
+        if (kalam != NULL_ENTITY) {
+            Entity nearby = InteractionSystem::find_nearby_interactable(kalam, reg, 2);
+            if (nearby != NULL_ENTITY && reg.has<ActorComponent>(nearby)) {
+                std::string talk_prompt = ">>> [E] TALK TO: " + reg.get<ActorComponent>(nearby).name;
+                FontRenderer::draw_text(renderer, talk_prompt, hud_x, y, 1.45f, {255, 220, 0, 255});
+                y += 20.0f;
+            }
+        }
+
+        // 当前大世界区块与附近传送门提示
+        if (vp.world) {
+            std::string sec_str = "[区块] " + vp.world->active_sector().name();
+            FontRenderer::draw_text(renderer, sec_str, hud_x, y, 1.4f, {255, 210, 120, 255});
+            y += 18.0f;
+            if (kalam != NULL_ENTITY && reg.has<PositionComponent>(kalam)) {
+                const auto& kp = reg.get<PositionComponent>(kalam);
+                if (const auto* portal = vp.world->find_nearby_portal(kp.coord, kp.elevation, 1)) {
+                    std::string p_str = ">>> [P] 传送门: " + portal->portal_name;
+                    FontRenderer::draw_text(renderer, p_str, hud_x, y, 1.4f, {0, 255, 220, 255});
+                    y += 18.0f;
+                }
+            }
+        }
+
+        // 当前高程与迷雾模式指示
+        std::string layer_str;
+        if (vp.view_elevation == ElevationLevel::Rooftop) {
+            layer_str = "[TAB] VIEW: ROOFTOP (SLATE & ALLEYS)";
+        } else if (vp.view_elevation == ElevationLevel::Underground) {
+            layer_str = "[TAB] VIEW: UNDERGROUND (CATACOMBS & GAS MAINS)";
+        } else {
+            layer_str = "[TAB] VIEW: STREET (COBBLESTONES & LAMPS)";
+        }
+        FontRenderer::draw_text(renderer, layer_str, hud_x, y, 1.5f, {0, 229, 255, 255});
+        y += 18.0f;
+
+        std::string fow_str = vp.fog_enabled ? "[F] FOG OF WAR: ENABLED" : "[F] FOG OF WAR: OMNISCIENT";
+        FontRenderer::draw_text(renderer, fow_str, hud_x, y, 1.4f, vp.fog_enabled ? SDL_Color{120, 255, 150, 255} : SDL_Color{255, 180, 50, 255});
+        y += 20.0f;
+
+        // 易爆高压瓦斯云警报指示
+        if (!state.hazards.active_gas_clouds.empty()) {
+            std::string gas_str = "WARNING: " + std::to_string(state.hazards.active_gas_clouds.size()) + " GAS CLOUDS (HIGH EXPLOSIVE!)";
+            FontRenderer::draw_text(renderer, gas_str, hud_x, y, 1.35f, {255, 70, 70, 255});
+            y += 18.0f;
+        }
+
+        // 全局阿扎斯之屋威胁槽
+        FontRenderer::draw_text(renderer, "AZATH HOUSE AWAKENING GAUGE:", hud_x, y, 1.5f, {200, 80, 80, 255});
+        y += 18.0f;
+
+        SDL_FRect bar_bg{hud_x, y, 520.0f, 12.0f};
+        SDL_SetRenderDrawColor(renderer, 40, 40, 40, 255);
+        SDL_RenderFillRect(renderer, &bar_bg);
+
+        float alert_pct = std::clamp(state.warren.azath_house_alertness / 100.0f, 0.0f, 1.0f);
+        SDL_FRect bar_fg{hud_x, y, 520.0f * alert_pct, 12.0f};
+        SDL_SetRenderDrawColor(renderer, 220, 30, 30, 255);
+        SDL_RenderFillRect(renderer, &bar_fg);
+        y += 22.0f;
+
+        // 龙之塔罗命理卡片
+        const auto& card = state.deck.active_card;
+        SDL_FRect tarot_bg{hud_x, y, 520.0f, 38.0f};
+        SDL_SetRenderDrawColor(renderer, 32, 28, 20, 255);
+        SDL_RenderFillRect(renderer, &tarot_bg);
+        SDL_SetRenderDrawColor(renderer, 218, 165, 32, 255);
+        SDL_RenderRect(renderer, &tarot_bg);
+
+        std::string card_hdr = "[FATE CARD] " + card.title + " (" + card.patron_name + ")";
+        FontRenderer::draw_text(renderer, card_hdr, hud_x + 8.0f, y + 4.0f, 1.35f, {255, 215, 0, 255});
+        std::string card_fx = "FX: SPELL x" + std::to_string(card.warren_power_mult).substr(0, 3)
+                              + " | STEALTH x" + std::to_string(card.stealth_mult).substr(0, 3)
+                              + " | BACKFIRE x" + std::to_string(card.backfire_mult).substr(0, 3);
+        FontRenderer::draw_text(renderer, card_fx, hud_x + 8.0f, y + 20.0f, 1.15f, {200, 200, 180, 255});
+        y += 44.0f;
+
+        // 角色状态卡片
+        auto draw_actor_stat = [&](Entity e, const std::string& title, SDL_Color color) {
+            if (e == NULL_ENTITY || !reg.has<ActorComponent>(e) || !reg.has<PositionComponent>(e)) return;
+            auto& a = reg.get<ActorComponent>(e);
+            auto& p = reg.get<PositionComponent>(e);
+
+            std::string elev_tag = "STREET";
+            if (p.elevation == ElevationLevel::Rooftop) elev_tag = "ROOF";
+            else if (p.elevation == ElevationLevel::Underground) elev_tag = "UNDER";
+
+            std::string status = title + " - HP: " + std::to_string(a.hp) + "/" + std::to_string(a.max_hp)
+                                 + " [" + elev_tag + "]";
+            FontRenderer::draw_text(renderer, status, hud_x, y, 1.45f, color);
+            y += 18.0f;
+        };
+
+        draw_actor_stat(kalam, "[K] KALAM MEKHAR", {80, 220, 100, 255});
+        draw_actor_stat(quick_ben, "[Q] QUICK BEN", {180, 120, 255, 255});
+        draw_actor_stat(claw, "[C] IMPERIAL CLAW", {255, 100, 100, 255});
+
+        for (auto [ent, actor, pos] : reg.view<ActorComponent, PositionComponent>()) {
+            (void)pos;
+            if (actor.faction == Faction::TlanImass) {
+                draw_actor_stat(ent, "[T] T'LAN IMASS", {230, 220, 180, 255});
+                break;
+            }
+        }
+
+        Entity boss_ent = state.storyline.boss_raest_entity;
+        if (boss_ent != NULL_ENTITY && reg.has<ActorComponent>(boss_ent) && reg.has<JaghutTyrantComponent>(boss_ent)) {
+            auto& boss_a = reg.get<ActorComponent>(boss_ent);
+            auto& boss_c = reg.get<JaghutTyrantComponent>(boss_ent);
+            std::string boss_str = "[BOSS: RAEST] HP: " + std::to_string(boss_a.hp) + "/" + std::to_string(boss_a.max_hp)
+                                   + " | FROST ARMOR: " + std::to_string(boss_c.frost_armor);
+            FontRenderer::draw_text(renderer, boss_str, hud_x, y, 1.45f, {0, 229, 255, 255});
+            y += 18.0f;
+        }
+
+        y += 6.0f;
+
+        // 操作指引面板
+        FontRenderer::draw_text(renderer, "TACTICAL COMMANDS:", hud_x, y, 1.55f, {255, 255, 255, 255});
+        y += 18.0f;
+        FontRenderer::draw_text(renderer, "[W,A,S,D] MOVE | [G] SEWER | [P] PORTAL | [TAB] ELEV", hud_x, y, 1.35f, {180, 180, 180, 255});
+        y += 15.0f;
+        FontRenderer::draw_text(renderer, "[C] CRAFT | [M] MINE | [R] SQUAD COVER", hud_x, y, 1.35f, {255, 140, 0, 255});
+        y += 15.0f;
+        FontRenderer::draw_text(renderer, "[F5] QUICK SAVE | [F9] QUICK LOAD | [E] TALK NPC", hud_x, y, 1.35f, {180, 220, 255, 255});
+        y += 15.0f;
+        FontRenderer::draw_text(renderer, "[1] SHADOWFIRE | [2] BURNER | [3] PLUNGE", hud_x, y, 1.35f, {180, 120, 255, 255});
+        y += 15.0f;
+        FontRenderer::draw_text(renderer, "[6] HEAL | [7] CUSSER | [8/X] DRAGNIPUR", hud_x, y, 1.35f, {255, 160, 50, 255});
+        y += 15.0f;
+        FontRenderer::draw_text(renderer, "[4] DECK OF DRAGONS | [5] AZATH SEAL", hud_x, y, 1.35f, {255, 215, 0, 255});
+        y += 22.0f;
+
+        // 战术战斗实时滚动日志
+        FontRenderer::draw_text(renderer, "--- TACTICAL COMBAT LOG ---", hud_x, y, 1.5f, {140, 140, 140, 255});
+        y += 18.0f;
+
+        for (const auto& log : vp.logs) {
+            FontRenderer::draw_text(renderer, "> " + log, hud_x, y, 1.3f, {220, 220, 220, 255});
+            y += 14.0f;
+        }
+    }
+};
+
+} // namespace Malazan

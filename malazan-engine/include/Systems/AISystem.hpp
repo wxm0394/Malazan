@@ -5,6 +5,7 @@
 #include "Components/OtataralComponent.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "Core/WorldState.hpp"
 #include "Systems/DeckOfDragonsSystem.hpp"
 #include "Systems/PathfindingSystem.hpp"
 #include "Systems/OtataralSystem.hpp"
@@ -20,6 +21,7 @@ public:
     static void update_ai_turns(
         Registry& reg,
         DarujhistanMap& map,
+        WorldState& state,
         Entity player_ent,
         std::vector<std::string>& out_logs
     ) {
@@ -33,7 +35,7 @@ public:
         if (reg.has<StealthComponent>(player_ent)) {
             auto& st = reg.get<StealthComponent>(player_ent);
             player_stealthed = st.in_stealth;
-            player_stealth_val = st.stealth_power * DeckOfDragonsSystem::active_card.stealth_mult;
+            player_stealth_val = st.stealth_power * state.deck.active_card.stealth_mult;
         }
 
         for (auto [ai_ent, ai_comp, actor, pos, energy] : 
@@ -70,7 +72,7 @@ public:
             if (ai_comp.state == AIBehaviorState::Combat) {
                 // 若已处于攻击射程内
                 if (dist_to_player <= ai_comp.attack_range) {
-                    execute_ai_attack(ai_ent, player_ent, reg, out_logs);
+                    execute_ai_attack(ai_ent, player_ent, reg, state, out_logs);
                     energy.consume(1000);
                     continue;
                 }
@@ -129,6 +131,7 @@ private:
         Entity attacker,
         Entity target,
         Registry& reg,
+        WorldState& state,
         std::vector<std::string>& out_logs
     ) {
         auto& atk_actor = reg.get<ActorComponent>(attacker);
@@ -146,10 +149,9 @@ private:
         }
 
         // 奥彭命运判定 (Oponn Gamble)
-        if (DeckOfDragonsSystem::active_card.oponn_gamble_chance > 0.0f) {
-            static std::mt19937 rng(999);
+        if (state.deck.active_card.oponn_gamble_chance > 0.0f) {
             std::uniform_real_distribution<float> d(0.0f, 1.0f);
-            if (d(rng) < DeckOfDragonsSystem::active_card.oponn_gamble_chance) {
+            if (d(state.ai_rng) < state.deck.active_card.oponn_gamble_chance) {
                 dmg *= 2;
                 out_logs.push_back("【奥彭硬币反转!】爪牙攻势受命运眷顾，暴击翻倍!");
             }
