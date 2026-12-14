@@ -43,7 +43,9 @@ public:
         if (!custom_font_path.empty()) {
             candidates.push_back(custom_font_path);
         }
-        // 项目内置字体路径优先
+        // 项目内置轻量开源中文字体优先（零宿主机字体依赖）
+        candidates.push_back("assets/fonts/NotoSansSC-Malazan.otf");
+        candidates.push_back("../assets/fonts/NotoSansSC-Malazan.otf");
         candidates.push_back("assets/fonts/NotoSansCJK-Regular.ttc");
         candidates.push_back("assets/fonts/SourceHanSansSC-Regular.otf");
         candidates.push_back("assets/fonts/font.ttf");

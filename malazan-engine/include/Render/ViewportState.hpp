@@ -6,16 +6,19 @@
 #include "World/DarujhistanMap.hpp"
 #include "World/WorldSector.hpp"
 #include "Systems/FOVSystem.hpp"
+#include "Systems/PathfindingSystem.hpp"
 #include "Story/DialogueSystem.hpp"
+#include "Render/IsoPicking.hpp"
 
 #include <deque>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace Malazan {
 
-// 视口共享状态容器（供 IsoWorldRenderer / HudRenderer / ModalRenderer / ViewportInputHandler 协作）
+// 视口共享状态容器（供 IsoWorldRenderer / MinimapRenderer / HudRenderer / ModalRenderer / ViewportInputHandler 协作）
 struct ViewportState {
     int width{1440};
     int height{860};
@@ -32,6 +35,16 @@ struct ViewportState {
     // NPC 对话状态
     Entity active_dialogue_npc{NULL_ENTITY};
     DialogueNode current_dialogue;
+
+    // 鼠标交互、目标选择与路径预览状态 (Phase 7)
+    std::optional<Vec2i> hovered_tile;
+    Entity selected_target{NULL_ENTITY};
+    std::vector<PathNode> active_mouse_path;
+    std::vector<UiHitBox> ui_buttons;
+
+    // 跨区块小地图状态 (Phase 7)
+    bool show_minimap{true};
+    std::optional<SectorId> minimap_sector_override;
 
     // 暴风雪粒子状态（替代原函数内 static 向量）
     std::vector<SDL_FPoint> snowflakes;

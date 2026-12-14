@@ -22,7 +22,7 @@ class HudRenderer {
 public:
     static void render_hud(
         SDL_Renderer* renderer,
-        const ViewportState& vp,
+        ViewportState& vp,
         Registry& reg,
         const WorldState& state,
         Entity kalam,
@@ -185,21 +185,51 @@ public:
 
         y += 6.0f;
 
-        // 操作指引面板
-        FontRenderer::draw_text(renderer, "TACTICAL COMMANDS:", hud_x, y, 1.55f, {255, 255, 255, 255});
+        // 锁定目标状态栏 (Phase 7 鼠标选目标)
+        if (vp.selected_target != NULL_ENTITY && reg.has<ActorComponent>(vp.selected_target)) {
+            const auto& ta = reg.get<ActorComponent>(vp.selected_target);
+            if (ta.is_alive) {
+                std::string t_str = "[TARGET] " + ta.name + " | HP: " + std::to_string(ta.hp) + "/" + std::to_string(ta.max_hp);
+                FontRenderer::draw_text(renderer, t_str, hud_x, y, 1.35f, {255, 110, 110, 255});
+                y += 18.0f;
+            }
+        }
+
+        // 可点击快捷战术按钮栏 (Phase 7 鼠标/键盘双模操作)
+        FontRenderer::draw_text(renderer, "TACTICAL ACTIONS (CLICK OR HOTKEY):", hud_x, y, 1.4f, {255, 255, 255, 255});
         y += 18.0f;
-        FontRenderer::draw_text(renderer, "[W,A,S,D] MOVE | [G] SEWER | [P] PORTAL | [TAB] ELEV", hud_x, y, 1.35f, {180, 180, 180, 255});
-        y += 15.0f;
-        FontRenderer::draw_text(renderer, "[C] CRAFT | [M] MINE | [R] SQUAD COVER", hud_x, y, 1.35f, {255, 140, 0, 255});
-        y += 15.0f;
-        FontRenderer::draw_text(renderer, "[F5] QUICK SAVE | [F9] QUICK LOAD | [E] TALK NPC", hud_x, y, 1.35f, {180, 220, 255, 255});
-        y += 15.0f;
-        FontRenderer::draw_text(renderer, "[1] SHADOWFIRE | [2] BURNER | [3] PLUNGE", hud_x, y, 1.35f, {180, 120, 255, 255});
-        y += 15.0f;
-        FontRenderer::draw_text(renderer, "[6] HEAL | [7] CUSSER | [8/X] DRAGNIPUR", hud_x, y, 1.35f, {255, 160, 50, 255});
-        y += 15.0f;
-        FontRenderer::draw_text(renderer, "[4] DECK OF DRAGONS | [5] AZATH SEAL", hud_x, y, 1.35f, {255, 215, 0, 255});
-        y += 22.0f;
+        struct QuickBtn { const char* label; SDL_Keycode key; SDL_Color col; };
+        const QuickBtn btns[] = {
+            {"[TAB] 层级", SDLK_TAB,   {120, 225, 255, 255}},
+            {"[P] 传送门", SDLK_P,     {255, 215, 80, 255}},
+            {"[I] 行囊",   SDLK_I,     {220, 220, 180, 255}},
+            {"[C] 炼金",   SDLK_C,     {255, 165, 60, 255}},
+            {"[M] 布雷",   SDLK_M,     {255, 120, 90, 255}},
+            {"[R] 协同",   SDLK_R,     {190, 140, 255, 255}},
+            {"[E] 对话",   SDLK_E,     {255, 230, 100, 255}},
+            {"[N] 小地图", SDLK_N,     {110, 240, 180, 255}},
+            {"[V] 静音",   SDLK_V,     {140, 210, 255, 255}},
+            {"[F5] 存档",  SDLK_F5,    {150, 235, 150, 255}},
+            {"[F9] 读档",  SDLK_F9,    {150, 210, 255, 255}},
+            {"[SPC] 待机", SDLK_SPACE, {200, 200, 200, 255}},
+        };
+        constexpr float btn_w = 126.0f;
+        constexpr float btn_h = 22.0f;
+        constexpr float btn_gap = 4.0f;
+        for (size_t i = 0; i < std::size(btns); ++i) {
+            float bx = hud_x + static_cast<float>(i % 4) * (btn_w + btn_gap);
+            float by = y + static_cast<float>(i / 4) * (btn_h + btn_gap);
+            SDL_FRect br{bx, by, btn_w, btn_h};
+            SDL_SetRenderDrawColor(renderer, 22, 30, 44, 240);
+            SDL_RenderFillRect(renderer, &br);
+            SDL_SetRenderDrawColor(renderer, 75, 105, 140, 255);
+            SDL_RenderRect(renderer, &br);
+            FontRenderer::draw_text(renderer, btns[i].label, bx + 6.0f, by + 4.0f, 1.15f, btns[i].col);
+            vp.ui_buttons.push_back(UiHitBox{bx, by, btn_w, btn_h, static_cast<uint32_t>(btns[i].key), 0});
+        }
+        y += 3.0f * (btn_h + btn_gap) + 6.0f;
+        FontRenderer::draw_text(renderer, "LMB: PATH/ATTACK/UI | RMB: CLEAR | [1~8] SKILLS | [F] FOG", hud_x, y, 1.15f, {165, 180, 200, 255});
+        y += 18.0f;
 
         // 战术战斗实时滚动日志
         FontRenderer::draw_text(renderer, "--- TACTICAL COMBAT LOG ---", hud_x, y, 1.5f, {140, 140, 140, 255});
