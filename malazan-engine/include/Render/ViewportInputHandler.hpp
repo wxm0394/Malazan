@@ -23,6 +23,8 @@
 #include "Story/SideQuestSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "Render/ViewportState.hpp"
+#include "Render/IsoPicking.hpp"
+#include "Systems/PathfindingSystem.hpp"
 
 #include <algorithm>
 #include <string>
@@ -417,6 +419,13 @@ public:
                 break;
             }
 
+            case SDLK_N:
+                vp.show_minimap = !vp.show_minimap;
+                vp.minimap_sector_override.reset();
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                vp.add_log(vp.show_minimap ? "【小地图】跨区块战术小地图已开启。" : "【小地图】跨区块战术小地图已隐藏。");
+                break;
+
             case SDLK_SPACE:
                 state.turn.global_tick_count++;
                 vp.add_log("时间片推移... (Tick +" + std::to_string(state.turn.global_tick_count) + ")");
@@ -428,32 +437,216 @@ public:
         }
 
         if (action_took_turn) {
-            DarujhistanMap& active_m = vp.world ? vp.world->active_map() : map;
-
-            std::vector<std::string> ai_logs;
-            AISystem::update_ai_turns(reg, active_m, state, kalam, ai_logs);
-            for (const auto& l : ai_logs) vp.add_log(l);
-
-            std::vector<std::string> story_logs;
-            StorylineSystem::check_progression(reg, active_m, state, story_logs);
-            for (const auto& l : story_logs) vp.add_log(l);
-
-            std::vector<std::string> quest_logs;
-            SideQuestSystem::update_quests(reg, state, kalam, quest_logs);
-            for (const auto& ql : quest_logs) vp.add_log(ql);
-
-            std::vector<std::string> rift_logs;
-            WarrenRiftSystem::update_rifts(reg, active_m, state, rift_logs);
-            for (const auto& rl : rift_logs) vp.add_log(rl);
-
-            std::vector<std::string> mine_trig_logs;
-            SquadTacticsSystem::check_mine_triggers(reg, active_m, state, mine_trig_logs);
-            for (const auto& mtl : mine_trig_logs) vp.add_log(mtl);
-
-            std::vector<std::string> skirm_logs;
-            SquadTacticsSystem::update_cross_faction_skirmishes(reg, active_m, skirm_logs);
-            for (const auto& skl : skirm_logs) vp.add_log(skl);
+            advance_turn_systems(vp, reg, map, state, kalam);
         }
+    }
+
+    static void handle_mouse_motion(float mx, float my, ViewportState& vp, const DarujhistanMap& map) {
+        if (mx >= 875.0f || (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height))) {
+            vp.hovered_tile.reset();
+            return;
+        }
+        float z = IsoPicking::elevation_to_z(vp.view_elevation);
+        Vec2i tile = IsoPicking::screen_to_world(mx, my, z);
+        if (map.in_bounds(tile)) {
+            vp.hovered_tile = tile;
+        } else {
+            vp.hovered_tile.reset();
+        }
+    }
+
+    static void handle_mouse_click(
+        float mx, float my, Uint8 button,
+        ViewportState& vp,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        Entity& kalam,
+        Entity& quick_ben,
+        Entity& claw
+    ) {
+        // 1. 优先命中 UI 按钮（逆序遍历，确保顶层弹窗按钮优先于 HUD）
+        if (button == SDL_BUTTON_LEFT) {
+            for (auto it = vp.ui_buttons.rbegin(); it != vp.ui_buttons.rend(); ++it) {
+                if (it->contains(mx, my)) {
+                    state.audio.emit_sfx(SfxEvent::UiClick);
+                    handle_key(static_cast<SDL_Keycode>(it->action_key), vp, reg, map, state, kalam, quick_ben, claw);
+                    return;
+                }
+            }
+        }
+
+        // 若当前存在模态弹窗，点击弹窗外区域不再穿透到世界地图
+        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.active_dialogue_npc != NULL_ENTITY) {
+            return;
+        }
+
+        // 2. 跨区块小地图点击交互（切页预览或点击当前区块格子寻路）
+        if (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height)) {
+            if (button != SDL_BUTTON_LEFT) return;
+            int tab = MinimapGeometry::sector_tab_at(mx, my, vp.height);
+            if (tab >= 0 && tab < 3) {
+                const SectorId tabs[3] = {
+                    SectorId::PhoenixInnQuarter,
+                    SectorId::DarujhistanCatacombs,
+                    SectorId::GadrobiHillsBarrow
+                };
+                vp.minimap_sector_override = tabs[tab];
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                if (vp.world && vp.world->has_sector(tabs[tab])) {
+                    vp.add_log("【小地图】正在预览区块: " + vp.world->get_sector(tabs[tab]).name());
+                }
+                return;
+            }
+            SectorId active_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+            SectorId viewed_sec = vp.minimap_sector_override.value_or(active_sec);
+            if (viewed_sec == active_sec) {
+                auto grid_opt = MinimapGeometry::grid_coord_at(mx, my, vp.height, map.width(), map.height());
+                if (grid_opt.has_value()) {
+                    handle_world_tile_click(*grid_opt, vp, reg, map, state, kalam, quick_ben, claw);
+                }
+            } else {
+                vp.add_log("【小地图】请先穿过金色传送门抵达该区块，再点击寻路。");
+            }
+            return;
+        }
+
+        // 3. 右键：清空寻路与目标锁定
+        if (button == SDL_BUTTON_RIGHT) {
+            vp.active_mouse_path.clear();
+            vp.selected_target = NULL_ENTITY;
+            state.audio.emit_sfx(SfxEvent::UiClick);
+            vp.add_log("已取消当前目标锁定与寻路路径。");
+            return;
+        }
+
+        // 4. 左键点击 2.5D 等距地图：寻路 / 选目标 / 攻击 / 对话
+        if (button == SDL_BUTTON_LEFT && mx < 875.0f) {
+            float z = IsoPicking::elevation_to_z(vp.view_elevation);
+            Vec2i tile = IsoPicking::screen_to_world(mx, my, z);
+            if (map.in_bounds(tile)) {
+                handle_world_tile_click(tile, vp, reg, map, state, kalam, quick_ben, claw);
+            }
+        }
+    }
+
+    static void handle_world_tile_click(
+        Vec2i tile,
+        ViewportState& vp,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        Entity& kalam,
+        Entity& quick_ben,
+        Entity& claw
+    ) {
+        if (kalam == NULL_ENTITY || !reg.has<PositionComponent>(kalam) || !reg.has<ActorComponent>(kalam)) {
+            return;
+        }
+        auto& k_pos = reg.get<PositionComponent>(kalam);
+        auto& k_act = reg.get<ActorComponent>(kalam);
+        SectorId cur_sec = vp.world ? vp.world->active_sector_id() : k_pos.sector;
+
+        // 检查点击格上是否存在存活角色
+        Entity clicked_ent = NULL_ENTITY;
+        for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
+            if (!act.is_alive || ent == kalam || pos.sector != cur_sec) continue;
+            if (pos.coord == tile) {
+                clicked_ent = ent;
+                break;
+            }
+        }
+
+        if (clicked_ent != NULL_ENTITY) {
+            vp.selected_target = clicked_ent;
+            auto& target_act = reg.get<ActorComponent>(clicked_ent);
+            auto& target_pos = reg.get<PositionComponent>(clicked_ent);
+            int32_t dist = k_pos.coord.manhattan_dist(target_pos.coord);
+
+            bool is_hostile = (target_act.faction == Faction::ImperialClaw ||
+                               target_act.faction == Faction::JaghutTyrantRaest ||
+                               target_act.faction == Faction::TlanImass ||
+                               target_act.faction == Faction::ChaosVoidDemons);
+
+            if (is_hostile) {
+                if (dist <= 2) {
+                    int32_t dmg = 38;
+                    if (reg.has<StealthComponent>(kalam) && reg.get<StealthComponent>(kalam).in_stealth) {
+                        dmg = 58;
+                        reg.get<StealthComponent>(kalam).in_stealth = false;
+                    }
+                    target_act.take_damage(dmg, DamageType::PhysicalSlash);
+                    ScreenEffects::add_trauma(state.screen_fx, 0.35f);
+                    state.audio.emit_sfx(SfxEvent::SwordSlash);
+                    vp.add_log(">>> [鼠标点选斩击] 卡拉姆锁敌突袭 [" + target_act.name + "]，造成 " +
+                               std::to_string(dmg) + " 点伤害！(剩余 HP: " + std::to_string(target_act.hp) + ")");
+                    vp.active_mouse_path.clear();
+                    advance_turn_systems(vp, reg, map, state, kalam);
+                    return;
+                }
+                vp.add_log("【锁定目标】" + target_act.name + " (HP " + std::to_string(target_act.hp) +
+                           "/" + std::to_string(target_act.max_hp) + ")，正在沿 A* 路径逼近...");
+            } else if (dist <= 2) {
+                handle_key(SDLK_E, vp, reg, map, state, kalam, quick_ben, claw);
+                return;
+            }
+        }
+
+        // 计算 3D A* 路径并沿路径推进 1 个战术步
+        PathNode start{k_pos.coord, k_pos.elevation};
+        PathNode goal{tile, vp.view_elevation};
+        auto path = PathfindingSystem::find_path(start, goal, map, k_pos.can_climb_roofs);
+        if (path.size() >= 2) {
+            k_pos.coord = path[1].pos;
+            k_pos.elevation = path[1].elev;
+            vp.view_elevation = k_pos.elevation;
+            vp.active_mouse_path.assign(path.begin() + 1, path.end());
+            vp.update_fov(reg, map, kalam);
+            state.audio.emit_sfx(SfxEvent::Footstep);
+            vp.add_log("【鼠标寻路】卡拉姆移动至 (" + std::to_string(k_pos.coord.x) + "," +
+                       std::to_string(k_pos.coord.y) + ")，剩余 " +
+                       std::to_string(vp.active_mouse_path.size() - 1) + " 步。");
+            advance_turn_systems(vp, reg, map, state, kalam);
+        } else {
+            vp.active_mouse_path.clear();
+            vp.add_log("【鼠标寻路】目标坐标 (" + std::to_string(tile.x) + "," +
+                       std::to_string(tile.y) + ") 不可达或已在当前位置。");
+        }
+        (void)k_act;
+    }
+
+    static void advance_turn_systems(
+        ViewportState& vp,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        Entity kalam
+    ) {
+        DarujhistanMap& active_m = vp.world ? vp.world->active_map() : map;
+
+        std::vector<std::string> ai_logs;
+        AISystem::update_ai_turns(reg, active_m, state, kalam, ai_logs);
+        for (const auto& l : ai_logs) vp.add_log(l);
+
+        std::vector<std::string> story_logs;
+        StorylineSystem::check_progression(reg, active_m, state, story_logs);
+        for (const auto& l : story_logs) vp.add_log(l);
+
+        std::vector<std::string> quest_logs;
+        SideQuestSystem::update_quests(reg, state, kalam, quest_logs);
+        for (const auto& ql : quest_logs) vp.add_log(ql);
+
+        std::vector<std::string> rift_logs;
+        WarrenRiftSystem::update_rifts(reg, active_m, state, rift_logs);
+        for (const auto& rl : rift_logs) vp.add_log(rl);
+
+        std::vector<std::string> mine_trig_logs;
+        SquadTacticsSystem::check_mine_triggers(reg, active_m, state, mine_trig_logs);
+        for (const auto& mtl : mine_trig_logs) vp.add_log(mtl);
+
+        std::vector<std::string> skirm_logs;
+        SquadTacticsSystem::update_cross_faction_skirmishes(reg, active_m, skirm_logs);
+        for (const auto& skl : skirm_logs) vp.add_log(skl);
     }
 
 private:

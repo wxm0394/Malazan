@@ -11,6 +11,7 @@
 #include "Render/IsometricMath.hpp"
 #include "Render/ScreenEffects.hpp"
 #include "Render/ViewportState.hpp"
+#include "Render/IsoPicking.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -257,6 +258,50 @@ public:
                         }
                     }
                 }
+            }
+        }
+
+        // C1. 鼠标悬停格高亮、A* 路径预览与锁定目标指示 (Phase 7)
+        float view_z = IsoPicking::elevation_to_z(vp.view_elevation);
+        if (vp.hovered_tile.has_value() && map.in_bounds(*vp.hovered_tile)) {
+            SDL_FColor hov_col{0.0f, 0.90f, 1.0f, 0.28f};
+            IsometricRenderer::draw_iso_tile(
+                renderer,
+                static_cast<float>(vp.hovered_tile->x),
+                static_cast<float>(vp.hovered_tile->y),
+                view_z, origin_x, origin_y, hov_col
+            );
+        }
+        if (!vp.active_mouse_path.empty()) {
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            for (size_t pi = 1; pi < vp.active_mouse_path.size(); ++pi) {
+                const auto& node = vp.active_mouse_path[pi];
+                float nz = IsoPicking::elevation_to_z(node.elev);
+                SDL_FPoint np = IsometricRenderer::world_to_screen(
+                    static_cast<float>(node.pos.x), static_cast<float>(node.pos.y),
+                    nz, origin_x, origin_y
+                );
+                bool is_goal = (pi + 1 == vp.active_mouse_path.size());
+                SDL_SetRenderDrawColor(renderer, is_goal ? 255 : 0, is_goal ? 215 : 230, is_goal ? 40 : 255, 220);
+                SDL_FRect dot{np.x - (is_goal ? 5.0f : 3.0f), np.y - (is_goal ? 5.0f : 3.0f),
+                              is_goal ? 10.0f : 6.0f, is_goal ? 10.0f : 6.0f};
+                SDL_RenderFillRect(renderer, &dot);
+            }
+        }
+        if (vp.selected_target != NULL_ENTITY && reg.has<PositionComponent>(vp.selected_target) &&
+            reg.has<ActorComponent>(vp.selected_target) && reg.get<ActorComponent>(vp.selected_target).is_alive) {
+            const auto& tp = reg.get<PositionComponent>(vp.selected_target);
+            SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+            if (tp.sector == cur_sec) {
+                float tz = IsoPicking::elevation_to_z(tp.elevation);
+                SDL_FPoint sp = IsometricRenderer::world_to_screen(
+                    static_cast<float>(tp.coord.x), static_cast<float>(tp.coord.y),
+                    tz, origin_x, origin_y
+                );
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer, 255, 75, 75, 240);
+                SDL_FRect target_ring{sp.x - 16.0f, sp.y - 10.0f, 32.0f, 18.0f};
+                SDL_RenderRect(renderer, &target_ring);
             }
         }
 

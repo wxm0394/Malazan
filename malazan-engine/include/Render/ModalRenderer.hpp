@@ -16,7 +16,7 @@ namespace Malazan {
 
 class ModalRenderer {
 public:
-    static void render_inventory_modal(SDL_Renderer* renderer, Registry& reg, Entity kalam) {
+    static void render_inventory_modal(SDL_Renderer* renderer, ViewportState& vp, Registry& reg, Entity kalam) {
         SDL_FRect overlay{120.0f, 80.0f, 680.0f, 640.0f};
         SDL_SetRenderDrawColor(renderer, 15, 20, 28, 240);
         SDL_RenderFillRect(renderer, &overlay);
@@ -70,10 +70,13 @@ public:
         }
 
         py += 20.0f;
-        FontRenderer::draw_text(renderer, "PRESS [6] DRINK DENUL | [7] THROW CUSSER | [I/ESC] CLOSE", px, py, 1.4f, {255, 215, 0, 255});
+        FontRenderer::draw_text(renderer, "CLICK OR PRESS: [6] DRINK DENUL | [7] THROW CUSSER | [ESC] CLOSE", px, py, 1.35f, {255, 215, 0, 255});
+        vp.ui_buttons.push_back(UiHitBox{px, py - 2.0f, 180.0f, 24.0f, static_cast<uint32_t>(SDLK_6), 0});
+        vp.ui_buttons.push_back(UiHitBox{px + 190.0f, py - 2.0f, 190.0f, 24.0f, static_cast<uint32_t>(SDLK_7), 0});
+        vp.ui_buttons.push_back(UiHitBox{px + 390.0f, py - 2.0f, 150.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
     }
 
-    static void render_dialogue_modal(SDL_Renderer* renderer, const ViewportState& vp) {
+    static void render_dialogue_modal(SDL_Renderer* renderer, ViewportState& vp) {
         SDL_FRect box{160.0f, 160.0f, 720.0f, 420.0f};
         SDL_SetRenderDrawColor(renderer, 18, 22, 32, 250);
         SDL_RenderFillRect(renderer, &box);
@@ -104,16 +107,23 @@ public:
         FontRenderer::draw_text(renderer, "--- CHOOSE RESPONSE ---", dx, dy, 1.4f, {180, 180, 180, 255});
         dy += 24.0f;
 
-        for (const auto& opt : vp.current_dialogue.options) {
-            FontRenderer::draw_text(renderer, opt, dx, dy, 1.35f, {255, 230, 120, 255});
-            dy += 24.0f;
+        for (size_t oi = 0; oi < vp.current_dialogue.options.size(); ++oi) {
+            SDL_FRect opt_bg{dx - 6.0f, dy - 2.0f, 660.0f, 22.0f};
+            SDL_SetRenderDrawColor(renderer, 30, 38, 56, 220);
+            SDL_RenderFillRect(renderer, &opt_bg);
+            SDL_SetRenderDrawColor(renderer, 110, 130, 170, 255);
+            SDL_RenderRect(renderer, &opt_bg);
+            FontRenderer::draw_text(renderer, vp.current_dialogue.options[oi], dx, dy, 1.35f, {255, 230, 120, 255});
+            SDL_Keycode opt_key = (oi == 0) ? SDLK_1 : ((oi == 1) ? SDLK_2 : SDLK_3);
+            vp.ui_buttons.push_back(UiHitBox{opt_bg.x, opt_bg.y, opt_bg.w, opt_bg.h, static_cast<uint32_t>(opt_key), static_cast<int32_t>(oi)});
+            dy += 26.0f;
         }
 
         dy += 16.0f;
         FontRenderer::draw_text(renderer, "PRESS [1, 2, 3] TO SELECT | [E/ESC] EXIT", dx, dy, 1.3f, {150, 150, 150, 255});
     }
 
-    static void render_dragnipur_modal(SDL_Renderer* renderer, Registry& reg) {
+    static void render_dragnipur_modal(SDL_Renderer* renderer, ViewportState& vp, Registry& reg) {
         SDL_FRect box{140.0f, 100.0f, 760.0f, 580.0f};
         SDL_SetRenderDrawColor(renderer, 10, 8, 16, 250);
         SDL_RenderFillRect(renderer, &box);
@@ -173,10 +183,11 @@ public:
         }
 
         dy += 30.0f;
-        FontRenderer::draw_text(renderer, "PRESS [8/X/ESC] TO CLOSE WAGON VIEW", dx, dy, 1.4f, {255, 215, 0, 255});
+        FontRenderer::draw_text(renderer, "CLICK OR PRESS [8/X/ESC] TO CLOSE WAGON VIEW", dx, dy, 1.4f, {255, 215, 0, 255});
+        vp.ui_buttons.push_back(UiHitBox{dx - 4.0f, dy - 2.0f, 380.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
     }
 
-    static void render_crafting_modal(SDL_Renderer* renderer, Registry& reg, Entity kalam) {
+    static void render_crafting_modal(SDL_Renderer* renderer, ViewportState& vp, Registry& reg, Entity kalam) {
         SDL_FRect box{130.0f, 90.0f, 720.0f, 620.0f};
         SDL_SetRenderDrawColor(renderer, 15, 18, 25, 248);
         SDL_RenderFillRect(renderer, &box);
@@ -221,6 +232,13 @@ public:
             bool can = (kalam != NULL_ENTITY) && MoranthCraftingSystem::can_craft(kalam, r.type, reg);
             SDL_Color item_col = can ? SDL_Color{255, 255, 255, 255} : SDL_Color{130, 130, 130, 255};
             std::string key_str = "[" + std::to_string(i + 1) + "] " + r.name + (can ? " [READY]" : " [LACK MATERIALS]");
+            SDL_FRect row_r{cx + 4.0f, cy - 2.0f, 640.0f, 54.0f};
+            SDL_SetRenderDrawColor(renderer, can ? 28 : 20, can ? 36 : 24, can ? 48 : 30, 220);
+            SDL_RenderFillRect(renderer, &row_r);
+            SDL_SetRenderDrawColor(renderer, can ? 255 : 80, can ? 160 : 80, can ? 50 : 90, 220);
+            SDL_RenderRect(renderer, &row_r);
+            SDL_Keycode rkey = (i == 0) ? SDLK_1 : ((i == 1) ? SDLK_2 : ((i == 2) ? SDLK_3 : SDLK_4));
+            vp.ui_buttons.push_back(UiHitBox{row_r.x, row_r.y, row_r.w, row_r.h, static_cast<uint32_t>(rkey), static_cast<int32_t>(i)});
             FontRenderer::draw_text(renderer, key_str, cx + 10.0f, cy, 1.45f, item_col);
             cy += 18.0f;
 

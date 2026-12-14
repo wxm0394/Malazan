@@ -11,6 +11,7 @@
 #include "Render/ViewportState.hpp"
 #include "Render/IsoWorldRenderer.hpp"
 #include "Render/HudRenderer.hpp"
+#include "Render/MinimapRenderer.hpp"
 #include "Render/ModalRenderer.hpp"
 #include "Render/ViewportInputHandler.hpp"
 
@@ -41,7 +42,7 @@ public:
         }
 
         m_window = SDL_CreateWindow(
-            "Malazan: Gardens of the Moon - Darujhistan Tactical Core (Phase 5)",
+            "Malazan: Gardens of the Moon - Darujhistan Tactical Core (Phase 7)",
             m_vp.width, m_vp.height,
             SDL_WINDOW_RESIZABLE
         );
@@ -58,7 +59,7 @@ public:
 
         FontRenderer::init_ttf();
         bool audio_ok = m_audio.init();
-        m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 6] ===");
+        m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 7] ===");
         m_vp.add_log(audio_ok ? "[音频引擎] SDL3 原生音效与动态 BGM 已启用 ([V] 静音切换)" : "[音频引擎] 静音降级模式");
         m_vp.add_log(FontRenderer::is_ttf_active()
             ? "[字体引擎] 已启用 SDL3_ttf 原生 UTF-8 中文渲染: " + FontRenderer::active_font_path()
@@ -67,6 +68,7 @@ public:
         m_vp.add_log("[TAB] 循环切换 街面 / 屋顶 / 地下墓穴 立体层级视口");
         m_vp.add_log("[G] 上下穿行下水道铁格栅梯 | [C] 莫兰斯炼金工坊 | [M] 工兵布雷 | [R] 小队协同");
         m_vp.add_log("[F5] 全实体快速存档 | [F9] 全实体快速读档 | [E] NPC 对话 | [8/X] 德拉格尼普尔");
+        m_vp.add_log("[左键] 点击寻路/选目标/点选按钮与小地图 | [右键] 取消锁定 | [N] 跨区小地图开关");
         m_vp.add_log("[W,A,S,D] 移动/飞跃 | [F] 迷雾开关 | [I] 行囊 | [1~7] 技能道具 | [SPACE] 推进时间");
         return true;
     }
@@ -97,6 +99,16 @@ public:
                         event.key.key, m_vp, reg, m_vp.world->active_map(), state,
                         player_kalam, quick_ben, claw_agent
                     );
+                } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                    ViewportInputHandler::handle_mouse_motion(
+                        event.motion.x, event.motion.y, m_vp, m_vp.world->active_map()
+                    );
+                } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    ViewportInputHandler::handle_mouse_click(
+                        event.button.x, event.button.y, event.button.button,
+                        m_vp, reg, m_vp.world->active_map(), state,
+                        player_kalam, quick_ben, claw_agent
+                    );
                 }
             }
             render(reg, m_vp.world->active_map(), state, player_kalam, quick_ben, claw_agent, pulse_timer);
@@ -123,6 +135,16 @@ public:
                         event.key.key, m_vp, reg, map, state,
                         player_kalam, quick_ben, claw_agent
                     );
+                } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                    ViewportInputHandler::handle_mouse_motion(
+                        event.motion.x, event.motion.y, m_vp, map
+                    );
+                } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    ViewportInputHandler::handle_mouse_click(
+                        event.button.x, event.button.y, event.button.button,
+                        m_vp, reg, map, state,
+                        player_kalam, quick_ben, claw_agent
+                    );
                 }
             }
             render(reg, map, state, player_kalam, quick_ben, claw_agent, pulse_timer);
@@ -146,19 +168,21 @@ private:
             SDL_RenderFillRect(m_renderer, &scr);
         }
 
+        m_vp.ui_buttons.clear();
+        MinimapRenderer::render_minimap(m_renderer, m_vp, reg, map, state, kalam, pulse);
         HudRenderer::render_hud(m_renderer, m_vp, reg, state, kalam, quick_ben, claw);
 
         if (m_vp.show_inventory) {
-            ModalRenderer::render_inventory_modal(m_renderer, reg, kalam);
+            ModalRenderer::render_inventory_modal(m_renderer, m_vp, reg, kalam);
         }
         if (m_vp.show_crafting_modal) {
-            ModalRenderer::render_crafting_modal(m_renderer, reg, kalam);
+            ModalRenderer::render_crafting_modal(m_renderer, m_vp, reg, kalam);
         }
         if (m_vp.active_dialogue_npc != NULL_ENTITY) {
             ModalRenderer::render_dialogue_modal(m_renderer, m_vp);
         }
         if (m_vp.show_dragnipur_wagon) {
-            ModalRenderer::render_dragnipur_modal(m_renderer, reg);
+            ModalRenderer::render_dragnipur_modal(m_renderer, m_vp, reg);
         }
 
         m_audio.update(state.audio);

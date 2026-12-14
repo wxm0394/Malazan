@@ -30,6 +30,9 @@
 #include "Systems/AISystem.hpp"
 #include "Story/SideQuestSystem.hpp"
 #include "Render/AudioSystem.hpp"
+#include "Render/IsoPicking.hpp"
+#include <filesystem>
+#include <fstream>
 #ifndef MALAZAN_HEADLESS_ONLY
 #include "Render/GameViewport.hpp"
 #endif
@@ -71,7 +74,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "========================================================================\n";
     std::cout << "  《玛拉赞落魄之书》：达鲁基斯坦 (Darujhistan) - 战术与沙盒引擎\n";
-    std::cout << "  Phase 6 完整架构: 跨区支线事件 | Boss三阶段与阵营AI | SDL3原生音频 | 全实体无损存档\n";
+    std::cout << "  Phase 7 完整架构: 鼠标寻路选目标UI | 跨区块小地图 | 内置开源中文字体 | 全实体无损存档\n";
     std::cout << "========================================================================\n\n";
 
     Registry reg;
@@ -695,8 +698,61 @@ int main(int argc, char* argv[]) {
         std::cout << "  [音频系统通过] 9 类程序化 SFX 波形限幅合规，BGM 跨区切轨与静音控制校验完成\n";
     }
 
+    // 17. Phase 7：等距屏幕反向拾取、跨区块小地图命中与内置开源中文字体校验
+    std::cout << "\n--- [测试 17: 鼠标等距反向拾取、小地图几何命中与内置中文字体 (IsoPicking / Minimap)] --- \n";
+    {
+        // 17A. 验证 3 层高程 x 400 格等距投影 <-> 屏幕反投影零误差闭环
+        const ElevationLevel elevs[3] = {ElevationLevel::Rooftop, ElevationLevel::Street, ElevationLevel::Underground};
+        for (ElevationLevel e : elevs) {
+            float gz = IsoPicking::elevation_to_z(e);
+            for (int32_t y = 0; y < 20; ++y) {
+                for (int32_t x = 0; x < 20; ++x) {
+                    auto [sx, sy] = IsoPicking::world_to_screen(static_cast<float>(x), static_cast<float>(y), gz);
+                    Vec2i back = IsoPicking::screen_to_world(sx, sy, gz);
+                    require(back.x == x && back.y == y, "等距屏幕反向拾取往返坐标不一致");
+                }
+            }
+        }
+
+        // 17B. 验证跨区块小地图 3 标签页与 20x20 网格点击坐标命中
+        constexpr int VP_H = 860;
+        float tab_y = MinimapGeometry::panel_y(VP_H) + MinimapGeometry::TAB_Y_OFFSET + 8.0f;
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 20.0f, tab_y, VP_H) == 0, "小地图标签 0 命中失败");
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 100.0f, tab_y, VP_H) == 1, "小地图标签 1 命中失败");
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 190.0f, tab_y, VP_H) == 2, "小地图标签 2 命中失败");
+        require(MinimapGeometry::sector_tab_at(900.0f, tab_y, VP_H) == -1, "小地图外点击不应命中标签");
+
+        float gx0 = MinimapGeometry::PANEL_X + MinimapGeometry::GRID_X_OFFSET;
+        float gy0 = MinimapGeometry::panel_y(VP_H) + MinimapGeometry::GRID_Y_OFFSET;
+        auto g_top_left = MinimapGeometry::grid_coord_at(gx0 + 1.0f, gy0 + 1.0f, VP_H, 20, 20);
+        auto g_center = MinimapGeometry::grid_coord_at(gx0 + 94.0f, gy0 + 94.0f, VP_H, 20, 20);
+        auto g_bot_right = MinimapGeometry::grid_coord_at(gx0 + 178.0f, gy0 + 178.0f, VP_H, 20, 20);
+        require(g_top_left.has_value() && *g_top_left == Vec2i{0, 0}, "小地图左上角格坐标映射异常");
+        require(g_center.has_value() && *g_center == Vec2i{10, 10}, "小地图中心格坐标映射异常");
+        require(g_bot_right.has_value() && *g_bot_right == Vec2i{19, 19}, "小地图右下角格坐标映射异常");
+
+        UiHitBox btn{880.0f, 300.0f, 126.0f, 22.0f, 105u, 0};
+        require(btn.contains(900.0f, 310.0f) && !btn.contains(870.0f, 310.0f), "UI 按钮命中框判定异常");
+
+        // 17C. 验证内置轻量开源中文字体与 SIL OFL 许可文件存在且魔数合法
+        const std::filesystem::path font_path = "assets/fonts/NotoSansSC-Malazan.otf";
+        const std::filesystem::path license_path = "assets/fonts/OFL.txt";
+        require(std::filesystem::exists(font_path), "缺少内置中文字体 assets/fonts/NotoSansSC-Malazan.otf");
+        require(std::filesystem::exists(license_path), "缺少字体开源许可 assets/fonts/OFL.txt");
+        auto fsize = std::filesystem::file_size(font_path);
+        require(fsize > 100 * 1024 && fsize < 5 * 1024 * 1024, "内置中文字体体积异常（应为轻量级 100KB~5MB）");
+        std::ifstream fin(font_path, std::ios::binary);
+        char magic[4] = {};
+        fin.read(magic, 4);
+        require(magic[0] == 'O' && magic[1] == 'T' && magic[2] == 'T' && magic[3] == 'O',
+                "内置中文字体 OpenType (OTTO) 文件头校验失败");
+
+        std::cout << "  [鼠标/小地图/字体通过] 1200 次等距反投影零误差，小地图三区命中准确，内置中文字体 "
+                  << (fsize / 1024) << " KB (OTTO) 校验合格\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 16 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 17 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;
