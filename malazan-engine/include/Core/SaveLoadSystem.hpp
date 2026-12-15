@@ -454,6 +454,15 @@ public:
             }
             root["skirmishes"] = sk_arr;
 
+            // Phase 11: 三人小队主控与合击协同状态持久化
+            root["squad_tactics"] = {
+                {"active_slot", static_cast<uint8_t>(state.squad.active_slot)},
+                {"combo_gauge", state.squad.combo_gauge},
+                {"combo_cooldown", state.squad.combo_cooldown},
+                {"total_combos_executed", state.squad.total_combos_executed},
+                {"follow_leader", state.squad.follow_leader}
+            };
+
             std::ofstream out_file(filepath);
             if (!out_file.is_open()) {
                 out_logs.push_back("[存档失败] 无法创建存档文件: " + filepath);
@@ -907,6 +916,28 @@ public:
                     sk.faction_b_kills = skj.value("faction_b_kills", 0);
                     sk.victor_summary = skj.value("victor_summary", "");
                     state.skirmishes.skirmishes.push_back(std::move(sk));
+                }
+            }
+
+            if (root.contains("squad_tactics") && root["squad_tactics"].is_object()) {
+                const auto& sqj = root["squad_tactics"];
+                state.squad.active_slot = static_cast<SquadMemberSlot>(sqj.value("active_slot", static_cast<uint8_t>(SquadMemberSlot::Kalam)));
+                state.squad.combo_gauge = sqj.value("combo_gauge", 60);
+                state.squad.combo_cooldown = sqj.value("combo_cooldown", 0);
+                state.squad.total_combos_executed = sqj.value("total_combos_executed", static_cast<uint32_t>(0));
+                state.squad.follow_leader = sqj.value("follow_leader", true);
+            }
+
+            // 读档后自动重新绑定三人小队实体句柄 (卡拉姆 / 快本 / 费德勒)
+            state.squad.kalam_entity = player;
+            state.squad.quick_ben_entity = NULL_ENTITY;
+            state.squad.fiddler_entity = NULL_ENTITY;
+            for (auto [ent, act] : reg.view<ActorComponent>()) {
+                if (act.faction != Faction::Bridgeburners) continue;
+                if (act.name.find("快本") != std::string::npos || act.name.find("快班") != std::string::npos || act.name.find("Quick") != std::string::npos) {
+                    state.squad.quick_ben_entity = ent;
+                } else if (act.name.find("费德勒") != std::string::npos || act.name.find("Fiddler") != std::string::npos) {
+                    state.squad.fiddler_entity = ent;
                 }
             }
 

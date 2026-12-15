@@ -274,8 +274,30 @@ struct SapperMine {
     bool is_armed{true};
 };
 
+enum class SquadMemberSlot : uint8_t {
+    Kalam = 0,     // 卡拉姆·梅哈尔（暗影潜行与奥塔拉尔刺杀）
+    QuickBen = 1,  // 快本（七重沃伦法术编织与幻象掩护）
+    Fiddler = 2    // 费德勒（莫兰斯爆破、定向地雷与工兵突击）
+};
+
+enum class SquadComboId : uint8_t {
+    ShadowVeilAssassination = 0,  // 卡拉姆 + 快本：暗影帷幕·双绝背刺
+    WarrenGasDetonation = 1,      // 快本 + 费德勒：特拉斯引燃·莫兰斯连环爆
+    BridgeburnersConvergence = 2  // 卡拉姆 + 快本 + 费德勒：破桥军三人绝杀
+};
+
 struct SquadTacticsState {
     std::vector<SapperMine> deployed_mines;
+
+    // Phase 11: 破桥军三人小队实时切换与合击协同状态
+    SquadMemberSlot active_slot{SquadMemberSlot::Kalam};
+    Entity kalam_entity{NULL_ENTITY};
+    Entity quick_ben_entity{NULL_ENTITY};
+    Entity fiddler_entity{NULL_ENTITY};
+    int32_t combo_gauge{60};
+    int32_t combo_cooldown{0};
+    uint32_t total_combos_executed{0};
+    bool follow_leader{true};
 };
 
 // ============================================================================

@@ -1057,8 +1057,115 @@ int main(int argc, char* argv[]) {
         std::cout << "  [装备词条与阵营遭遇战通过] 四槽位词条换装、Boss/副官掉落、3 波多阵营 AI 混战与存档往返校验完成\n";
     }
 
+
+    // ------------------------------------------------------------------------
+    // 测试 21: 破桥军三人小队切换、编队跟进与三套实时合击战术 (Phase 11)
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 21: 破桥军三人小队切换与合击战术系统 (SquadTacticsSystem)] --- \n";
+    {
+        Registry sq_reg;
+        WorldState sq_state;
+        WorldManager sq_world = WorldManager::create_darujhistan_world();
+        std::vector<std::string> sq_logs;
+
+        Entity s_kalam = sq_reg.create_entity();
+        sq_reg.emplace<PositionComponent>(s_kalam, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        sq_reg.emplace<ActorComponent>(s_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 120, 140, true});
+        sq_reg.emplace<TurnEnergyComponent>(s_kalam, TurnEnergyComponent{1000, 120});
+        InventoryComponent k_inv;
+        k_inv.equip(ItemFactory::create_otataral_dagger());
+        sq_reg.emplace<InventoryComponent>(s_kalam, std::move(k_inv));
+        sq_reg.emplace<FactionReputationComponent>(s_kalam, FactionReputationComponent{});
+
+        Entity s_qben = sq_reg.create_entity();
+        sq_reg.emplace<PositionComponent>(s_qben, PositionComponent{.coord = {7, 8}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        sq_reg.emplace<ActorComponent>(s_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
+        sq_reg.emplace<TurnEnergyComponent>(s_qben, TurnEnergyComponent{1000, 110});
+
+        // 21A. 集结三人小队（自动部署费德勒与莫兰斯装备）
+        Entity s_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(sq_reg, sq_state, s_kalam, s_qben, &sq_logs);
+        require(s_fiddler != NULL_ENTITY && sq_reg.has<ActorComponent>(s_fiddler) && sq_reg.has<InventoryComponent>(s_fiddler),
+                "应自动生成并绑定破桥军工兵费德勒及莫兰斯背包");
+        require(sq_reg.get<InventoryComponent>(s_fiddler).count_item("moranth_directional_mine") >= 2,
+                "费德勒应携带有莫兰斯定向地雷");
+
+        // 21B. 三人实时主控切换 + 跨区块编队同步
+        require(SquadTacticsSystem::cycle_active_member(sq_reg, sq_state, sq_logs) == SquadMemberSlot::QuickBen,
+                "首次切换主控应切至快本");
+        require(SquadTacticsSystem::cycle_active_member(sq_reg, sq_state, sq_logs) == SquadMemberSlot::Fiddler,
+                "第二次切换主控应切至费德勒");
+        require(SquadTacticsSystem::get_active_member(sq_state, sq_reg) == s_fiddler,
+                "当前主控实体应返回费德勒");
+
+        sq_reg.get<PositionComponent>(s_fiddler).sector = SectorId::LakeAzurShore;
+        sq_reg.get<PositionComponent>(s_fiddler).coord = {10, 10};
+        SquadTacticsSystem::sync_squad_formation(sq_reg, sq_world.sectors().at(SectorId::LakeAzurShore)->map(), sq_state);
+        require(sq_reg.get<PositionComponent>(s_kalam).sector == SectorId::LakeAzurShore &&
+                sq_reg.get<PositionComponent>(s_qben).sector == SectorId::LakeAzurShore,
+                "主控跨区后其余两名小队成员应自动编队跟进至蓝湖畔");
+
+        // 21C. 依次验证 3 套破桥军实时合击战术 + 能量/CD/掉落联动
+        Entity e_claw1 = sq_reg.create_entity();
+        sq_reg.emplace<PositionComponent>(e_claw1, PositionComponent{.coord = {10, 11}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::LakeAzurShore});
+        sq_reg.emplace<ActorComponent>(e_claw1, ActorComponent{"帝国爪牙暗杀者A", Faction::ImperialClaw, 95, 95, true});
+
+        Entity e_claw2 = sq_reg.create_entity();
+        sq_reg.emplace<PositionComponent>(e_claw2, PositionComponent{.coord = {11, 11}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::LakeAzurShore});
+        sq_reg.emplace<ActorComponent>(e_claw2, ActorComponent{"帝国爪牙暗杀者B", Faction::ImperialClaw, 80, 80, true});
+
+        Entity e_elite = sq_reg.create_entity();
+        sq_reg.emplace<PositionComponent>(e_elite, PositionComponent{.coord = {10, 12}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::LakeAzurShore});
+        sq_reg.emplace<ActorComponent>(e_elite, ActorComponent{"帝国爪牙高阶督军", Faction::ImperialClaw, 220, 220, true});
+
+        // 合击 1: 卡拉姆 x 快本 【暗影帷幕·双绝背刺】
+        sq_state.squad.combo_gauge = 60;
+        require(SquadTacticsSystem::execute_squad_combo(SquadComboId::ShadowVeilAssassination, e_claw1, sq_reg, sq_world.sectors().at(SectorId::LakeAzurShore)->map(), sq_state, sq_logs),
+                "卡拉姆 x 快本合击应成功发动");
+        require(!sq_reg.get<ActorComponent>(e_claw1).is_alive && sq_reg.get<ActorComponent>(s_kalam).hp == 140,
+                "双绝背刺应秒杀 95 HP 爪牙并治愈卡拉姆至满血 140");
+        require(sq_state.squad.combo_cooldown == 2 && sq_state.squad.combo_gauge == 20,
+                "发动合击 1 后应消耗 40 能量并进入 2 回合 CD");
+
+        // 冷却推进 + 合击 2: 快本 x 费德勒 【特拉斯引燃·莫兰斯连环爆】
+        SquadTacticsSystem::tick_squad_cooldowns(sq_state);
+        SquadTacticsSystem::tick_squad_cooldowns(sq_state);
+        SquadTacticsSystem::gain_combo_gauge(sq_state, 30);
+        require(SquadTacticsSystem::execute_squad_combo(SquadComboId::WarrenGasDetonation, e_claw2, sq_reg, sq_world.sectors().at(SectorId::LakeAzurShore)->map(), sq_state, sq_logs),
+                "快本 x 费德勒范围爆燃合击应成功发动");
+        require(!sq_reg.get<ActorComponent>(e_claw2).is_alive && sq_reg.get<ActorComponent>(e_elite).hp == 138,
+                "莫兰斯连环爆应击杀爪牙 B 并对 2 格内督军造成 82 点范围伤害");
+
+        // 冷却推进 + 合击 3: 三人全员绝杀 【破桥军三人绝杀·汇聚终章】
+        for (int i = 0; i < 3; ++i) SquadTacticsSystem::tick_squad_cooldowns(sq_state);
+        SquadTacticsSystem::gain_combo_gauge(sq_state, 60);
+        require(SquadTacticsSystem::execute_squad_combo(SquadComboId::BridgeburnersConvergence, e_elite, sq_reg, sq_world.sectors().at(SectorId::LakeAzurShore)->map(), sq_state, sq_logs),
+                "破桥军三人全员合击应成功发动");
+        require(!sq_reg.get<ActorComponent>(e_elite).is_alive && sq_state.squad.total_combos_executed == 3,
+                "三人绝杀应击溃督军并累计执行 3 次合击");
+        require(sq_state.loot.ground_drops.size() >= 3, "合击击杀 3 名敌军应触发战利品掉落");
+
+        // 21D. 全实体空 Registry 存档往返校验三人小队句柄与合击状态
+        std::vector<std::string> s21_logs, l21_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase11_squad_combo.json", sq_reg, sq_world.active_map(), sq_state, s_kalam, s21_logs, &sq_world),
+                "Phase 11 存档写入失败");
+        Registry sq_fresh_reg;
+        WorldState sq_fresh_state;
+        WorldManager sq_fresh_world = WorldManager::create_darujhistan_world();
+        Entity sq_rebuilt_k = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase11_squad_combo.json", sq_fresh_reg, sq_fresh_world.active_map(), sq_fresh_state, sq_rebuilt_k, l21_logs, &sq_fresh_world),
+                "Phase 11 读档重建失败");
+        require(sq_fresh_state.squad.active_slot == SquadMemberSlot::Fiddler &&
+                sq_fresh_state.squad.total_combos_executed == 3 &&
+                sq_fresh_state.squad.kalam_entity != NULL_ENTITY &&
+                sq_fresh_state.squad.quick_ben_entity != NULL_ENTITY &&
+                sq_fresh_state.squad.fiddler_entity != NULL_ENTITY,
+                "读档后应完整恢复三人小队句柄、主控槽位（费德勒）与合击统计");
+
+        std::cout << "  [三人小队与合击战术通过] 卡拉姆/快本/费德勒切换、跨区编队、三套合击技与存档往返校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 20 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 21 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

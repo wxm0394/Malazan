@@ -167,8 +167,17 @@ public:
             y += 18.0f;
         };
 
-        draw_actor_stat(kalam, "[K] KALAM MEKHAR", {80, 220, 100, 255});
-        draw_actor_stat(quick_ben, "[Q] QUICK BEN", {180, 120, 255, 255});
+        std::string k_lbl = (state.squad.active_slot == SquadMemberSlot::Kalam) ? "[*K] KALAM MEKHAR" : "[K] KALAM MEKHAR";
+        std::string q_lbl = (state.squad.active_slot == SquadMemberSlot::QuickBen) ? "[*Q] QUICK BEN" : "[Q] QUICK BEN";
+        std::string f_lbl = (state.squad.active_slot == SquadMemberSlot::Fiddler) ? "[*F] FIDDLER (SAPPER)" : "[F] FIDDLER (SAPPER)";
+        draw_actor_stat(kalam, k_lbl, {80, 220, 100, 255});
+        draw_actor_stat(quick_ben, q_lbl, {180, 120, 255, 255});
+        if (state.squad.fiddler_entity != NULL_ENTITY) {
+            draw_actor_stat(state.squad.fiddler_entity, f_lbl, {255, 185, 80, 255});
+        }
+        std::string syn_str = "[Y] SQUAD SWITCH | [K] COMBO SYNERGY: " + std::to_string(state.squad.combo_gauge) + "/100";
+        FontRenderer::draw_text(renderer, syn_str, hud_x, y, 1.35f, {255, 220, 100, 255});
+        y += 18.0f;
         draw_actor_stat(claw, "[C] IMPERIAL CLAW", {255, 100, 100, 255});
 
         for (auto [ent, actor, pos] : reg.view<ActorComponent, PositionComponent>()) {
