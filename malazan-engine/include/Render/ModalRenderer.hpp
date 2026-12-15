@@ -50,7 +50,26 @@ public:
                             ? inv.equipped_off_hand->name + " (ATK: " + std::to_string(inv.equipped_off_hand->damage) + ")"
                             : "None");
         FontRenderer::draw_text(renderer, off_h, px + 10.0f, py, 1.45f, {180, 220, 180, 255});
-        py += 32.0f;
+        py += 20.0f;
+
+        std::string arm_h = "ARMOR    : " + (inv.equipped_armor.has_value()
+                            ? inv.equipped_armor->name + " (DEF: +" + std::to_string(inv.equipped_armor->armor_bonus) + ")"
+                            : "None");
+        FontRenderer::draw_text(renderer, arm_h, px + 10.0f, py, 1.35f, {140, 200, 255, 255});
+        py += 20.0f;
+
+        std::string rel_h = "RELIC    : " + (inv.equipped_relic.has_value()
+                            ? inv.equipped_relic->name + " (" + item_affix_to_string(inv.equipped_relic->affix) + ")"
+                            : "None");
+        FontRenderer::draw_text(renderer, rel_h, px + 10.0f, py, 1.35f, {220, 170, 255, 255});
+        py += 20.0f;
+
+        std::string tot_s = "TOTAL STATS: ATK " + std::to_string(inv.get_total_weapon_damage()) +
+                            " | DEF " + std::to_string(inv.get_total_armor_bonus()) +
+                            " | CRIT " + std::to_string(inv.get_total_crit_chance_pct()) +
+                            "% | STEALTH +" + std::to_string(inv.get_total_stealth_bonus());
+        FontRenderer::draw_text(renderer, tot_s, px + 10.0f, py, 1.3f, {255, 230, 120, 255});
+        py += 26.0f;
 
         FontRenderer::draw_text(renderer, "[ANTI-MAGIC FIELD STATUS]", px, py, 1.6f, {255, 100, 50, 255});
         py += 22.0f;

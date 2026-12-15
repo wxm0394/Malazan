@@ -24,6 +24,40 @@ enum class ItemRarity : uint8_t {
     ElderArtifact    // 太古神器（提斯·安迪尔族暗夜之刃、龙之塔罗法器等）
 };
 
+enum class ItemAffix : uint8_t {
+    None = 0,
+    OtataralTempered,  // 奥塔拉尔淬炼（反魔力场 + 额外劈斩伤害）
+    ShadowVeiled,      // 暗影帷幕（潜行与暴击加成）
+    MoranthReinforced, // 莫兰斯甲壳加固（高护甲与生命上限加成）
+    WarrenConductive,  // 沃伦导流（法术威能与暴击加成）
+    JaghutFrostbitten, // 贾格特严霜（冰霜威能与重甲穿透）
+    TisteNightforged   // 提斯暗夜锻造（高伤害、高暴击与潜行）
+};
+
+inline std::string item_rarity_to_string(ItemRarity r) {
+    switch (r) {
+        case ItemRarity::Common:         return "普通";
+        case ItemRarity::MoranthCraft:   return "莫兰斯精工";
+        case ItemRarity::WarrenInfused:  return "沃伦附魔";
+        case ItemRarity::OtataralForged: return "奥塔拉尔锻造";
+        case ItemRarity::ElderArtifact:  return "太古神器";
+        default:                         return "未知";
+    }
+}
+
+inline std::string item_affix_to_string(ItemAffix a) {
+    switch (a) {
+        case ItemAffix::None:              return "无词条";
+        case ItemAffix::OtataralTempered:  return "奥塔拉尔淬炼";
+        case ItemAffix::ShadowVeiled:      return "暗影帷幕";
+        case ItemAffix::MoranthReinforced: return "莫兰斯加固";
+        case ItemAffix::WarrenConductive:  return "沃伦导流";
+        case ItemAffix::JaghutFrostbitten: return "贾格特严霜";
+        case ItemAffix::TisteNightforged:  return "提斯暗夜锻造";
+        default:                           return "未知词条";
+    }
+}
+
 struct Item {
     std::string id{"unknown_item"};
     std::string name{"无名道具"};
@@ -48,6 +82,13 @@ struct Item {
     int32_t charges{1};
     int32_t max_charges{1};
 
+    // Phase 10: 装备词条与进阶战斗属性
+    ItemAffix affix{ItemAffix::None};
+    int32_t crit_chance_pct{0};
+    int32_t stealth_bonus{0};
+    int32_t max_hp_bonus{0};
+    float warren_power_bonus{0.0f};
+
     [[nodiscard]] bool is_usable() const {
         return (category == ItemCategory::Consumable || category == ItemCategory::Munition) && charges > 0;
     }
@@ -70,7 +111,10 @@ public:
             .is_munition = false,
             .heal_amount = 0,
             .charges = 1,
-            .max_charges = 1
+            .max_charges = 1,
+            .affix = ItemAffix::OtataralTempered,
+            .crit_chance_pct = 12,
+            .stealth_bonus = 10
         };
     }
 
@@ -146,7 +190,7 @@ public:
             .has_otataral = false,
             .otataral_radius = 0.0f,
             .is_munition = true,
-            .munition_type = MoranthMunitionType::Sharper, // 最高杀伤型
+            .munition_type = MoranthMunitionType::Sharper,
             .heal_amount = 0,
             .charges = 1,
             .max_charges = 1
@@ -187,7 +231,10 @@ public:
             .is_munition = false,
             .heal_amount = 0,
             .charges = 1,
-            .max_charges = 1
+            .max_charges = 1,
+            .affix = ItemAffix::WarrenConductive,
+            .crit_chance_pct = 15,
+            .warren_power_bonus = 0.20f
         };
     }
 
@@ -206,7 +253,119 @@ public:
             .is_munition = false,
             .heal_amount = 0,
             .charges = 1,
-            .max_charges = 1
+            .max_charges = 1,
+            .affix = ItemAffix::JaghutFrostbitten,
+            .warren_power_bonus = 0.30f
+        };
+    }
+
+    // Phase 10 新增原著装备与词条圣物
+    static Item create_claw_shadow_stiletto() {
+        return Item{
+            .id = "claw_shadow_stiletto",
+            .name = "帝国爪牙暗影短剑 (Claw Shadow Stiletto)",
+            .description = "帝国爪牙暗杀部队制式暗刃，剑身经暗影沃伦浸染，极擅屋顶突袭与要害穿刺。",
+            .category = ItemCategory::Weapon,
+            .rarity = ItemRarity::WarrenInfused,
+            .damage = 34,
+            .damage_type = DamageType::PhysicalSlash,
+            .armor_bonus = 2,
+            .charges = 1,
+            .max_charges = 1,
+            .affix = ItemAffix::ShadowVeiled,
+            .crit_chance_pct = 18,
+            .stealth_bonus = 20
+        };
+    }
+
+    static Item create_adjunct_otataral_sword() {
+        return Item{
+            .id = "adjunct_otataral_sword",
+            .name = "副官洛恩的奥塔拉尔宽剑 (Adjunct's Otataral Broadsword)",
+            .description = "帝国副官洛恩随身佩剑。整柄剑刃以高纯度奥塔拉尔矿铸就，所过之处一切沃伦法术尽数寂灭。",
+            .category = ItemCategory::Weapon,
+            .rarity = ItemRarity::OtataralForged,
+            .damage = 54,
+            .damage_type = DamageType::PhysicalSlash,
+            .armor_bonus = 6,
+            .has_otataral = true,
+            .otataral_radius = 4.0f,
+            .charges = 1,
+            .max_charges = 1,
+            .affix = ItemAffix::OtataralTempered,
+            .crit_chance_pct = 15
+        };
+    }
+
+    static Item create_moranth_carapace_vest() {
+        return Item{
+            .id = "moranth_carapace_vest",
+            .name = "黑莫兰斯几丁质轻甲 (Black Moranth Carapace)",
+            .description = "由黑莫兰斯工匠以巨虫甲壳层压打造的战甲，轻盈耐爆，可有效缓冲莫兰斯破片与冷兵器劈砍。",
+            .category = ItemCategory::Armor,
+            .rarity = ItemRarity::MoranthCraft,
+            .damage = 0,
+            .damage_type = DamageType::PhysicalSlash,
+            .armor_bonus = 18,
+            .charges = 1,
+            .max_charges = 1,
+            .affix = ItemAffix::MoranthReinforced,
+            .max_hp_bonus = 20
+        };
+    }
+
+    static Item create_guild_night_cloak() {
+        return Item{
+            .id = "guild_night_cloak",
+            .name = "沃尔坎刺客公会夜行斗篷 (Vorcan's Guild Cloak)",
+            .description = "达鲁基斯坦刺客公会高阶成员专属斗篷，在蓝火街灯与屋瓦暗影中几乎完全隐形。",
+            .category = ItemCategory::Armor,
+            .rarity = ItemRarity::WarrenInfused,
+            .damage = 0,
+            .damage_type = DamageType::PhysicalSlash,
+            .armor_bonus = 11,
+            .charges = 1,
+            .max_charges = 1,
+            .affix = ItemAffix::ShadowVeiled,
+            .crit_chance_pct = 15,
+            .stealth_bonus = 30
+        };
+    }
+
+    static Item create_jaghut_frost_amulet() {
+        return Item{
+            .id = "jaghut_frost_amulet",
+            .name = "太古贾格特冰霜护符 (Jaghut Omtose Amulet)",
+            .description = "残留着奥姆托斯·费拉克寒冰沃伦气息的古骨护符，显著增强护甲与法术威能。",
+            .category = ItemCategory::Relic,
+            .rarity = ItemRarity::ElderArtifact,
+            .damage = 0,
+            .damage_type = DamageType::WarrenFire,
+            .armor_bonus = 12,
+            .charges = 1,
+            .max_charges = 1,
+            .affix = ItemAffix::JaghutFrostbitten,
+            .crit_chance_pct = 10,
+            .max_hp_bonus = 15,
+            .warren_power_bonus = 0.35f
+        };
+    }
+
+    static Item create_hound_shadow_fang() {
+        return Item{
+            .id = "hound_shadow_fang",
+            .name = "暗影猎犬·基尔獠牙匕 (Hound of Shadow Fang)",
+            .description = "自暗影王座猎犬折断的獠牙打磨而成，萦绕着拉尚与暗夜的寒意，暴击致命。",
+            .category = ItemCategory::Weapon,
+            .rarity = ItemRarity::ElderArtifact,
+            .damage = 46,
+            .damage_type = DamageType::PhysicalSlash,
+            .armor_bonus = 2,
+            .charges = 1,
+            .max_charges = 1,
+            .affix = ItemAffix::TisteNightforged,
+            .crit_chance_pct = 25,
+            .stealth_bonus = 20
         };
     }
 
@@ -284,6 +443,12 @@ public:
         else if (id == "denul_draught") item = create_denul_draught();
         else if (id == "tlan_flint_sword") item = create_tlan_flint_sword();
         else if (id == "finnest_relic") item = create_finnest_acorn();
+        else if (id == "claw_shadow_stiletto") item = create_claw_shadow_stiletto();
+        else if (id == "adjunct_otataral_sword") item = create_adjunct_otataral_sword();
+        else if (id == "moranth_carapace_vest") item = create_moranth_carapace_vest();
+        else if (id == "guild_night_cloak") item = create_guild_night_cloak();
+        else if (id == "jaghut_frost_amulet") item = create_jaghut_frost_amulet();
+        else if (id == "hound_shadow_fang") item = create_hound_shadow_fang();
         else if (id == "sulfur_crystal") item = create_sulfur_crystal(charges > 0 ? charges : 1);
         else if (id == "blue_fire_residue") item = create_blue_fire_residue(charges > 0 ? charges : 1);
         else if (id == "moranth_chitin_casing") item = create_moranth_chitin_casing(charges > 0 ? charges : 1);
@@ -299,6 +464,5 @@ public:
         return item;
     }
 };
-
 
 } // namespace Malazan

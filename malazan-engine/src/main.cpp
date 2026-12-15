@@ -18,6 +18,8 @@
 #include "Systems/PathfindingSystem.hpp"
 #include "Systems/DragnipurSystem.hpp"
 #include "Systems/FactionSystem.hpp"
+#include "Systems/LootSystem.hpp"
+#include "Systems/SkirmishSystem.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "World/WorldSector.hpp"
@@ -950,8 +952,113 @@ int main(int argc, char* argv[]) {
         std::cout << "  [五区块与新群像通过] 5 大区块、巴鲁克/洛恩/帕兰/拉利克/阿普萨拉/暗影猎犬与存档往返校验完成\n";
     }
 
+
+    // ------------------------------------------------------------------------
+    // 测试 20: 装备词条、战利品掉落拾取与达鲁吉斯坦多回合阵营遭遇战 (Phase 10)
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 20: 装备词条、战利品掉落与多回合阵营遭遇战 (LootSystem / SkirmishSystem)] --- \n";
+    {
+        Registry p10_reg;
+        WorldState p10_state;
+        WorldManager p10_world = WorldManager::create_darujhistan_world();
+        std::vector<std::string> p10_logs;
+
+        Entity p10_kalam = p10_reg.create_entity();
+        p10_reg.emplace<PositionComponent>(p10_kalam, PositionComponent{.coord = {9, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        p10_reg.emplace<ActorComponent>(p10_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
+        p10_reg.emplace<TurnEnergyComponent>(p10_kalam, TurnEnergyComponent{1000, 110});
+        InventoryComponent init_inv;
+        init_inv.equip(ItemFactory::create_bridgeburner_blade());
+        p10_reg.emplace<InventoryComponent>(p10_kalam, std::move(init_inv));
+
+        // 20A. 词条强化、Boss/副官/猎犬战利品掉落、拾取与四槽位自动换装
+        Entity dummy_lorn = p10_reg.create_entity();
+        p10_reg.emplace<PositionComponent>(dummy_lorn, PositionComponent{.coord = {9, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
+        p10_reg.emplace<ActorComponent>(dummy_lorn, ActorComponent{"帝国副官·洛恩", Faction::ImperialClaw, 0, 180, false});
+        p10_reg.emplace<OtataralComponent>(dummy_lorn, OtataralComponent{.radius = 2.5f, .deaden_intensity = 0.85f, .is_active = true});
+
+        Entity dummy_raest = p10_reg.create_entity();
+        p10_reg.emplace<PositionComponent>(dummy_raest, PositionComponent{.coord = {10, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
+        p10_reg.emplace<ActorComponent>(dummy_raest, ActorComponent{"贾格特暴君·雷斯特", Faction::JaghutTyrantRaest, 0, 320, false});
+        p10_reg.emplace<JaghutTyrantComponent>(dummy_raest, JaghutTyrantComponent{});
+
+        Entity dummy_guild = p10_reg.create_entity();
+        p10_reg.emplace<PositionComponent>(dummy_guild, PositionComponent{.coord = {9, 11}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
+        p10_reg.emplace<ActorComponent>(dummy_guild, ActorComponent{"沃尔坎刺客", Faction::CityAssassinsGuild, 0, 80, false});
+
+        auto lorn_drops = LootSystem::roll_enemy_loot(dummy_lorn, p10_reg, p10_state, p10_logs);
+        auto raest_drops = LootSystem::roll_enemy_loot(dummy_raest, p10_reg, p10_state, p10_logs);
+        auto guild_drops = LootSystem::roll_enemy_loot(dummy_guild, p10_reg, p10_state, p10_logs);
+
+        require(lorn_drops.size() == 1 && lorn_drops[0].item.id == "adjunct_otataral_sword" &&
+                lorn_drops[0].item.affix == ItemAffix::OtataralTempered,
+                "击杀副官洛恩应必掉带【奥塔拉尔淬炼】词条的奥塔拉尔宽剑");
+        require(raest_drops.size() == 2 && raest_drops[0].item.id == "jaghut_frost_amulet",
+                "击杀暴君雷斯特应必掉太古贾格特冰霜护符与莫兰斯卡瑟重爆弹");
+        require(guild_drops.size() == 1 && guild_drops[0].item.id == "guild_night_cloak",
+                "击杀刺客公会敌人应掉落沃尔坎夜行斗篷");
+
+        int32_t picked = LootSystem::pickup_loot_at(p10_kalam, p10_reg, p10_state, 1, &p10_logs);
+        require(picked == 4 && p10_state.loot.ground_drops.empty(), "卡拉姆应拾取周边全部 4 件地面战利品");
+
+        int32_t eq_changes = LootSystem::auto_equip_best_gear(p10_kalam, p10_reg, &p10_logs);
+        const auto& k_inv = p10_reg.get<InventoryComponent>(p10_kalam);
+        require(eq_changes == 3 &&
+                k_inv.equipped_main_hand.has_value() && k_inv.equipped_main_hand->id == "adjunct_otataral_sword" &&
+                k_inv.equipped_armor.has_value() && k_inv.equipped_armor->id == "guild_night_cloak" &&
+                k_inv.equipped_relic.has_value() && k_inv.equipped_relic->id == "jaghut_frost_amulet",
+                "自动换装应正确装备主手洛恩宽剑、护甲夜行斗篷与圣物冰霜护符");
+        require(k_inv.get_total_weapon_damage() >= 60 &&
+                k_inv.get_total_armor_bonus() >= 30 &&
+                k_inv.get_total_crit_chance_pct() >= 40 &&
+                k_inv.get_total_stealth_bonus() >= 50 &&
+                k_inv.has_otataral_equipped(),
+                "四槽位装备与词条汇总属性计算不符合预期");
+
+        // 20B. 多回合阵营遭遇战：触发凤凰屋顶刺客公会 vs 帝国爪牙 3 波混战并校验多阵营 AI 互殴与战场掉落
+        require(SkirmishSystem::trigger_skirmish(SkirmishId::RooftopGuildAmbush, p10_reg, p10_state, p10_logs),
+                "应成功启动凤凰屋顶阵营遭遇战");
+
+        auto* sk_rec = SkirmishSystem::find_skirmish(p10_state, SkirmishId::RooftopGuildAmbush);
+        require(sk_rec != nullptr && sk_rec->started && sk_rec->current_wave == 1, "遭遇战初始应为第 1 波");
+
+        // 将卡拉姆暂移至角落观察，推进 10 回合让刺客公会与帝国爪牙真实互殴并刷完 3 波增援
+        p10_reg.get<PositionComponent>(p10_kalam).coord = {1, 1};
+        for (int turn = 0; turn < 12 && !sk_rec->resolved; ++turn) {
+            AISystem::update_ai_turns(p10_reg, p10_world.active_map(), p10_state, p10_kalam, p10_logs);
+            SkirmishSystem::advance_skirmishes(p10_reg, p10_state, p10_logs);
+        }
+        require(sk_rec->current_wave == 3 && sk_rec->resolved && !sk_rec->victor_summary.empty(),
+                "多回合遭遇战应推进至第 3 波并正常结算胜负");
+        require(!p10_state.loot.ground_drops.empty(), "阵营遭遇战交锋及结算后应在战场遗落战利品");
+
+        // 20C. 校验四槽位词条装备、地面战利品与遭遇战状态的全实体空 Registry 存档往返
+        std::vector<std::string> s10_logs, l10_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase10_loot_skirmish.json", p10_reg, p10_world.active_map(), p10_state, p10_kalam, s10_logs, &p10_world),
+                "Phase 10 存档写入失败");
+        Registry p10_fresh_reg;
+        WorldState p10_fresh_state;
+        WorldManager p10_fresh_world = WorldManager::create_darujhistan_world();
+        Entity p10_rebuilt_k = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase10_loot_skirmish.json", p10_fresh_reg, p10_fresh_world.active_map(), p10_fresh_state, p10_rebuilt_k, l10_logs, &p10_fresh_world),
+                "Phase 10 读档重建失败");
+
+        const auto& rebuilt_inv = p10_fresh_reg.get<InventoryComponent>(p10_rebuilt_k);
+        require(rebuilt_inv.equipped_armor.has_value() && rebuilt_inv.equipped_armor->affix == ItemAffix::ShadowVeiled &&
+                rebuilt_inv.equipped_relic.has_value() && rebuilt_inv.equipped_relic->affix == ItemAffix::JaghutFrostbitten,
+                "读档后护甲与圣物槽位及词条未完整恢复");
+        require(p10_fresh_state.loot.ground_drops.size() == p10_state.loot.ground_drops.size() &&
+                p10_fresh_state.loot.total_items_looted == 4,
+                "读档后地面战利品与拾取统计未恢复");
+        auto* rebuilt_sk = SkirmishSystem::find_skirmish(p10_fresh_state, SkirmishId::RooftopGuildAmbush);
+        require(rebuilt_sk != nullptr && rebuilt_sk->resolved && rebuilt_sk->current_wave == 3,
+                "读档后阵营遭遇战波次与结算状态未恢复");
+
+        std::cout << "  [装备词条与阵营遭遇战通过] 四槽位词条换装、Boss/副官掉落、3 波多阵营 AI 混战与存档往返校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 19 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 20 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;
