@@ -5,6 +5,8 @@
 #include "Components/Components.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Systems/OtataralSystem.hpp"
+#include "Systems/FactionSystem.hpp"
+#include "Systems/LootSystem.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "World/HazardSystem.hpp"
 #include "Render/ScreenEffects.hpp"
@@ -286,6 +288,362 @@ public:
 
     static void clear(WorldState& state) {
         state.squad.deployed_mines.clear();
+    }
+
+    // ========================================================================
+    // Phase 11: 破桥军三人小队切换与合击战术系统 (卡拉姆 / 快本 / 费德勒)
+    // ========================================================================
+    static std::string slot_to_name(SquadMemberSlot slot) {
+        switch (slot) {
+            case SquadMemberSlot::Kalam:    return "卡拉姆·梅哈尔 (潜行刺客)";
+            case SquadMemberSlot::QuickBen: return "快本 (七沃伦高阶法师)";
+            case SquadMemberSlot::Fiddler:  return "费德勒 (破桥军工兵)";
+            default:                        return "未知成员";
+        }
+    }
+
+    static Entity get_member(const WorldState& state, SquadMemberSlot slot) {
+        switch (slot) {
+            case SquadMemberSlot::Kalam:    return state.squad.kalam_entity;
+            case SquadMemberSlot::QuickBen: return state.squad.quick_ben_entity;
+            case SquadMemberSlot::Fiddler:  return state.squad.fiddler_entity;
+            default:                        return state.squad.kalam_entity;
+        }
+    }
+
+    static Entity get_active_member(const WorldState& state, Registry& reg) {
+        Entity cur = get_member(state, state.squad.active_slot);
+        if (cur != NULL_ENTITY && reg.has<ActorComponent>(cur) && reg.get<ActorComponent>(cur).is_alive) {
+            return cur;
+        }
+        for (SquadMemberSlot s : {SquadMemberSlot::Kalam, SquadMemberSlot::QuickBen, SquadMemberSlot::Fiddler}) {
+            Entity cand = get_member(state, s);
+            if (cand != NULL_ENTITY && reg.has<ActorComponent>(cand) && reg.get<ActorComponent>(cand).is_alive) {
+                return cand;
+            }
+        }
+        return state.squad.kalam_entity;
+    }
+
+    // 初始化并确保破桥军三人小队（卡拉姆 / 快本 / 费德勒）全部在场
+    static Entity ensure_bridgeburners_squad(
+        Registry& reg,
+        WorldState& state,
+        Entity kalam,
+        Entity quick_ben,
+        std::vector<std::string>* out_logs = nullptr
+    ) {
+        if (kalam != NULL_ENTITY) state.squad.kalam_entity = kalam;
+        if (quick_ben != NULL_ENTITY) state.squad.quick_ben_entity = quick_ben;
+
+        // 若 Registry 中已存在费德勒则直接绑定
+        if (state.squad.fiddler_entity == NULL_ENTITY || !reg.has<ActorComponent>(state.squad.fiddler_entity)) {
+            state.squad.fiddler_entity = NULL_ENTITY;
+            for (auto [ent, act] : reg.view<ActorComponent>()) {
+                if (act.faction == Faction::Bridgeburners &&
+                    (act.name.find("费德勒") != std::string::npos || act.name.find("Fiddler") != std::string::npos)) {
+                    state.squad.fiddler_entity = ent;
+                    break;
+                }
+            }
+        }
+
+        // 若尚未生成费德勒，在卡拉姆身旁部署工兵费德勒及莫兰斯爆破整备
+        if (state.squad.fiddler_entity == NULL_ENTITY) {
+            Vec2i spawn_coord{6, 6};
+            ElevationLevel spawn_elev = ElevationLevel::Street;
+            SectorId spawn_sec = SectorId::PhoenixInnQuarter;
+            if (state.squad.kalam_entity != NULL_ENTITY && reg.has<PositionComponent>(state.squad.kalam_entity)) {
+                const auto& kp = reg.get<PositionComponent>(state.squad.kalam_entity);
+                spawn_coord = {std::min(18, kp.coord.x + 1), kp.coord.y};
+                spawn_elev = kp.elevation;
+                spawn_sec = kp.sector;
+            }
+
+            Entity fid = reg.create_entity();
+            PositionComponent fpos;
+            fpos.coord = spawn_coord;
+            fpos.elevation = spawn_elev;
+            fpos.can_climb_roofs = true;
+            fpos.sector = spawn_sec;
+            reg.emplace<PositionComponent>(fid, fpos);
+
+            ActorComponent fact;
+            fact.name = "破桥军工兵·费德勒 (Fiddler)";
+            fact.faction = Faction::Bridgeburners;
+            fact.hp = 135;
+            fact.max_hp = 135;
+            fact.is_alive = true;
+            reg.emplace<ActorComponent>(fid, std::move(fact));
+
+            reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 115});
+
+            InventoryComponent finv;
+            finv.equip(ItemFactory::create_bridgeburner_blade());
+            finv.equip(ItemFactory::create_moranth_carapace_vest());
+            finv.add_item(ItemFactory::create_moranth_burner());
+            finv.add_item(ItemFactory::create_moranth_directional_mine(2));
+            finv.add_item(ItemFactory::create_moranth_cusser());
+            reg.emplace<InventoryComponent>(fid, std::move(finv));
+
+            state.squad.fiddler_entity = fid;
+            if (out_logs) {
+                out_logs->push_back("【破桥军集结】工兵费德勒背负莫兰斯军械箱加入实时小队！(卡拉姆 / 快本 / 费德勒 三人协同就绪)");
+            }
+        }
+
+        return state.squad.fiddler_entity;
+    }
+
+    // 切换当前主控小队成员
+    static bool switch_active_member(
+        SquadMemberSlot target_slot,
+        Registry& reg,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        Entity target = get_member(state, target_slot);
+        if (target == NULL_ENTITY || !reg.has<ActorComponent>(target) || !reg.get<ActorComponent>(target).is_alive) {
+            out_logs.push_back("[小队切换失败] " + slot_to_name(target_slot) + " 当前不在场或已重伤倒下。");
+            return false;
+        }
+        state.squad.active_slot = target_slot;
+        state.audio.emit_sfx(SfxEvent::UiClick);
+        out_logs.push_back("【小队主控切换】当前操控 -> " + slot_to_name(target_slot) +
+                           " | 协同能量: " + std::to_string(state.squad.combo_gauge) + "/100");
+        return true;
+    }
+
+    static SquadMemberSlot cycle_active_member(
+        Registry& reg,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        for (int step = 1; step <= 3; ++step) {
+            auto next = static_cast<SquadMemberSlot>((static_cast<int>(state.squad.active_slot) + step) % 3);
+            if (switch_active_member(next, reg, state, out_logs)) {
+                return next;
+            }
+        }
+        return state.squad.active_slot;
+    }
+
+    // 编队同步：主控移动或跨区时，其余两名存活队员自动跟进至战术阵位
+    static void sync_squad_formation(
+        Registry& reg,
+        const DarujhistanMap& map,
+        WorldState& state
+    ) {
+        if (!state.squad.follow_leader) return;
+        Entity leader = get_active_member(state, reg);
+        if (leader == NULL_ENTITY || !reg.has<PositionComponent>(leader)) return;
+        const auto& lpos = reg.get<PositionComponent>(leader);
+
+        const Vec2i offsets[2] = {{-1, 0}, {1, 0}};
+        int offset_idx = 0;
+
+        for (SquadMemberSlot s : {SquadMemberSlot::Kalam, SquadMemberSlot::QuickBen, SquadMemberSlot::Fiddler}) {
+            Entity m = get_member(state, s);
+            if (m == NULL_ENTITY || m == leader) continue;
+            if (!reg.has<ActorComponent>(m) || !reg.get<ActorComponent>(m).is_alive) continue;
+            if (!reg.has<PositionComponent>(m)) continue;
+
+            auto& mpos = reg.get<PositionComponent>(m);
+            bool need_warp = (mpos.sector != lpos.sector) ||
+                             (mpos.elevation != lpos.elevation) ||
+                             (mpos.coord.manhattan_dist(lpos.coord) > 3);
+            if (need_warp) {
+                Vec2i off = offsets[offset_idx % 2];
+                Vec2i dest{
+                    std::clamp(lpos.coord.x + off.x, 1, map.width() - 2),
+                    std::clamp(lpos.coord.y + off.y, 1, map.height() - 2)
+                };
+                mpos.sector = lpos.sector;
+                mpos.elevation = lpos.elevation;
+                mpos.coord = dest;
+            }
+            offset_idx++;
+        }
+    }
+
+    static void gain_combo_gauge(WorldState& state, int32_t amount) {
+        state.squad.combo_gauge = std::clamp(state.squad.combo_gauge + amount, 0, 100);
+    }
+
+    static void tick_squad_cooldowns(WorldState& state) {
+        if (state.squad.combo_cooldown > 0) {
+            state.squad.combo_cooldown--;
+        }
+        gain_combo_gauge(state, 10);
+    }
+
+    // 执行破桥军实时合击战术（三人协同技）
+    static bool execute_squad_combo(
+        SquadComboId combo,
+        Entity target,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        if (state.squad.combo_cooldown > 0) {
+            out_logs.push_back("[合击冷却中] 小队协同技还需 " + std::to_string(state.squad.combo_cooldown) + " 回合就绪。");
+            return false;
+        }
+        if (target == NULL_ENTITY || !reg.has<ActorComponent>(target) || !reg.has<PositionComponent>(target) ||
+            !reg.get<ActorComponent>(target).is_alive) {
+            out_logs.push_back("[合击失败] 未锁定有效存活敌方目标。");
+            return false;
+        }
+
+        auto is_ready = [&](Entity e) -> bool {
+            return e != NULL_ENTITY && reg.has<ActorComponent>(e) && reg.get<ActorComponent>(e).is_alive &&
+                   reg.has<PositionComponent>(e);
+        };
+
+        Entity kalam = state.squad.kalam_entity;
+        Entity qben = state.squad.quick_ben_entity;
+        Entity fiddler = state.squad.fiddler_entity;
+        const auto& tpos = reg.get<PositionComponent>(target);
+        auto& tact = reg.get<ActorComponent>(target);
+
+        auto handle_kill_rewards = [&](Entity killer, Entity victim) {
+            if (!reg.get<ActorComponent>(victim).is_alive) {
+                FactionSystem::on_kill(killer, victim, reg, out_logs);
+                LootSystem::roll_enemy_loot(victim, reg, state, out_logs);
+            }
+        };
+
+        if (combo == SquadComboId::ShadowVeilAssassination) {
+            constexpr int32_t cost = 40;
+            if (!is_ready(kalam) || !is_ready(qben)) {
+                out_logs.push_back("[合击失败] 【暗影帷幕·双绝背刺】需要卡拉姆与快本同时存活在场。");
+                return false;
+            }
+            if (state.squad.combo_gauge < cost) {
+                out_logs.push_back("[协同能量不足] 需要 40 点协同能量 (当前 " + std::to_string(state.squad.combo_gauge) + ")。");
+                return false;
+            }
+
+            state.squad.combo_gauge -= cost;
+            state.squad.combo_cooldown = 2;
+            state.squad.total_combos_executed++;
+
+            auto& kact = reg.get<ActorComponent>(kalam);
+            kact.hp = std::min(kact.max_hp, kact.hp + 20);
+            int32_t bonus_atk = reg.has<InventoryComponent>(kalam)
+                ? reg.get<InventoryComponent>(kalam).get_total_weapon_damage() : 30;
+            int32_t dmg = 68 + bonus_atk;
+
+            reg.get<PositionComponent>(kalam).coord = tpos.coord;
+            reg.get<PositionComponent>(kalam).sector = tpos.sector;
+            tact.take_damage(dmg, DamageType::PhysicalSlash);
+
+            ScreenEffects::trigger_distortion_wave(state.screen_fx, 0.5f);
+            state.audio.emit_sfx(SfxEvent::SwordSlash);
+            out_logs.push_back("========================================================================");
+            out_logs.push_back("【破桥军合击·暗影帷幕双绝背刺】(卡拉姆 × 快本)");
+            out_logs.push_back("快本展开米纳斯幻影掩护并治愈卡拉姆 +20 HP，卡拉姆瞬步切入死角重创 [" +
+                               tact.name + "]，造成 " + std::to_string(dmg) + " 点奥塔拉尔背刺伤害！");
+            out_logs.push_back("========================================================================");
+            handle_kill_rewards(kalam, target);
+            return true;
+        }
+
+        if (combo == SquadComboId::WarrenGasDetonation) {
+            constexpr int32_t cost = 50;
+            if (!is_ready(qben) || !is_ready(fiddler)) {
+                out_logs.push_back("[合击失败] 【特拉斯引燃·莫兰斯连环爆】需要快本与费德勒同时存活在场。");
+                return false;
+            }
+            if (state.squad.combo_gauge < cost) {
+                out_logs.push_back("[协同能量不足] 需要 50 点协同能量 (当前 " + std::to_string(state.squad.combo_gauge) + ")。");
+                return false;
+            }
+
+            state.squad.combo_gauge -= cost;
+            state.squad.combo_cooldown = 3;
+            state.squad.total_combos_executed++;
+
+            int32_t hit_count = 0;
+            std::vector<Entity> targets_in_blast;
+            for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
+                if (!act.is_alive || pos.sector != tpos.sector) continue;
+                if (act.faction == Faction::Bridgeburners || act.faction == Faction::PhoenixInnCircle) continue;
+                if (pos.coord.manhattan_dist(tpos.coord) <= 2) {
+                    targets_in_blast.push_back(ent);
+                }
+            }
+
+            for (Entity te : targets_in_blast) {
+                auto& a = reg.get<ActorComponent>(te);
+                a.take_damage(82, DamageType::MoranthExplosive);
+                hit_count++;
+                handle_kill_rewards(fiddler, te);
+            }
+
+            HazardSystem::check_and_detonate_gas(tpos.coord, tpos.elevation, reg, map, state, out_logs);
+            if (tpos.elevation == ElevationLevel::Rooftop) {
+                map.collapse_rooftop(tpos.coord);
+            }
+            ScreenEffects::add_trauma(state.screen_fx, 0.7f);
+            state.audio.emit_sfx(SfxEvent::Explosion);
+            out_logs.push_back("========================================================================");
+            out_logs.push_back("【破桥军合击·特拉斯引燃莫兰斯连环爆】(快本 × 费德勒)");
+            out_logs.push_back("费德勒精准抛射莫兰斯燃烧弹，快本同步注入特拉斯烈焰沃伦！波及 " +
+                               std::to_string(hit_count) + " 名敌军，各造成 82 点范围爆燃伤害！");
+            out_logs.push_back("========================================================================");
+            return true;
+        }
+
+        // BridgeburnersConvergence: 三人全员合击终结技
+        constexpr int32_t cost = 80;
+        if (!is_ready(kalam) || !is_ready(qben) || !is_ready(fiddler)) {
+            out_logs.push_back("[合击失败] 【破桥军三人绝杀·汇聚终章】需要卡拉姆、快本、费德勒全员存活！");
+            return false;
+        }
+        if (state.squad.combo_gauge < cost) {
+            out_logs.push_back("[协同能量不足] 需要 80 点协同能量 (当前 " + std::to_string(state.squad.combo_gauge) + ")。");
+            return false;
+        }
+
+        state.squad.combo_gauge -= cost;
+        state.squad.combo_cooldown = 4;
+        state.squad.total_combos_executed++;
+
+        int32_t bonus_atk = reg.has<InventoryComponent>(kalam)
+            ? reg.get<InventoryComponent>(kalam).get_total_weapon_damage() / 2 : 20;
+        int32_t total_burst = 55 + 60 + 65 + bonus_atk; // 费德勒爆破 + 快本双沃伦 + 卡拉姆绝杀
+        tact.take_damage(total_burst, DamageType::MoranthExplosive);
+        handle_kill_rewards(kalam, target);
+
+        // 溅射周边 2 格其他敌军
+        for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
+            if (ent == target || !act.is_alive || pos.sector != tpos.sector) continue;
+            if (act.faction == Faction::Bridgeburners || act.faction == Faction::PhoenixInnCircle) continue;
+            if (pos.coord.manhattan_dist(tpos.coord) <= 2) {
+                act.take_damage(40, DamageType::WarrenFire);
+                handle_kill_rewards(qben, ent);
+            }
+        }
+
+        ScreenEffects::add_trauma(state.screen_fx, 0.9f);
+        state.audio.emit_sfx(SfxEvent::Explosion);
+        state.audio.emit_sfx(SfxEvent::SwordSlash);
+        out_logs.push_back("========================================================================");
+        out_logs.push_back("【破桥军三人绝杀·汇聚终章】「先入战阵，最后撤离！」(卡拉姆 × 快本 × 费德勒)");
+        out_logs.push_back("费德勒定向爆破掀翻掩体，快本双沃伦烈焰封锁退路，卡拉姆奥塔拉尔刃直贯要害！");
+        out_logs.push_back("对 [" + tact.name + "] 造成 " + std::to_string(total_burst) + " 点毁灭合击伤害并溅射周边敌军！");
+        out_logs.push_back("========================================================================");
+        return true;
+    }
+
+    static std::string get_squad_hud_summary(const WorldState& state) {
+        return "主控: " + slot_to_name(state.squad.active_slot) +
+               " | 协同: " + std::to_string(state.squad.combo_gauge) + "/100" +
+               (state.squad.combo_cooldown > 0
+                    ? (" (CD " + std::to_string(state.squad.combo_cooldown) + ")")
+                    : " (就绪)");
     }
 };
 

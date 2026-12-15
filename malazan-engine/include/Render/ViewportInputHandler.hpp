@@ -196,7 +196,9 @@ public:
             case SDLK_P: {
                 if (vp.world) {
                     std::vector<std::string> p_logs;
-                    if (vp.world->try_transition(kalam, reg, p_logs, {quick_ben}, &state.screen_fx)) {
+                    std::vector<Entity> squad_companions{quick_ben};
+                    if (state.squad.fiddler_entity != NULL_ENTITY) squad_companions.push_back(state.squad.fiddler_entity);
+                    if (vp.world->try_transition(kalam, reg, p_logs, squad_companions, &state.screen_fx)) {
                         vp.view_elevation = reg.get<PositionComponent>(kalam).elevation;
                         vp.update_fov(reg, vp.world->active_map(), kalam);
                         SideQuestSystem::on_sector_entered(vp.world->active_sector_id(), reg, state, kalam, p_logs);
@@ -466,6 +468,30 @@ public:
                 break;
             }
 
+            case SDLK_Y: {
+                std::vector<std::string> sq_logs;
+                SquadTacticsSystem::ensure_bridgeburners_squad(reg, state, kalam, quick_ben, &sq_logs);
+                SquadTacticsSystem::cycle_active_member(reg, state, sq_logs);
+                for (const auto& sl : sq_logs) vp.add_log(sl);
+                break;
+            }
+
+            case SDLK_K: {
+                std::vector<std::string> sq_logs;
+                SquadTacticsSystem::ensure_bridgeburners_squad(reg, state, kalam, quick_ben, &sq_logs);
+                Entity combo_target = (vp.selected_target != NULL_ENTITY && reg.has<ActorComponent>(vp.selected_target) &&
+                                       reg.get<ActorComponent>(vp.selected_target).is_alive)
+                                      ? vp.selected_target : claw;
+                SquadComboId combo = SquadComboId::ShadowVeilAssassination;
+                if (state.squad.combo_gauge >= 80) combo = SquadComboId::BridgeburnersConvergence;
+                else if (state.squad.combo_gauge >= 50) combo = SquadComboId::WarrenGasDetonation;
+                if (SquadTacticsSystem::execute_squad_combo(combo, combo_target, reg, map, state, sq_logs)) {
+                    action_took_turn = true;
+                }
+                for (const auto& sl : sq_logs) vp.add_log(sl);
+                break;
+            }
+
             case SDLK_U: {
                 std::vector<std::string> l_logs;
                 int32_t picked = LootSystem::pickup_loot_at(kalam, reg, state, 2, &l_logs);
@@ -704,6 +730,8 @@ public:
         std::vector<std::string> ai_logs;
         AISystem::update_ai_turns(reg, active_m, state, kalam, ai_logs);
         SkirmishSystem::advance_skirmishes(reg, state, ai_logs);
+        SquadTacticsSystem::sync_squad_formation(reg, active_m, state);
+        SquadTacticsSystem::tick_squad_cooldowns(state);
         for (const auto& l : ai_logs) vp.add_log(l);
 
         std::vector<std::string> story_logs;
