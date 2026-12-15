@@ -5,6 +5,8 @@
 #include "Components/Components.hpp"
 #include "Components/AIComponent.hpp"
 #include "Components/BossComponent.hpp"
+#include "Components/OtataralComponent.hpp"
+#include "Story/NarrativeSystem.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Components/FactionReputationComponent.hpp"
 #include "Items/Item.hpp"
@@ -72,6 +74,10 @@ public:
                 state.audio.current_bgm = BgmTrack::CatacombDepths;
             } else if (sector == SectorId::GadrobiHillsBarrow) {
                 state.audio.current_bgm = BgmTrack::BarrowOmen;
+            } else if (sector == SectorId::MajestyHallEstate) {
+                state.audio.current_bgm = BgmTrack::SimtalMasquerade;
+            } else if (sector == SectorId::LakeAzurShore) {
+                state.audio.current_bgm = BgmTrack::LakeAzurNocturne;
             }
         }
         state.audio.emit_sfx(SfxEvent::PortalShift);
@@ -150,6 +156,167 @@ public:
                     .skill_cooldown = 0
                 });
                 out_logs.push_back(">>> 【丘陵伏击】一名潜伏在墓冢暗道的【丘陵暗影斥候】现身拦截！");
+            }
+        }
+
+        // 事件 3：首次踏入西蒙迪贵族庄园 -> 激活《西蒙迪化装舞会暗流》并生成巴鲁克与副官洛恩
+        if (sector == SectorId::MajestyHallEstate && !state.quests.estate_entered) {
+            state.quests.estate_entered = true;
+            if (auto* q = find_quest(state, SideQuestId::SimtalMasqueradePlot); q && q->status == QuestStatus::Locked) {
+                q->status = QuestStatus::Active;
+                out_logs.push_back("=================================================================");
+                out_logs.push_back("【跨区事件触发】西蒙迪庄园灯火辉煌，仲夏夜化装舞会背后暗潮汹涌！");
+                out_logs.push_back("【支线接取】《" + q->title + "》: " + q->objective);
+                out_logs.push_back("=================================================================");
+            }
+            if (!state.quests.estate_cast_spawned) {
+                state.quests.estate_cast_spawned = true;
+
+                // 高阶炼金术师巴鲁克 (Baruk)
+                Entity baruk = reg.create_entity();
+                reg.emplace<ActorComponent>(baruk, ActorComponent{
+                    .name = "巴鲁克 (Baruk)",
+                    .faction = Faction::PhoenixInnCircle,
+                    .hp = 180,
+                    .max_hp = 180,
+                    .is_alive = true
+                });
+                reg.emplace<PositionComponent>(baruk, PositionComponent{
+                    .coord = {6, 10},
+                    .elevation = ElevationLevel::Street,
+                    .can_climb_roofs = false,
+                    .rooftop_jump_range = 0,
+                    .sector = SectorId::MajestyHallEstate
+                });
+
+                // 帝国女皇副官洛恩 (Adjunct Lorn) —— 持奥塔拉尔反魔铁剑
+                Entity lorn = reg.create_entity();
+                reg.emplace<ActorComponent>(lorn, ActorComponent{
+                    .name = "帝国副官·洛恩 (Adjunct Lorn)",
+                    .faction = Faction::ImperialClaw,
+                    .hp = 220,
+                    .max_hp = 220,
+                    .is_alive = true
+                });
+                reg.emplace<PositionComponent>(lorn, PositionComponent{
+                    .coord = {14, 10},
+                    .elevation = ElevationLevel::Street,
+                    .can_climb_roofs = false,
+                    .rooftop_jump_range = 1,
+                    .sector = SectorId::MajestyHallEstate
+                });
+                reg.emplace<TurnEnergyComponent>(lorn, TurnEnergyComponent{.energy = 0, .speed = 1150});
+                reg.emplace<OtataralComponent>(lorn, OtataralComponent{.radius = 2.5f, .deaden_intensity = 0.85f, .is_active = true});
+                reg.emplace<AIComponent>(lorn, AIComponent{
+                    .state = AIBehaviorState::Patrol,
+                    .target_interest_pos = {10, 10},
+                    .sight_range = 7,
+                    .hearing_range = 9,
+                    .attack_range = 2,
+                    .attack_power = 30,
+                    .alert_meter = 50.0f,
+                    .patrol_waypoints = {{14, 10}, {10, 10}},
+                    .current_waypoint_idx = 0,
+                    .skill_cooldown = 0
+                });
+                out_logs.push_back(">>> 【庄园群像登场】高阶炼金师【巴鲁克】与手持奥塔拉尔铁剑的【帝国副官·洛恩】现身庄园！");
+            }
+        }
+
+        // 事件 4：首次踏入蓝湖畔 -> 激活《蓝湖暗影·猎犬与漂浮城》并生成帕兰/拉利克/阿普萨拉与暗影猎犬
+        if (sector == SectorId::LakeAzurShore && !state.quests.lake_entered) {
+            state.quests.lake_entered = true;
+            if (auto* q = find_quest(state, SideQuestId::LakeAzurConvergence); q && q->status == QuestStatus::Locked) {
+                q->status = QuestStatus::Active;
+                out_logs.push_back("=================================================================");
+                out_logs.push_back("【跨区事件触发】漂浮城的巨影倒映在蓝湖水面，岸边阿扎斯古园传来低沉兽吼！");
+                out_logs.push_back("【支线接取】《" + q->title + "》: " + q->objective);
+                out_logs.push_back("=================================================================");
+            }
+            if (!state.quests.lake_cast_spawned) {
+                state.quests.lake_cast_spawned = true;
+
+                // 加诺斯·帕兰 (Ganoes Paran)
+                Entity paran = reg.create_entity();
+                reg.emplace<ActorComponent>(paran, ActorComponent{
+                    .name = "加诺斯·帕兰 (Ganoes Paran)",
+                    .faction = Faction::Bridgeburners,
+                    .hp = 190,
+                    .max_hp = 190,
+                    .is_alive = true
+                });
+                reg.emplace<PositionComponent>(paran, PositionComponent{
+                    .coord = {8, 6},
+                    .elevation = ElevationLevel::Street,
+                    .can_climb_roofs = false,
+                    .rooftop_jump_range = 1,
+                    .sector = SectorId::LakeAzurShore
+                });
+
+                // 拉利克·诺姆 (Rallick Nom)
+                Entity rallick = reg.create_entity();
+                reg.emplace<ActorComponent>(rallick, ActorComponent{
+                    .name = "拉利克·诺姆 (Rallick Nom)",
+                    .faction = Faction::CityAssassinsGuild,
+                    .hp = 160,
+                    .max_hp = 160,
+                    .is_alive = true
+                });
+                reg.emplace<PositionComponent>(rallick, PositionComponent{
+                    .coord = {5, 11},
+                    .elevation = ElevationLevel::Street,
+                    .can_climb_roofs = true,
+                    .rooftop_jump_range = 2,
+                    .sector = SectorId::LakeAzurShore
+                });
+
+                // 阿普萨拉 / 遗憾 (Apsalar / Sorry)
+                Entity apsalar = reg.create_entity();
+                reg.emplace<ActorComponent>(apsalar, ActorComponent{
+                    .name = "阿普萨拉 (Apsalar)",
+                    .faction = Faction::PhoenixInnCircle,
+                    .hp = 150,
+                    .max_hp = 150,
+                    .is_alive = true
+                });
+                reg.emplace<PositionComponent>(apsalar, PositionComponent{
+                    .coord = {11, 7},
+                    .elevation = ElevationLevel::Street,
+                    .can_climb_roofs = true,
+                    .rooftop_jump_range = 3,
+                    .sector = SectorId::LakeAzurShore
+                });
+
+                // 暗影猎犬·基尔 (Hound of Shadow - Gear)
+                Entity hound = reg.create_entity();
+                reg.emplace<ActorComponent>(hound, ActorComponent{
+                    .name = "暗影猎犬·基尔 (Hound of Shadow)",
+                    .faction = Faction::ChaosVoidDemons,
+                    .hp = 200,
+                    .max_hp = 200,
+                    .is_alive = true
+                });
+                reg.emplace<PositionComponent>(hound, PositionComponent{
+                    .coord = {14, 14},
+                    .elevation = ElevationLevel::Street,
+                    .can_climb_roofs = false,
+                    .rooftop_jump_range = 1,
+                    .sector = SectorId::LakeAzurShore
+                });
+                reg.emplace<TurnEnergyComponent>(hound, TurnEnergyComponent{.energy = 0, .speed = 1250});
+                reg.emplace<AIComponent>(hound, AIComponent{
+                    .state = AIBehaviorState::Combat,
+                    .target_interest_pos = {10, 10},
+                    .sight_range = 8,
+                    .hearing_range = 10,
+                    .attack_range = 2,
+                    .attack_power = 32,
+                    .alert_meter = 100.0f,
+                    .patrol_waypoints = {{14, 14}, {11, 13}},
+                    .current_waypoint_idx = 0,
+                    .skill_cooldown = 0
+                });
+                out_logs.push_back(">>> 【蓝湖群像汇聚】帕兰、拉利克·诺姆、阿普萨拉现身湖岸，一头【暗影猎犬】正在古园深处游弋！");
             }
         }
     }
@@ -262,6 +429,62 @@ public:
                     out_logs.push_back("提斯·安迪尔之主认可了破桥军的决意！TisteAndii 声望 +30，生命上限 +20，空间应力 -30！");
                     out_logs.push_back("=================================================================");
                 }
+            }
+        }
+
+        // 4. 支线四：《西蒙迪化装舞会暗流》（面见巴鲁克获取情报，或击败帝国副官洛恩）
+        if (auto* q4 = find_quest(state, SideQuestId::SimtalMasqueradePlot); q4 && q4->status == QuestStatus::Active) {
+            bool lorn_defeated = false;
+            for (auto [ent, actor] : reg.view<ActorComponent>()) {
+                (void)ent;
+                if (!actor.is_alive && actor.name.find("洛恩") != std::string::npos) {
+                    lorn_defeated = true;
+                    break;
+                }
+            }
+            if (state.narrative.baruk_council_intel || lorn_defeated) {
+                q4->progress = q4->required;
+                q4->status = QuestStatus::Completed;
+                state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 10.0f);
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 20);
+                }
+                if (reg.has<InventoryComponent>(player)) {
+                    reg.get<InventoryComponent>(player).add_item(ItemFactory::create_moranth_sharper());
+                }
+                state.audio.emit_sfx(SfxEvent::QuestComplete);
+                out_logs.push_back("=================================================================");
+                out_logs.push_back("【支线完成】《" + q4->title + "》！");
+                out_logs.push_back("西蒙迪庄园的帝国议会阴谋已被挫败！凤凰客栈声望 +20，阿扎斯警觉 -10%，获【莫兰斯破片弹】！");
+                out_logs.push_back("=================================================================");
+            }
+        }
+
+        // 5. 支线五：《蓝湖暗影·猎犬与漂浮城》（会合帕兰立盟，或击杀暗影猎犬）
+        if (auto* q5 = find_quest(state, SideQuestId::LakeAzurConvergence); q5 && q5->status == QuestStatus::Active) {
+            bool hound_slain = false;
+            for (auto [ent, actor] : reg.view<ActorComponent>()) {
+                (void)ent;
+                if (!actor.is_alive && actor.name.find("暗影猎犬") != std::string::npos) {
+                    hound_slain = true;
+                    break;
+                }
+            }
+            if (state.narrative.paran_finnest_alliance || hound_slain) {
+                q5->progress = q5->required;
+                q5->status = QuestStatus::Completed;
+                auto& p_act = reg.get<ActorComponent>(player);
+                p_act.max_hp += 20;
+                p_act.hp = std::min(p_act.max_hp, p_act.hp + 30);
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::TisteAndii, 25);
+                }
+                state.rifts.local_planar_stress = std::max(0.0f, state.rifts.local_planar_stress - 20.0f);
+                state.audio.emit_sfx(SfxEvent::QuestComplete);
+                out_logs.push_back("=================================================================");
+                out_logs.push_back("【支线完成】《" + q5->title + "》！");
+                out_logs.push_back("蓝湖岸线的暗影危局得以平息！生命上限 +20，提斯特·安迪声望 +25，空间应力 -20！");
+                out_logs.push_back("=================================================================");
             }
         }
     }

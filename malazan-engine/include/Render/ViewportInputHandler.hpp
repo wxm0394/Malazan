@@ -529,11 +529,13 @@ public:
         if (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height)) {
             if (button != SDL_BUTTON_LEFT) return;
             int tab = MinimapGeometry::sector_tab_at(mx, my, vp.height);
-            if (tab >= 0 && tab < 3) {
-                const SectorId tabs[3] = {
+            if (tab >= 0 && tab < 5) {
+                const SectorId tabs[5] = {
                     SectorId::PhoenixInnQuarter,
                     SectorId::DarujhistanCatacombs,
-                    SectorId::GadrobiHillsBarrow
+                    SectorId::GadrobiHillsBarrow,
+                    SectorId::MajestyHallEstate,
+                    SectorId::LakeAzurShore
                 };
                 vp.minimap_sector_override = tabs[tab];
                 state.audio.emit_sfx(SfxEvent::UiClick);

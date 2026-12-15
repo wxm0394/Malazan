@@ -376,7 +376,11 @@ public:
                 {"catacombs_entered", state.quests.catacombs_entered},
                 {"barrow_entered", state.quests.barrow_entered},
                 {"barrow_ambush_spawned", state.quests.barrow_ambush_spawned},
-                {"raest_finnest_weakened", state.quests.raest_finnest_weakened}
+                {"raest_finnest_weakened", state.quests.raest_finnest_weakened},
+                {"estate_entered", state.quests.estate_entered},
+                {"lake_entered", state.quests.lake_entered},
+                {"estate_cast_spawned", state.quests.estate_cast_spawned},
+                {"lake_cast_spawned", state.quests.lake_cast_spawned}
             };
             root["audio"] = {
                 {"current_bgm", static_cast<uint8_t>(state.audio.current_bgm)},
@@ -399,6 +403,8 @@ public:
                 {"kruppe_dream_council", state.narrative.kruppe_dream_council},
                 {"vorcan_guild_truce", state.narrative.vorcan_guild_truce},
                 {"crokus_coin_flipped", state.narrative.crokus_coin_flipped},
+                {"baruk_council_intel", state.narrative.baruk_council_intel},
+                {"paran_finnest_alliance", state.narrative.paran_finnest_alliance},
                 {"epilogue_modal_pending", state.narrative.epilogue_modal_pending},
                 {"chronicle", chron_arr}
             };
@@ -766,6 +772,10 @@ public:
                 state.quests.barrow_entered = sq.value("barrow_entered", false);
                 state.quests.barrow_ambush_spawned = sq.value("barrow_ambush_spawned", false);
                 state.quests.raest_finnest_weakened = sq.value("raest_finnest_weakened", false);
+                state.quests.estate_entered = sq.value("estate_entered", false);
+                state.quests.lake_entered = sq.value("lake_entered", false);
+                state.quests.estate_cast_spawned = sq.value("estate_cast_spawned", false);
+                state.quests.lake_cast_spawned = sq.value("lake_cast_spawned", false);
                 if (sq.contains("quests") && sq["quests"].is_array()) {
                     state.quests.quests.clear();
                     for (const auto& qj : sq["quests"]) {
@@ -794,6 +804,8 @@ public:
                 state.narrative.kruppe_dream_council = nv.value("kruppe_dream_council", false);
                 state.narrative.vorcan_guild_truce = nv.value("vorcan_guild_truce", false);
                 state.narrative.crokus_coin_flipped = nv.value("crokus_coin_flipped", false);
+                state.narrative.baruk_council_intel = nv.value("baruk_council_intel", false);
+                state.narrative.paran_finnest_alliance = nv.value("paran_finnest_alliance", false);
                 state.narrative.epilogue_modal_pending = nv.value("epilogue_modal_pending", false);
                 state.narrative.chronicle.clear();
                 if (nv.contains("chronicle") && nv["chronicle"].is_array()) {

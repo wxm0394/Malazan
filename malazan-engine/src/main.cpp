@@ -75,7 +75,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "========================================================================\n";
     std::cout << "  《玛拉赞落魄之书》：达鲁基斯坦 (Darujhistan) - 战术与沙盒引擎\n";
-    std::cout << "  Phase 8 完整架构: 多视角群像叙事 | 原著事件链与四分支结局 | 鼠标小地图 | 内置中文字体\n";
+    std::cout << "  Phase 9 完整架构: 五大达鲁基斯坦区块 | 八大原著群像角色 | 四分支结局 | 鼠键全交互\n";
     std::cout << "========================================================================\n\n";
 
     Registry reg;
@@ -538,8 +538,8 @@ int main(int argc, char* argv[]) {
         require(SideQuestSystem::find_quest(q_state, SideQuestId::BarrowFinnestEcho)->status == QuestStatus::Completed,
                 "丘陵坐标 (10,10) 应结算《加德罗比丘陵·精力果共鸣》");
         require(q_state.quests.raest_finnest_weakened, "完成丘陵支线后应标记雷斯特护甲削弱标志");
-        require(SideQuestSystem::get_active_quest_summary(q_state).find("支线全清") != std::string::npos,
-                "全支线完成后 HUD 摘要应显示支线全清");
+        require(SideQuestSystem::get_active_quest_summary(q_state).find("3/5") != std::string::npos,
+                "完成前 3 条支线后 HUD 摘要应显示 3/5 进度");
 
         // 验证支线状态与音频状态写入存档并完整反序列化到空 Registry
         std::vector<std::string> qs_logs, ql_logs;
@@ -719,8 +719,10 @@ int main(int argc, char* argv[]) {
         constexpr int VP_H = 860;
         float tab_y = MinimapGeometry::panel_y(VP_H) + MinimapGeometry::TAB_Y_OFFSET + 8.0f;
         require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 20.0f, tab_y, VP_H) == 0, "小地图标签 0 命中失败");
-        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 100.0f, tab_y, VP_H) == 1, "小地图标签 1 命中失败");
-        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 190.0f, tab_y, VP_H) == 2, "小地图标签 2 命中失败");
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 75.0f, tab_y, VP_H) == 1, "小地图标签 1 命中失败");
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 125.0f, tab_y, VP_H) == 2, "小地图标签 2 命中失败");
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 175.0f, tab_y, VP_H) == 3, "小地图标签 3 命中失败");
+        require(MinimapGeometry::sector_tab_at(MinimapGeometry::PANEL_X + 225.0f, tab_y, VP_H) == 4, "小地图标签 4 命中失败");
         require(MinimapGeometry::sector_tab_at(900.0f, tab_y, VP_H) == -1, "小地图外点击不应命中标签");
 
         float gx0 = MinimapGeometry::PANEL_X + MinimapGeometry::GRID_X_OFFSET;
@@ -845,8 +847,111 @@ int main(int argc, char* argv[]) {
                   << n_fresh_state.narrative.chronicle.size() << " 条编年史存档往返验证完成\n";
     }
 
+    // 19. Phase 9：五大区块拓扑、西蒙迪庄园/蓝湖原著角色、副官洛恩奥塔拉尔技能与全实体存档
+    std::cout << "\n--- [测试 19: 五区块拓扑、庄园与蓝湖原著群像角色及副官洛恩技能 (Phase 9)] --- \n";
+    {
+        Registry c_reg;
+        WorldState c_state;
+        WorldManager c_world = WorldManager::create_darujhistan_world();
+
+        // 19A. 校验全部 5 大区块与双向传送门已注册
+        require(c_world.has_sector(SectorId::PhoenixInnQuarter) &&
+                c_world.has_sector(SectorId::DarujhistanCatacombs) &&
+                c_world.has_sector(SectorId::GadrobiHillsBarrow) &&
+                c_world.has_sector(SectorId::MajestyHallEstate) &&
+                c_world.has_sector(SectorId::LakeAzurShore),
+                "达鲁基斯坦大世界应完整注册全部 5 大区块");
+        require(c_world.get_sector(SectorId::PhoenixInnQuarter).get_portals().size() == 4,
+                "凤凰客栈中心区块应拥有通往其余 4 大区块的 4 座传送门");
+
+        Entity c_kalam = DataLoader::spawn_actor_from_json(
+            c_reg, "assets/data/actors.json", "kalam_mekhar", {10, 10}, ElevationLevel::Street
+        );
+        c_reg.get<ActorComponent>(c_kalam).max_hp = 300;
+        c_reg.get<ActorComponent>(c_kalam).hp = 300;
+
+        std::vector<std::string> c_logs;
+        // 19B. 进入西蒙迪贵族庄园 -> 校验巴鲁克与持奥塔拉尔剑的帝国副官洛恩生成
+        c_world.set_active_sector(SectorId::MajestyHallEstate);
+        c_reg.get<PositionComponent>(c_kalam).sector = SectorId::MajestyHallEstate;
+        SideQuestSystem::on_sector_entered(SectorId::MajestyHallEstate, c_reg, c_state, c_kalam, c_logs);
+        require(c_state.quests.estate_entered && c_state.quests.estate_cast_spawned, "进入西蒙迪庄园应触发动态角色生成");
+        require(c_state.audio.current_bgm == BgmTrack::SimtalMasquerade, "进入西蒙迪庄园应切换庄园 BGM");
+
+        Entity baruk_ent = NULL_ENTITY, lorn_ent = NULL_ENTITY;
+        for (auto [ent, act] : c_reg.view<ActorComponent>()) {
+            if (act.name.find("巴鲁克") != std::string::npos) baruk_ent = ent;
+            if (act.name.find("洛恩") != std::string::npos) lorn_ent = ent;
+        }
+        require(baruk_ent != NULL_ENTITY && lorn_ent != NULL_ENTITY && c_reg.has<OtataralComponent>(lorn_ent),
+                "西蒙迪庄园应生成巴鲁克与持奥塔拉尔反魔组件的副官洛恩");
+
+        // 触发副官洛恩专属技能【奥塔拉尔断魔斩】
+        c_reg.get<PositionComponent>(c_kalam).coord = {13, 10};
+        if (c_reg.has<StealthComponent>(c_kalam)) c_reg.get<StealthComponent>(c_kalam).in_stealth = false;
+        c_reg.get<TurnEnergyComponent>(c_kalam).energy = 400;
+        int32_t hp_pre_lorn = c_reg.get<ActorComponent>(c_kalam).hp;
+        AISystem::update_ai_turns(c_reg, c_world.active_map(), c_state, c_kalam, c_logs);
+        require(c_reg.get<ActorComponent>(c_kalam).hp == hp_pre_lorn - 34 &&
+                c_reg.get<TurnEnergyComponent>(c_kalam).energy == 200 &&
+                c_reg.get<AIComponent>(lorn_ent).skill_cooldown == 3,
+                "副官洛恩应触发【奥塔拉尔断魔斩】(-34 HP、-200 行动能量、CD=3)");
+
+        // 与巴鲁克对话 -> 完成《西蒙迪化装舞会暗流》支线
+        DialogueSystem::apply_dialogue_choice(baruk_ent, c_kalam, 0, c_reg, c_state, c_logs);
+        SideQuestSystem::update_quests(c_reg, c_state, c_kalam, c_logs);
+        require(c_state.narrative.baruk_council_intel &&
+                SideQuestSystem::find_quest(c_state, SideQuestId::SimtalMasqueradePlot)->status == QuestStatus::Completed,
+                "与巴鲁克交换密报后应完成《西蒙迪化装舞会暗流》支线");
+
+        // 19C. 进入蓝湖畔 -> 校验帕兰、拉利克·诺姆、阿普萨拉与暗影猎犬生成
+        c_world.set_active_sector(SectorId::LakeAzurShore);
+        c_reg.get<PositionComponent>(c_kalam).sector = SectorId::LakeAzurShore;
+        SideQuestSystem::on_sector_entered(SectorId::LakeAzurShore, c_reg, c_state, c_kalam, c_logs);
+        require(c_state.quests.lake_entered && c_state.quests.lake_cast_spawned, "进入蓝湖畔应触发群像角色与猎犬生成");
+        require(c_state.audio.current_bgm == BgmTrack::LakeAzurNocturne, "进入蓝湖畔应切换蓝湖 BGM");
+
+        Entity paran_ent = NULL_ENTITY, rallick_ent = NULL_ENTITY, apsalar_ent = NULL_ENTITY, hound_ent = NULL_ENTITY;
+        for (auto [ent, act] : c_reg.view<ActorComponent>()) {
+            if (act.name.find("帕兰") != std::string::npos) paran_ent = ent;
+            if (act.name.find("拉利克") != std::string::npos) rallick_ent = ent;
+            if (act.name.find("阿普萨拉") != std::string::npos) apsalar_ent = ent;
+            if (act.name.find("暗影猎犬") != std::string::npos) hound_ent = ent;
+        }
+        require(paran_ent != NULL_ENTITY && rallick_ent != NULL_ENTITY && apsalar_ent != NULL_ENTITY && hound_ent != NULL_ENTITY,
+                "蓝湖畔应生成帕兰、拉利克、阿普萨拉与暗影猎犬 4 位原著角色/生物");
+
+        // 与蓝湖三角色对话 -> 校验属性奖励、编年史记录与《蓝湖暗影》支线完成
+        int32_t spd_before = c_reg.get<TurnEnergyComponent>(c_kalam).speed;
+        DialogueSystem::apply_dialogue_choice(paran_ent, c_kalam, 0, c_reg, c_state, c_logs);
+        DialogueSystem::apply_dialogue_choice(rallick_ent, c_kalam, 0, c_reg, c_state, c_logs);
+        DialogueSystem::apply_dialogue_choice(apsalar_ent, c_kalam, 0, c_reg, c_state, c_logs);
+        SideQuestSystem::update_quests(c_reg, c_state, c_kalam, c_logs);
+        require(c_state.narrative.paran_finnest_alliance &&
+                c_reg.get<TurnEnergyComponent>(c_kalam).speed == spd_before + 100 &&
+                SideQuestSystem::find_quest(c_state, SideQuestId::LakeAzurConvergence)->status == QuestStatus::Completed,
+                "蓝湖群像对话应赋予帕兰合流、阿普萨拉增速 +100 并完成《蓝湖暗影》支线");
+
+        // 19D. 校验五区块新角色与新标记全实体存档往返重建
+        std::vector<std::string> cs_logs, cl_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase9_five_sectors.json", c_reg, c_world.active_map(), c_state, c_kalam, cs_logs, &c_world),
+                "Phase 9 五区块存档写入失败");
+        Registry c_fresh_reg;
+        WorldState c_fresh_state;
+        WorldManager c_fresh_world = WorldManager::create_darujhistan_world();
+        Entity c_rebuilt_p = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase9_five_sectors.json", c_fresh_reg, c_fresh_world.active_map(), c_fresh_state, c_rebuilt_p, cl_logs, &c_fresh_world),
+                "Phase 9 五区块存档读档失败");
+        require(c_fresh_world.active_sector_id() == SectorId::LakeAzurShore, "读档后当前区块应恢复为蓝湖畔");
+        require(c_fresh_state.narrative.baruk_council_intel && c_fresh_state.narrative.paran_finnest_alliance,
+                "读档后巴鲁克与帕兰事件标记未恢复");
+        require(c_fresh_reg.entity_count() == c_reg.entity_count(), "读档后五区块全实体数量不一致");
+
+        std::cout << "  [五区块与新群像通过] 5 大区块、巴鲁克/洛恩/帕兰/拉利克/阿普萨拉/暗影猎犬与存档往返校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 18 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 19 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

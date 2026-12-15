@@ -82,6 +82,22 @@ public:
             .dest_elev = ElevationLevel::Street,
             .portal_name = "北门大道 · 通往加德罗比丘陵 (To Gadrobi Hills)"
         });
+        phoenix->add_portal(SectorPortal{
+            .trigger_pos = {18, 12},
+            .trigger_elev = ElevationLevel::Street,
+            .dest_sector = SectorId::MajestyHallEstate,
+            .dest_pos = {2, 10},
+            .dest_elev = ElevationLevel::Street,
+            .portal_name = "东区贵族拱门 · 通往西蒙迪庄园 (To Simtal Estate)"
+        });
+        phoenix->add_portal(SectorPortal{
+            .trigger_pos = {10, 18},
+            .trigger_elev = ElevationLevel::Street,
+            .dest_sector = SectorId::LakeAzurShore,
+            .dest_pos = {10, 2},
+            .dest_elev = ElevationLevel::Street,
+            .portal_name = "南岸码头阶梯 · 通往蓝湖畔 (To Lake Azur)"
+        });
         wm.register_sector(std::move(phoenix));
 
         // 2. 达鲁基斯坦远古地底墓穴 (Darujhistan Catacombs)
@@ -108,6 +124,14 @@ public:
             .dest_pos = {10, 14},
             .dest_elev = ElevationLevel::Underground,
             .portal_name = "太古地脉暗道 · 直通暴君墓冢地底 (To Barrow Depths)"
+        });
+        catacombs->add_portal(SectorPortal{
+            .trigger_pos = {16, 4},
+            .trigger_elev = ElevationLevel::Underground,
+            .dest_sector = SectorId::MajestyHallEstate,
+            .dest_pos = {14, 14},
+            .dest_elev = ElevationLevel::Underground,
+            .portal_name = "庄园酒窖暗门 · 潜入西蒙迪庄园 (To Estate Cellar)"
         });
         wm.register_sector(std::move(catacombs));
 
@@ -138,7 +162,72 @@ public:
             .dest_elev = ElevationLevel::Underground,
             .portal_name = "太古地脉暗道 · 返回城市古墓 (To Catacombs)"
         });
+        barrow->add_portal(SectorPortal{
+            .trigger_pos = {18, 10},
+            .trigger_elev = ElevationLevel::Street,
+            .dest_sector = SectorId::LakeAzurShore,
+            .dest_pos = {18, 10},
+            .dest_elev = ElevationLevel::Street,
+            .portal_name = "湖畔古道 · 前往蓝湖岸 (To Lake Azur)"
+        });
         wm.register_sector(std::move(barrow));
+
+        // 4. 西蒙迪贵族庄园与市政议会区 (MajestyHallEstate / Simtal Estate)
+        auto estate = std::make_unique<WorldSector>(
+            SectorId::MajestyHallEstate,
+            "西蒙迪贵族庄园 (Simtal Estate & Council)",
+            "仲夏夜化装舞会华灯、巴鲁克炼金密室与帝国副官洛恩暗哨",
+            20, 20
+        );
+        estate->map().add_building({4, 3}, 6, 5, TileTerrain::SlateRooftop);
+        estate->map().add_building({11, 3}, 6, 5, TileTerrain::FlatTerrace);
+        estate->map().add_building({5, 13}, 5, 4, TileTerrain::SlateRooftop);
+        estate->map().carve_tunnel({10, 14}, {16, 14});
+        estate->add_portal(SectorPortal{
+            .trigger_pos = {2, 10},
+            .trigger_elev = ElevationLevel::Street,
+            .dest_sector = SectorId::PhoenixInnQuarter,
+            .dest_pos = {18, 12},
+            .dest_elev = ElevationLevel::Street,
+            .portal_name = "庄园西门 · 返回凤凰客栈城区 (To Phoenix Inn)"
+        });
+        estate->add_portal(SectorPortal{
+            .trigger_pos = {14, 14},
+            .trigger_elev = ElevationLevel::Underground,
+            .dest_sector = SectorId::DarujhistanCatacombs,
+            .dest_pos = {16, 4},
+            .dest_elev = ElevationLevel::Underground,
+            .portal_name = "酒窖地窖密道 · 返回达鲁基斯坦古墓 (To Catacombs)"
+        });
+        wm.register_sector(std::move(estate));
+
+        // 5. 蓝湖畔·漂浮城影与阿扎斯古园 (LakeAzurShore)
+        auto lake = std::make_unique<WorldSector>(
+            SectorId::LakeAzurShore,
+            "蓝湖畔·漂浮城影 (Lake Azur Shore)",
+            "漂浮城巨影投射的蓝湖码头、阿扎斯橡树古园与暗影猎犬游弋地",
+            20, 20
+        );
+        lake->map().add_building({3, 4}, 4, 4, TileTerrain::FlatTerrace);
+        lake->map().add_building({13, 4}, 4, 4, TileTerrain::SlateRooftop);
+        lake->map().carve_tunnel({6, 12}, {15, 12});
+        lake->add_portal(SectorPortal{
+            .trigger_pos = {10, 2},
+            .trigger_elev = ElevationLevel::Street,
+            .dest_sector = SectorId::PhoenixInnQuarter,
+            .dest_pos = {10, 18},
+            .dest_elev = ElevationLevel::Street,
+            .portal_name = "蓝湖石阶 · 返回凤凰客栈城区 (To Phoenix Inn)"
+        });
+        lake->add_portal(SectorPortal{
+            .trigger_pos = {18, 10},
+            .trigger_elev = ElevationLevel::Street,
+            .dest_sector = SectorId::GadrobiHillsBarrow,
+            .dest_pos = {18, 10},
+            .dest_elev = ElevationLevel::Street,
+            .portal_name = "北岸荒野道 · 通往加德罗比丘陵 (To Gadrobi Hills)"
+        });
+        wm.register_sector(std::move(lake));
 
         wm.m_active_sector = SectorId::PhoenixInnQuarter;
         return wm;
