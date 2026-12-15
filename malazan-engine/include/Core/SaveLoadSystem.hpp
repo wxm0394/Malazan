@@ -272,6 +272,12 @@ public:
                     if (inv.equipped_off_hand.has_value()) {
                         inv_j["equipped_off_hand"] = serialize_item(*inv.equipped_off_hand);
                     }
+                    if (inv.equipped_armor.has_value()) {
+                        inv_j["equipped_armor"] = serialize_item(*inv.equipped_armor);
+                    }
+                    if (inv.equipped_relic.has_value()) {
+                        inv_j["equipped_relic"] = serialize_item(*inv.equipped_relic);
+                    }
                     json bp_arr = json::array();
                     for (const auto& item : inv.backpack) {
                         bp_arr.push_back(serialize_item(item));
@@ -408,6 +414,45 @@ public:
                 {"epilogue_modal_pending", state.narrative.epilogue_modal_pending},
                 {"chronicle", chron_arr}
             };
+
+            // 战利品掉落状态持久化
+            json drops_arr = json::array();
+            for (const auto& gd : state.loot.ground_drops) {
+                drops_arr.push_back({
+                    {"drop_id", gd.drop_id},
+                    {"sector", static_cast<uint8_t>(gd.sector)},
+                    {"x", gd.coord.x},
+                    {"y", gd.coord.y},
+                    {"elevation", static_cast<uint8_t>(gd.elevation)},
+                    {"item", serialize_item(gd.item)},
+                    {"source_name", gd.source_name}
+                });
+            }
+            root["loot"] = {
+                {"next_drop_id", state.loot.next_drop_id},
+                {"total_drops_generated", state.loot.total_drops_generated},
+                {"total_items_looted", state.loot.total_items_looted},
+                {"ground_drops", drops_arr}
+            };
+
+            // 阵营遭遇战状态持久化
+            json sk_arr = json::array();
+            for (const auto& sk : state.skirmishes.skirmishes) {
+                sk_arr.push_back({
+                    {"id", static_cast<uint8_t>(sk.id)},
+                    {"title", sk.title},
+                    {"sector", static_cast<uint8_t>(sk.sector)},
+                    {"started", sk.started},
+                    {"resolved", sk.resolved},
+                    {"current_wave", sk.current_wave},
+                    {"max_waves", sk.max_waves},
+                    {"turns_elapsed", sk.turns_elapsed},
+                    {"faction_a_kills", sk.faction_a_kills},
+                    {"faction_b_kills", sk.faction_b_kills},
+                    {"victor_summary", sk.victor_summary}
+                });
+            }
+            root["skirmishes"] = sk_arr;
 
             std::ofstream out_file(filepath);
             if (!out_file.is_open()) {
@@ -655,6 +700,12 @@ public:
                         if (inv_j.contains("equipped_off_hand")) {
                             inv.equipped_off_hand = deserialize_item(inv_j["equipped_off_hand"]);
                         }
+                        if (inv_j.contains("equipped_armor")) {
+                            inv.equipped_armor = deserialize_item(inv_j["equipped_armor"]);
+                        }
+                        if (inv_j.contains("equipped_relic")) {
+                            inv.equipped_relic = deserialize_item(inv_j["equipped_relic"]);
+                        }
                         if (inv_j.contains("backpack") && inv_j["backpack"].is_array()) {
                             for (const auto& ij : inv_j["backpack"]) {
                                 inv.backpack.push_back(deserialize_item(ij));
@@ -820,6 +871,45 @@ public:
                 }
             }
 
+            if (root.contains("loot") && root["loot"].is_object()) {
+                const auto& lj = root["loot"];
+                state.loot.next_drop_id = lj.value("next_drop_id", static_cast<uint64_t>(1));
+                state.loot.total_drops_generated = lj.value("total_drops_generated", static_cast<uint32_t>(0));
+                state.loot.total_items_looted = lj.value("total_items_looted", static_cast<uint32_t>(0));
+                state.loot.ground_drops.clear();
+                if (lj.contains("ground_drops") && lj["ground_drops"].is_array()) {
+                    for (const auto& dj : lj["ground_drops"]) {
+                        GroundLoot gd;
+                        gd.drop_id = dj.value("drop_id", static_cast<uint64_t>(0));
+                        gd.sector = static_cast<SectorId>(dj.value("sector", static_cast<uint8_t>(0)));
+                        gd.coord = {dj.value("x", 0), dj.value("y", 0)};
+                        gd.elevation = static_cast<ElevationLevel>(dj.value("elevation", static_cast<uint8_t>(1)));
+                        if (dj.contains("item")) gd.item = deserialize_item(dj["item"]);
+                        gd.source_name = dj.value("source_name", "");
+                        state.loot.ground_drops.push_back(std::move(gd));
+                    }
+                }
+            }
+
+            if (root.contains("skirmishes") && root["skirmishes"].is_array()) {
+                state.skirmishes.skirmishes.clear();
+                for (const auto& skj : root["skirmishes"]) {
+                    SkirmishRecord sk;
+                    sk.id = static_cast<SkirmishId>(skj.value("id", static_cast<uint8_t>(0)));
+                    sk.title = skj.value("title", "");
+                    sk.sector = static_cast<SectorId>(skj.value("sector", static_cast<uint8_t>(0)));
+                    sk.started = skj.value("started", false);
+                    sk.resolved = skj.value("resolved", false);
+                    sk.current_wave = skj.value("current_wave", 0);
+                    sk.max_waves = skj.value("max_waves", 3);
+                    sk.turns_elapsed = skj.value("turns_elapsed", 0);
+                    sk.faction_a_kills = skj.value("faction_a_kills", 0);
+                    sk.faction_b_kills = skj.value("faction_b_kills", 0);
+                    sk.victor_summary = skj.value("victor_summary", "");
+                    state.skirmishes.skirmishes.push_back(std::move(sk));
+                }
+            }
+
             int32_t player_hp = (player != NULL_ENTITY && reg.has<ActorComponent>(player))
                 ? reg.get<ActorComponent>(player).hp : 0;
             out_logs.push_back("=================================================================");
@@ -866,7 +956,12 @@ private:
             {"munition_type", static_cast<uint8_t>(item.munition_type)},
             {"heal_amount", item.heal_amount},
             {"charges", item.charges},
-            {"max_charges", item.max_charges}
+            {"max_charges", item.max_charges},
+            {"affix", static_cast<uint8_t>(item.affix)},
+            {"crit_chance_pct", item.crit_chance_pct},
+            {"stealth_bonus", item.stealth_bonus},
+            {"max_hp_bonus", item.max_hp_bonus},
+            {"warren_power_bonus", item.warren_power_bonus}
         };
     }
 
@@ -889,6 +984,11 @@ private:
         if (j.contains("heal_amount")) item.heal_amount = j["heal_amount"].get<int32_t>();
         if (j.contains("charges")) item.charges = j["charges"].get<int32_t>();
         if (j.contains("max_charges")) item.max_charges = j["max_charges"].get<int32_t>();
+        if (j.contains("affix")) item.affix = static_cast<ItemAffix>(j["affix"].get<uint8_t>());
+        if (j.contains("crit_chance_pct")) item.crit_chance_pct = j["crit_chance_pct"].get<int32_t>();
+        if (j.contains("stealth_bonus")) item.stealth_bonus = j["stealth_bonus"].get<int32_t>();
+        if (j.contains("max_hp_bonus")) item.max_hp_bonus = j["max_hp_bonus"].get<int32_t>();
+        if (j.contains("warren_power_bonus")) item.warren_power_bonus = j["warren_power_bonus"].get<float>();
         return item;
     }
 };

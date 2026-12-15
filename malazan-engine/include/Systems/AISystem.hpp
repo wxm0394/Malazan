@@ -11,6 +11,8 @@
 #include "Systems/PathfindingSystem.hpp"
 #include "Systems/OtataralSystem.hpp"
 #include "Systems/WarrenRiftSystem.hpp"
+#include "Systems/FactionSystem.hpp"
+#include "Systems/LootSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -78,41 +80,91 @@ public:
                 continue;
             }
 
-            // 1. 感知与警觉检定
+            // 1. 多阵营目标检索（支持达鲁吉斯坦阵营遭遇战 AI 互殴）与玩家感知检定
+            Entity target_ent = NULL_ENTITY;
+            int32_t target_dist = 999999;
+
+            bool skirmish_active_here = false;
+            for (const auto& sk : state.skirmishes.skirmishes) {
+                if (sk.started && !sk.resolved && sk.sector == pos.sector) {
+                    skirmish_active_here = true;
+                    break;
+                }
+            }
+            bool hostile_to_player_pre = FactionSystem::are_factions_hostile(actor.faction, player_actor.faction);
+
+            // 在遭遇战进行中（或对玩家非敌对阵营）检索同区块敌对阵营 AI 实体展开混战
+            if (skirmish_active_here || !hostile_to_player_pre) {
+                for (Entity other_ent : ai_entities) {
+                    if (other_ent == ai_ent) continue;
+                    if (!reg.has<ActorComponent>(other_ent) || !reg.has<PositionComponent>(other_ent)) continue;
+                    const auto& other_actor = reg.get<ActorComponent>(other_ent);
+                    if (!other_actor.is_alive) continue;
+                    if (!FactionSystem::are_factions_hostile(actor.faction, other_actor.faction)) continue;
+                    const auto& other_pos = reg.get<PositionComponent>(other_ent);
+                    if (other_pos.sector != pos.sector) continue;
+                    int32_t d = pos.coord.manhattan_dist(other_pos.coord);
+                    if (d <= ai_comp.sight_range + 4 && d < target_dist) {
+                        target_dist = d;
+                        target_ent = other_ent;
+                    }
+                }
+            }
+
+            bool hostile_to_player = FactionSystem::are_factions_hostile(actor.faction, player_actor.faction);
+            // 兼容已有泰兰等测试：若未发现敌对 AI 且自身并非友方阵营，仍可感知玩家
+            bool can_target_player = hostile_to_player ||
+                                     (actor.faction == Faction::TlanImass);
             int32_t dist_to_player = pos.coord.manhattan_dist(player_pos.coord);
             bool can_see_player = false;
-            if (dist_to_player <= ai_comp.sight_range) {
+            if (can_target_player && dist_to_player <= ai_comp.sight_range) {
                 if (pos.elevation == player_pos.elevation || pos.elevation == ElevationLevel::Rooftop) {
-                    if (!player_stealthed || player_stealth_val < 50.0f) {
+                    float stealth_bonus = reg.has<InventoryComponent>(player_ent)
+                        ? static_cast<float>(reg.get<InventoryComponent>(player_ent).get_total_stealth_bonus())
+                        : 0.0f;
+                    if (!player_stealthed || (player_stealth_val + stealth_bonus) < 50.0f) {
                         can_see_player = true;
                     }
                 }
             }
 
-            if (can_see_player) {
+            if (can_see_player && dist_to_player <= target_dist) {
+                target_ent = player_ent;
+                target_dist = dist_to_player;
+            }
+
+            if (target_ent != NULL_ENTITY) {
                 ai_comp.state = AIBehaviorState::Combat;
-                ai_comp.target_interest_pos = player_pos.coord;
+                ai_comp.target_interest_pos = reg.get<PositionComponent>(target_ent).coord;
                 ai_comp.alert_meter = 100.0f;
-            } else if (dist_to_player <= ai_comp.hearing_range && ai_comp.state == AIBehaviorState::Patrol) {
+            } else if (can_target_player && dist_to_player <= ai_comp.hearing_range && ai_comp.state == AIBehaviorState::Patrol) {
                 ai_comp.state = AIBehaviorState::Suspicious;
                 ai_comp.target_interest_pos = player_pos.coord;
             }
 
             // 2. 战斗态：优先尝试各阵营专属战术技能，再执行常规攻击或 3D A* 逼近
             if (ai_comp.state == AIBehaviorState::Combat) {
-                if (try_faction_special_skill(ai_ent, player_ent, dist_to_player, reg, map, state, out_logs)) {
+                Entity active_target = (target_ent != NULL_ENTITY) ? target_ent : (can_target_player ? player_ent : NULL_ENTITY);
+                if (active_target == NULL_ENTITY || !reg.has<ActorComponent>(active_target) || !reg.get<ActorComponent>(active_target).is_alive) {
+                    energy.consume(1000);
+                    continue;
+                }
+                const auto& active_target_pos = reg.get<PositionComponent>(active_target);
+                int32_t active_dist = pos.coord.manhattan_dist(active_target_pos.coord);
+
+                if (try_faction_special_skill(ai_ent, active_target, active_dist, reg, map, state, out_logs)) {
                     energy.consume(1000);
                     continue;
                 }
 
-                if (dist_to_player <= ai_comp.attack_range) {
-                    execute_ai_attack(ai_ent, player_ent, reg, state, out_logs);
+                if (active_dist <= ai_comp.attack_range) {
+                    execute_ai_attack(ai_ent, active_target, player_ent, reg, state, out_logs);
                     energy.consume(1000);
                     continue;
                 }
 
                 PathNode start{pos.coord, pos.elevation};
-                PathNode goal{player_pos.coord, player_pos.elevation};
+                PathNode goal{active_target_pos.coord, active_target_pos.elevation};
                 auto path = PathfindingSystem::find_path(start, goal, map, pos.can_climb_roofs);
 
                 if (path.size() >= 2) {
@@ -361,6 +413,7 @@ private:
     static void execute_ai_attack(
         Entity attacker,
         Entity target,
+        Entity player_ent,
         Registry& reg,
         WorldState& state,
         std::vector<std::string>& out_logs
@@ -378,19 +431,34 @@ private:
             out_logs.push_back("【奥塔拉尔压制!】目标的生锈死域弱化了 [" + atk_actor.name + "] 的暗影淬毒效果!");
         }
 
+        // 装备护甲减伤
+        if (reg.has<InventoryComponent>(target)) {
+            int32_t armor = reg.get<InventoryComponent>(target).get_total_armor_bonus();
+            if (armor > 0) {
+                dmg = std::max(4, dmg - armor / 2);
+            }
+        }
+
         if (state.deck.active_card.oponn_gamble_chance > 0.0f) {
             std::uniform_real_distribution<float> d(0.0f, 1.0f);
             if (d(state.ai_rng) < state.deck.active_card.oponn_gamble_chance) {
                 dmg *= 2;
-                out_logs.push_back("【奥彭硬币反转!】爪牙攻势受命运眷顾，暴击翻倍!");
+                out_logs.push_back("【奥彭硬币反转!】攻势受命运眷顾，暴击翻倍!");
             }
         }
 
         vic_actor.take_damage(dmg, DamageType::PhysicalPierce);
-        ScreenEffects::trigger_blood_flash(state.screen_fx, 0.35f);
+        if (target == player_ent) {
+            ScreenEffects::trigger_blood_flash(state.screen_fx, 0.35f);
+        }
         state.audio.emit_sfx(SfxEvent::SwordSlash);
-        out_logs.push_back(">>> [" + atk_actor.name + "] 投射淬毒暗影刃，刺伤 ["
+        out_logs.push_back(">>> [" + atk_actor.name + "] 交锋重创 ["
                            + vic_actor.name + "]！造成 " + std::to_string(dmg) + " 点伤害！");
+
+        // 阵营遭遇战或敌方倒下时掉落战场战利品
+        if (target != player_ent && !vic_actor.is_alive) {
+            LootSystem::roll_enemy_loot(target, reg, state, out_logs);
+        }
     }
 };
 

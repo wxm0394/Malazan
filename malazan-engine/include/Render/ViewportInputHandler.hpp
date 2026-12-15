@@ -15,6 +15,8 @@
 #include "Systems/DeckOfDragonsSystem.hpp"
 #include "Systems/AISystem.hpp"
 #include "Systems/FactionSystem.hpp"
+#include "Systems/LootSystem.hpp"
+#include "Systems/SkirmishSystem.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/MoranthCraftingSystem.hpp"
@@ -374,6 +376,7 @@ public:
                     if (!reg.get<ActorComponent>(claw).is_alive) {
                         std::vector<std::string> f_logs;
                         FactionSystem::on_kill(kalam, claw, reg, f_logs);
+                        LootSystem::roll_enemy_loot(claw, reg, state, f_logs);
                         for (const auto& fl : f_logs) vp.add_log(fl);
                     }
 
@@ -460,6 +463,34 @@ public:
                 NarrativeSystem::cycle_pov(state, pov_logs);
                 for (const auto& pl : pov_logs) vp.add_log(pl);
                 state.audio.emit_sfx(SfxEvent::UiClick);
+                break;
+            }
+
+            case SDLK_U: {
+                std::vector<std::string> l_logs;
+                int32_t picked = LootSystem::pickup_loot_at(kalam, reg, state, 2, &l_logs);
+                int32_t equipped = LootSystem::auto_equip_best_gear(kalam, reg, &l_logs);
+                if (picked == 0 && equipped == 0) {
+                    vp.add_log("周围 2 格内暂无可拾取战利品，亦无可替换的更优装备。");
+                } else {
+                    for (const auto& ll : l_logs) vp.add_log(ll);
+                }
+                break;
+            }
+
+            case SDLK_B: {
+                if (reg.has<PositionComponent>(kalam)) {
+                    SectorId sec = reg.get<PositionComponent>(kalam).sector;
+                    auto* sk = SkirmishSystem::find_skirmish_for_sector(state, sec);
+                    if (sk && !sk->started) {
+                        std::vector<std::string> sk_logs;
+                        SkirmishSystem::trigger_skirmish(sk->id, reg, state, sk_logs);
+                        for (const auto& sl : sk_logs) vp.add_log(sl);
+                        action_took_turn = true;
+                    } else {
+                        vp.add_log("【阵营遭遇战状态】" + SkirmishSystem::get_skirmish_summary(state));
+                    }
+                }
                 break;
             }
 
@@ -672,6 +703,7 @@ public:
 
         std::vector<std::string> ai_logs;
         AISystem::update_ai_turns(reg, active_m, state, kalam, ai_logs);
+        SkirmishSystem::advance_skirmishes(reg, state, ai_logs);
         for (const auto& l : ai_logs) vp.add_log(l);
 
         std::vector<std::string> story_logs;

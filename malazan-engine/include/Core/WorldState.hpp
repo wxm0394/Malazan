@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Types.hpp"
 #include "Core/ECS.hpp"
+#include "Items/Item.hpp"
 #include <cstdint>
 #include <random>
 #include <string>
@@ -380,8 +381,99 @@ struct NarrativeState {
     std::vector<ChronicleEntry> chronicle;
 };
 
+
 // ============================================================================
-// 12. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
+// 12. 战利品掉落与地面拾取状态 (LootState)
+// ============================================================================
+struct GroundLoot {
+    uint64_t drop_id{0};
+    SectorId sector{SectorId::PhoenixInnQuarter};
+    Vec2i coord{0, 0};
+    ElevationLevel elevation{ElevationLevel::Street};
+    Item item;
+    std::string source_name;
+};
+
+struct LootState {
+    uint64_t next_drop_id{1};
+    uint32_t total_drops_generated{0};
+    uint32_t total_items_looted{0};
+    std::vector<GroundLoot> ground_drops;
+};
+
+// ============================================================================
+// 13. 达鲁吉斯坦多回合阵营遭遇战状态 (SkirmishState)
+// ============================================================================
+enum class SkirmishId : uint8_t {
+    RooftopGuildAmbush = 0, // 凤凰屋顶：刺客公会伏击帝国爪牙
+    EstateClawPurge = 1,    // 西蒙迪庄园：帝国清剿与议会卫队交锋
+    LakeAzurThreeWay = 2    // 蓝湖畔：焚桥者、帝国爪牙与暗影王座三方混战
+};
+
+struct SkirmishRecord {
+    SkirmishId id{SkirmishId::RooftopGuildAmbush};
+    std::string title;
+    SectorId sector{SectorId::PhoenixInnQuarter};
+    bool started{false};
+    bool resolved{false};
+    int32_t current_wave{0};
+    int32_t max_waves{3};
+    int32_t turns_elapsed{0};
+    int32_t faction_a_kills{0};
+    int32_t faction_b_kills{0};
+    std::string victor_summary;
+};
+
+struct SkirmishState {
+    std::vector<SkirmishRecord> skirmishes = default_skirmishes();
+
+    static std::vector<SkirmishRecord> default_skirmishes() {
+        return {
+            {
+                .id = SkirmishId::RooftopGuildAmbush,
+                .title = "凤凰屋顶·刺客公会伏击战",
+                .sector = SectorId::PhoenixInnQuarter,
+                .started = false,
+                .resolved = false,
+                .current_wave = 0,
+                .max_waves = 3,
+                .turns_elapsed = 0,
+                .faction_a_kills = 0,
+                .faction_b_kills = 0,
+                .victor_summary = ""
+            },
+            {
+                .id = SkirmishId::EstateClawPurge,
+                .title = "西蒙迪庄园·帝国爪牙清剿战",
+                .sector = SectorId::MajestyHallEstate,
+                .started = false,
+                .resolved = false,
+                .current_wave = 0,
+                .max_waves = 3,
+                .turns_elapsed = 0,
+                .faction_a_kills = 0,
+                .faction_b_kills = 0,
+                .victor_summary = ""
+            },
+            {
+                .id = SkirmishId::LakeAzurThreeWay,
+                .title = "蓝湖畔·三方夜战（焚桥者/爪牙/暗影）",
+                .sector = SectorId::LakeAzurShore,
+                .started = false,
+                .resolved = false,
+                .current_wave = 0,
+                .max_waves = 3,
+                .turns_elapsed = 0,
+                .faction_a_kills = 0,
+                .faction_b_kills = 0,
+                .victor_summary = ""
+            }
+        };
+    }
+};
+
+// ============================================================================
+// 14. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
 // ============================================================================
 struct WorldState {
     TurnState turn;
@@ -395,6 +487,8 @@ struct WorldState {
     ScreenEffectsState screen_fx;
     AudioState audio;
     NarrativeState narrative;
+    LootState loot;
+    SkirmishState skirmishes;
     std::mt19937 ai_rng{999};
 
     void reset() {

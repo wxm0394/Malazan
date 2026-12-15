@@ -67,7 +67,8 @@ enum class Faction : uint8_t {
     PhoenixInnCircle,    // 凤凰客栈同盟 (Kruppe, Crokus, Murillio)
     JaghutTyrantRaest,   // 沉睡与苏醒的贾格特暴君
     TlanImass,           // 泰兰·伊玛斯太古骨骸战士 (Logros/Kron T'lan Imass)
-    ChaosVoidDemons      // 沃伦裂隙混沌空间恶魔 (Chaos Rift Spawns)
+    ChaosVoidDemons,     // 沃伦裂隙混沌空间恶魔 (Chaos Rift Spawns)
+    ShadowThrone         // 暗影王座 (Ammanas / Cotillion / Hounds of Shadow)
 };
 
 // 沃伦法术界 (Warrens)
