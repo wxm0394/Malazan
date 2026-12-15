@@ -494,8 +494,62 @@ struct SkirmishState {
     }
 };
 
+
 // ============================================================================
-// 14. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
+// 14. 战场粒子特效与交锋浮字状态 (VfxState - Phase 12)
+// ============================================================================
+enum class ParticleKind : uint8_t {
+    BlueFireExplosion,
+    WarrenSparks,
+    ShadowSlash,
+    ComboShockwave,
+    BloodSpatter,
+    LootSparkle
+};
+
+struct VfxParticle {
+    SectorId sector{SectorId::PhoenixInnQuarter};
+    float x{0.0f};
+    float y{0.0f};
+    float z{0.0f};
+    float vx{0.0f};
+    float vy{0.0f};
+    float vz{0.0f};
+    float life{1.0f};
+    float max_life{1.0f};
+    float size{4.0f};
+    uint8_t r{255};
+    uint8_t g{255};
+    uint8_t b{255};
+    uint8_t a{255};
+    ParticleKind kind{ParticleKind::WarrenSparks};
+};
+
+struct FloatingText {
+    SectorId sector{SectorId::PhoenixInnQuarter};
+    float x{0.0f};
+    float y{0.0f};
+    float z{0.5f};
+    std::string text;
+    uint8_t r{255};
+    uint8_t g{255};
+    uint8_t b{255};
+    float life{1.4f};
+    float max_life{1.4f};
+    float rise_speed{0.9f};
+};
+
+struct VfxState {
+    static constexpr size_t MAX_PARTICLES = 512;
+    static constexpr size_t MAX_FLOATING_TEXTS = 64;
+    std::vector<VfxParticle> particles;
+    std::vector<FloatingText> floating_texts;
+    uint64_t total_particles_spawned{0};
+    uint64_t total_floating_texts_spawned{0};
+};
+
+// ============================================================================
+// 15. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
 // ============================================================================
 struct WorldState {
     TurnState turn;
@@ -511,6 +565,7 @@ struct WorldState {
     NarrativeState narrative;
     LootState loot;
     SkirmishState skirmishes;
+    VfxState vfx;
     std::mt19937 ai_rng{999};
 
     void reset() {

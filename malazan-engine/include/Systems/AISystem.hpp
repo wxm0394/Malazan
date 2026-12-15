@@ -13,6 +13,7 @@
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
+#include "Systems/VfxSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -448,6 +449,9 @@ private:
         }
 
         vic_actor.take_damage(dmg, DamageType::PhysicalPierce);
+        VfxSystem::spawn_hit_sparks(state, target_pos.sector, target_pos.coord, target_pos.elevation, false);
+        VfxSystem::spawn_floating_text(state, target_pos.sector, target_pos.coord, target_pos.elevation,
+                                       "-" + std::to_string(dmg), 255, 90, 90, 1.1f);
         if (target == player_ent) {
             ScreenEffects::trigger_blood_flash(state.screen_fx, 0.35f);
         }

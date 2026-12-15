@@ -211,7 +211,31 @@ public:
             }
         }
 
-        // 可点击快捷战术按钮栏 (Phase 7 鼠标/键盘双模操作)
+        // 达鲁吉斯坦阵营遭遇战实时波次横幅 (Phase 12)
+        {
+            SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+            for (const auto& sk : state.skirmishes.skirmishes) {
+                if (sk.sector == cur_sec && sk.started) {
+                    SDL_FRect banner{360.0f, 14.0f, 460.0f, 52.0f};
+                    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                    SDL_SetRenderDrawColor(renderer, sk.resolved ? 18 : 42, sk.resolved ? 38 : 16, 22, 225);
+                    SDL_RenderFillRect(renderer, &banner);
+                    SDL_SetRenderDrawColor(renderer, sk.resolved ? 90 : 255, sk.resolved ? 220 : 95, 70, 255);
+                    SDL_RenderRect(renderer, &banner);
+                    std::string line1 = "[遭遇战] " + sk.title + " | 波次 " +
+                                        std::to_string(sk.current_wave) + "/" + std::to_string(sk.max_waves);
+                    std::string line2 = sk.resolved
+                        ? ("已结算: " + sk.victor_summary)
+                        : ("激战中 | 回合 " + std::to_string(sk.turns_elapsed) +
+                           " | 地面战利品: " + std::to_string(state.loot.ground_drops.size()));
+                    FontRenderer::draw_text(renderer, line1, banner.x + 12.0f, banner.y + 8.0f, 1.25f, {255, 220, 90, 255});
+                    FontRenderer::draw_text(renderer, line2, banner.x + 12.0f, banner.y + 28.0f, 1.15f, {220, 235, 245, 255});
+                    break;
+                }
+            }
+        }
+
+                // 可点击快捷战术按钮栏 (Phase 7 鼠标/键盘双模操作)
         FontRenderer::draw_text(renderer, "TACTICAL ACTIONS (CLICK OR HOTKEY):", hud_x, y, 1.4f, {255, 255, 255, 255});
         y += 18.0f;
         struct QuickBtn { const char* label; SDL_Keycode key; SDL_Color col; };
