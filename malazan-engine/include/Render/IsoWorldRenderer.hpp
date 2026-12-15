@@ -11,6 +11,7 @@
 #include "Render/IsometricMath.hpp"
 #include "Render/ScreenEffects.hpp"
 #include "Render/ViewportState.hpp"
+#include "Render/VfxRenderer.hpp"
 #include "Render/IsoPicking.hpp"
 
 #include <algorithm>
@@ -305,6 +306,9 @@ public:
             }
         }
 
+        // C1.5. 地面战利品稀有度光柱 (Phase 12)
+        VfxRenderer::render_ground_loot_pillars(renderer, vp, state, origin_x, origin_y, pulse);
+
         // C2. 当前区块的跨区传送门光柱信标
         if (vp.world) {
             for (const auto& portal : vp.world->active_sector().get_portals()) {
@@ -348,6 +352,9 @@ public:
                 SDL_RenderFillRect(renderer, &flake);
             }
         }
+
+        // E. 战场粒子特效与交锋浮字层 (Phase 12)
+        VfxRenderer::render_particles_and_floating_text(renderer, vp, state, origin_x, origin_y);
     }
 
 private:

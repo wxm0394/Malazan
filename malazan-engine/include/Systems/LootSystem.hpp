@@ -6,6 +6,7 @@
 #include "Components/OtataralComponent.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Items/Item.hpp"
+#include "Systems/VfxSystem.hpp"
 #include <algorithm>
 #include <random>
 #include <string>
@@ -88,6 +89,10 @@ public:
                 " (词条: " + item_affix_to_string(gl.item.affix) + ") @ (" +
                 std::to_string(pos.coord.x) + "," + std::to_string(pos.coord.y) + ")"
             );
+            VfxSystem::spawn_hit_sparks(state, pos.sector, pos.coord, pos.elevation, true);
+            VfxSystem::spawn_floating_text(state, pos.sector, pos.coord, pos.elevation,
+                                           "掉落: " + item_rarity_to_string(gl.item.rarity),
+                                           255, 220, 80, 1.5f);
             state.loot.ground_drops.push_back(gl);
             spawned.push_back(std::move(gl));
         };

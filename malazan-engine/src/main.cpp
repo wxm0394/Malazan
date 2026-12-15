@@ -20,6 +20,7 @@
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/SkirmishSystem.hpp"
+#include "Systems/VfxSystem.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "World/WorldSector.hpp"
@@ -1164,8 +1165,41 @@ int main(int argc, char* argv[]) {
         std::cout << "  [三人小队与合击战术通过] 卡拉姆/快本/费德勒切换、跨区编队、三套合击技与存档往返校验完成\n";
     }
 
+
+    // ------------------------------------------------------------------------
+    // 测试 22: 战场视觉粒子引擎、蓝火爆炸、三人合击特效与交锋浮字生命周期 (Phase 12)
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 22: 战场粒子特效、地面光柱与交锋浮字引擎 (VfxSystem)] --- \n";
+    {
+        WorldState vfx_state;
+        VfxSystem::spawn_blue_fire_explosion(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, 24);
+        VfxSystem::spawn_combo_burst(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, SquadComboId::BridgeburnersConvergence);
+        VfxSystem::spawn_floating_text(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, "-201 破桥军三人绝杀!", 255, 215, 60, 1.5f);
+
+        require(vfx_state.vfx.particles.size() == 60 && vfx_state.vfx.floating_texts.size() == 1,
+                "蓝火爆炸(24) + 三人合击(36) 应生成 60 枚粒子与 1 条交锋浮字");
+
+        float z_before = vfx_state.vfx.floating_texts[0].z;
+        VfxSystem::update(vfx_state, 0.25f);
+        require(vfx_state.vfx.floating_texts[0].z > z_before, "交锋浮字随时间片应向上飘升");
+
+        for (int i = 0; i < 30; ++i) {
+            VfxSystem::spawn_blue_fire_explosion(vfx_state, SectorId::LakeAzurShore, {8, 8}, ElevationLevel::Street, 24);
+        }
+        require(vfx_state.vfx.particles.size() <= VfxState::MAX_PARTICLES,
+                "粒子池应受 MAX_PARTICLES 上限保护，防止同屏爆帧");
+
+        for (int step = 0; step < 20; ++step) {
+            VfxSystem::update(vfx_state, 0.2f);
+        }
+        require(vfx_state.vfx.particles.empty() && vfx_state.vfx.floating_texts.empty(),
+                "粒子与交锋浮字寿命耗尽后应自动完全回收");
+
+        std::cout << "  [战场特效与浮字引擎通过] 蓝火爆炸/三人合击粒子、512 粒子池上限保护与浮字飘升回收校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 21 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 22 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

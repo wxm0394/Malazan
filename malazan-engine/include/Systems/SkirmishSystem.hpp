@@ -6,6 +6,7 @@
 #include "Components/InventoryComponent.hpp"
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
+#include "Systems/VfxSystem.hpp"
 #include <string>
 #include <vector>
 
@@ -47,6 +48,8 @@ public:
         out_logs.push_back("========================================================================");
 
         spawn_wave(*sk, 1, reg, out_logs);
+        VfxSystem::spawn_floating_text(state, sk->sector, {10, 10}, ElevationLevel::Street,
+                                       "遭遇战爆发! 第 1/3 波", 255, 110, 80, 1.8f);
         state.audio.emit_sfx(SfxEvent::BossRoar);
         return true;
     }
@@ -67,10 +70,14 @@ public:
                 sk.current_wave = 2;
                 out_logs.push_back("【遭遇战增援】" + sk.title + " 第 2/3 波援军抵达战场！");
                 spawn_wave(sk, 2, reg, out_logs);
+                VfxSystem::spawn_floating_text(state, sk.sector, {10, 10}, ElevationLevel::Street,
+                                               "第 2/3 波援军抵达!", 255, 190, 70, 1.6f);
             } else if (sk.current_wave == 2 && sk.turns_elapsed >= 4) {
                 sk.current_wave = 3;
                 out_logs.push_back("【遭遇战决战波】" + sk.title + " 第 3/3 波精锐小队投入激战！");
                 spawn_wave(sk, 3, reg, out_logs);
+                VfxSystem::spawn_floating_text(state, sk.sector, {10, 10}, ElevationLevel::Street,
+                                               "第 3/3 波决战精锐!", 255, 75, 75, 1.8f);
             }
 
             // 统计该区块两大主要敌对阵营存活数

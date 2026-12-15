@@ -7,6 +7,7 @@
 #include "Systems/OtataralSystem.hpp"
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
+#include "Systems/VfxSystem.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "World/HazardSystem.hpp"
 #include "Render/ScreenEffects.hpp"
@@ -103,6 +104,9 @@ public:
                                        + " 点毁灭伤害！(剩余 HP: " + std::to_string(actor.hp) + ")");
 
                     ScreenEffects::add_trauma(state.screen_fx, 0.75f);
+                    VfxSystem::spawn_blue_fire_explosion(state, pos.sector, mine.pos, mine.elev, 24);
+                    VfxSystem::spawn_floating_text(state, pos.sector, mine.pos, mine.elev,
+                                                   "-" + std::to_string(mine.damage) + " 定向雷!", 40, 230, 255, 1.5f);
                     HazardSystem::check_and_detonate_gas(mine.pos, mine.elev, reg, map, state, out_logs);
 
                     if (mine.elev == ElevationLevel::Rooftop) {
@@ -540,6 +544,9 @@ public:
             tact.take_damage(dmg, DamageType::PhysicalSlash);
 
             ScreenEffects::trigger_distortion_wave(state.screen_fx, 0.5f);
+            VfxSystem::spawn_combo_burst(state, tpos.sector, tpos.coord, tpos.elevation, SquadComboId::ShadowVeilAssassination);
+            VfxSystem::spawn_floating_text(state, tpos.sector, tpos.coord, tpos.elevation,
+                                           "-" + std::to_string(dmg) + " 双绝背刺!", 225, 110, 255, 1.6f);
             state.audio.emit_sfx(SfxEvent::SwordSlash);
             out_logs.push_back("========================================================================");
             out_logs.push_back("【破桥军合击·暗影帷幕双绝背刺】(卡拉姆 × 快本)");
@@ -587,6 +594,10 @@ public:
                 map.collapse_rooftop(tpos.coord);
             }
             ScreenEffects::add_trauma(state.screen_fx, 0.7f);
+            VfxSystem::spawn_combo_burst(state, tpos.sector, tpos.coord, tpos.elevation, SquadComboId::WarrenGasDetonation);
+            VfxSystem::spawn_blue_fire_explosion(state, tpos.sector, tpos.coord, tpos.elevation, 20);
+            VfxSystem::spawn_floating_text(state, tpos.sector, tpos.coord, tpos.elevation,
+                                           "-82 蓝火连环爆!", 40, 235, 255, 1.6f);
             state.audio.emit_sfx(SfxEvent::Explosion);
             out_logs.push_back("========================================================================");
             out_logs.push_back("【破桥军合击·特拉斯引燃莫兰斯连环爆】(快本 × 费德勒)");
@@ -628,6 +639,9 @@ public:
         }
 
         ScreenEffects::add_trauma(state.screen_fx, 0.9f);
+        VfxSystem::spawn_combo_burst(state, tpos.sector, tpos.coord, tpos.elevation, SquadComboId::BridgeburnersConvergence);
+        VfxSystem::spawn_floating_text(state, tpos.sector, tpos.coord, tpos.elevation,
+                                       "-" + std::to_string(total_burst) + " 破桥军三人绝杀!", 255, 215, 60, 1.8f);
         state.audio.emit_sfx(SfxEvent::Explosion);
         state.audio.emit_sfx(SfxEvent::SwordSlash);
         out_logs.push_back("========================================================================");

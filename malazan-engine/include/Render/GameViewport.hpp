@@ -8,6 +8,7 @@
 #include "Render/Font8x8.hpp"
 #include "Render/AudioSystem.hpp"
 #include "Render/ScreenEffects.hpp"
+#include "Systems/VfxSystem.hpp"
 #include "Render/ViewportState.hpp"
 #include "Render/IsoWorldRenderer.hpp"
 #include "Render/HudRenderer.hpp"
@@ -194,6 +195,7 @@ private:
         }
 
         m_audio.update(state.audio);
+        VfxSystem::update(state, 0.016f);
         ScreenEffects::update_frame(state.screen_fx);
         SDL_RenderPresent(m_renderer);
     }
