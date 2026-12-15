@@ -29,6 +29,7 @@
 #include "Systems/SquadTacticsSystem.hpp"
 #include "Systems/AISystem.hpp"
 #include "Story/SideQuestSystem.hpp"
+#include "Story/NarrativeSystem.hpp"
 #include "Render/AudioSystem.hpp"
 #include "Render/IsoPicking.hpp"
 #include <filesystem>
@@ -74,7 +75,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "========================================================================\n";
     std::cout << "  《玛拉赞落魄之书》：达鲁基斯坦 (Darujhistan) - 战术与沙盒引擎\n";
-    std::cout << "  Phase 7 完整架构: 鼠标寻路选目标UI | 跨区块小地图 | 内置开源中文字体 | 全实体无损存档\n";
+    std::cout << "  Phase 8 完整架构: 多视角群像叙事 | 原著事件链与四分支结局 | 鼠标小地图 | 内置中文字体\n";
     std::cout << "========================================================================\n\n";
 
     Registry reg;
@@ -751,8 +752,101 @@ int main(int argc, char* argv[]) {
                   << (fsize / 1024) << " KB (OTTO) 校验合格\n";
     }
 
+    // 18. Phase 8：多视角群像叙事、原著事件链、4 大分支结局与存档持久性校验
+    std::cout << "\n--- [测试 18: 多视角群像叙事、原著事件链与四大分支结局 (NarrativeSystem)] --- \n";
+    {
+        Registry n_reg;
+        WorldState n_state;
+        WorldManager n_world = WorldManager::create_darujhistan_world();
+
+        Entity n_kalam = DataLoader::spawn_actor_from_json(
+            n_reg, "assets/data/actors.json", "kalam_mekhar", {6, 6}, ElevationLevel::Street
+        );
+        Entity n_kruppe = n_reg.create_entity();
+        n_reg.emplace<ActorComponent>(n_kruppe, ActorComponent{"克鲁普 (Kruppe)", Faction::PhoenixInnCircle, 100, 100, true});
+        Entity n_crokus = n_reg.create_entity();
+        n_reg.emplace<ActorComponent>(n_crokus, ActorComponent{"克罗库斯 (Crokus)", Faction::PhoenixInnCircle, 100, 100, true});
+        Entity n_rake = n_reg.create_entity();
+        n_reg.emplace<ActorComponent>(n_rake, ActorComponent{"阿诺曼德·雷克 (Anomander Rake)", Faction::TisteAndii, 500, 500, true});
+        n_reg.emplace<DragnipurComponent>(n_rake, DragnipurComponent{});
+        Entity n_vorcan = n_reg.create_entity();
+        n_reg.emplace<ActorComponent>(n_vorcan, ActorComponent{"沃尔坎 (Vorcan)", Faction::CityAssassinsGuild, 200, 200, true});
+
+        std::vector<std::string> n_logs;
+        NarrativeSystem::seed_opening_chronicle(n_state, n_logs);
+        require(n_state.narrative.chronicle.size() == 2, "开局应注入 2 条原著多视角序章编年史");
+
+        // 校验 4 视角循环切换
+        require(NarrativeSystem::cycle_pov(n_state, n_logs) == NarrativePov::Paran_AdjunctTrail, "视角应切换至帕兰");
+        require(NarrativeSystem::cycle_pov(n_state, n_logs) == NarrativePov::Crokus_PhoenixInn, "视角应切换至克罗库斯");
+        require(NarrativeSystem::cycle_pov(n_state, n_logs) == NarrativePov::Rake_MoonsSpawn, "视角应切换至雷克");
+        require(NarrativeSystem::cycle_pov(n_state, n_logs) == NarrativePov::Kalam_Bridgeburners, "视角应循环回到卡拉姆");
+
+        // 校验克鲁普/克罗库斯/雷克/沃尔坎深度对话选项触发全部 5 个原著事件链标记
+        DialogueSystem::apply_dialogue_choice(n_kruppe, n_kalam, 1, n_reg, n_state, n_logs);
+        DialogueSystem::apply_dialogue_choice(n_crokus, n_kalam, 1, n_reg, n_state, n_logs);
+        DialogueSystem::apply_dialogue_choice(n_rake, n_kalam, 0, n_reg, n_state, n_logs);
+        DialogueSystem::apply_dialogue_choice(n_vorcan, n_kalam, 0, n_reg, n_state, n_logs);
+        require(n_state.narrative.kruppe_dream_council && n_state.narrative.lorn_finnest_planted &&
+                n_state.narrative.crokus_coin_flipped && n_state.narrative.rake_pact_sealed &&
+                n_state.narrative.vorcan_guild_truce,
+                "五大原著群像事件链标记未全部激活");
+        require(n_state.narrative.chronicle.size() >= 6, "群像对话应持续写入多视角编年史");
+
+        // 校验 4 大分支结局判定逻辑
+        // 结局 1：正史阿扎斯破晓（削弱精力果 + 雷克/克鲁普正史联盟 + 低混沌）
+        n_state.quests.raest_finnest_weakened = true;
+        n_state.warren.azath_house_alertness = 35.0f;
+        require(NarrativeSystem::evaluate_ending(n_reg, n_state, n_kalam, false) == EndingId::Canon_AzathHouseDawn,
+                "精力果削弱且与雷克/克鲁普立约时应判定为正史结局");
+
+        // 结局 3：刺客公会掌权（未削弱精力果，但与沃尔坎达成暗影同盟）
+        n_state.quests.raest_finnest_weakened = false;
+        n_reg.get<FactionReputationComponent>(n_kalam).modify(Faction::PhoenixInnCircle, -30);
+        require(NarrativeSystem::evaluate_ending(n_reg, n_state, n_kalam, false) == EndingId::Shadow_GuildAscendancy,
+                "与沃尔坎立盟且未走正史线时应判定为刺客公会掌权结局");
+
+        // 结局 4：混沌严霜焦土（阿扎斯警觉度 >= 80%）
+        n_state.warren.azath_house_alertness = 85.0f;
+        require(NarrativeSystem::evaluate_ending(n_reg, n_state, n_kalam, false) == EndingId::Chaos_PyrrhicWinter,
+                "高混沌警觉度下强行封印应判定为混沌严霜焦土结局");
+
+        // 结局 2：黑剑龙影吞噬暴君（雷克立约 + 雷斯特护甲破碎 -> trigger_dragnipur_execution）
+        n_state.warren.azath_house_alertness = 40.0f;
+        n_state.storyline.current_act = StoryAct::Act2_TyrantAwakening;
+        Entity n_boss = n_reg.create_entity();
+        n_state.storyline.boss_raest_entity = n_boss;
+        n_reg.emplace<ActorComponent>(n_boss, ActorComponent{"贾格特暴君·雷斯特 (Raest)", Faction::JaghutTyrantRaest, 120, 350, true});
+        n_reg.emplace<JaghutTyrantComponent>(n_boss, JaghutTyrantComponent{.is_empowered = false, .frost_armor = 0});
+        require(NarrativeSystem::trigger_dragnipur_execution(n_reg, n_state, n_kalam, n_logs),
+                "雷克立约且暴君破甲后应成功触发德拉格尼普尔斩杀终局");
+        require(n_state.narrative.unlocked_ending == EndingId::Dragnipur_DragonConvergence,
+                "黑剑斩杀雷斯特后应解锁黑剑龙影分歧结局");
+        require(!n_reg.get<ActorComponent>(n_boss).is_alive && !n_reg.get<DragnipurComponent>(n_rake).trapped_souls.empty(),
+                "雷斯特应被斩杀并收入德拉格尼普尔亡魂列表");
+        require(!NarrativeSystem::get_ending_epilogue(n_state.narrative.unlocked_ending).empty(), "终局尾声文本不应为空");
+
+        // 校验多视角编年史与结局状态全实体存档往返重建
+        std::vector<std::string> ns_logs, nl_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase8_narrative_verify.json", n_reg, n_world.active_map(), n_state, n_kalam, ns_logs, &n_world),
+                "Phase 8 叙事存档写入失败");
+        Registry n_fresh_reg;
+        WorldState n_fresh_state;
+        WorldManager n_fresh_world = WorldManager::create_darujhistan_world();
+        Entity n_rebuilt_p = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase8_narrative_verify.json", n_fresh_reg, n_fresh_world.active_map(), n_fresh_state, n_rebuilt_p, nl_logs, &n_fresh_world),
+                "Phase 8 叙事存档读档失败");
+        require(n_fresh_state.narrative.unlocked_ending == EndingId::Dragnipur_DragonConvergence, "读档后已解锁分支结局未恢复");
+        require(n_fresh_state.narrative.rake_pact_sealed && n_fresh_state.narrative.vorcan_guild_truce && n_fresh_state.narrative.kruppe_dream_council,
+                "读档后原著事件链标记未恢复");
+        require(n_fresh_state.narrative.chronicle.size() == n_state.narrative.chronicle.size(), "读档后多视角编年史条目数不一致");
+
+        std::cout << "  [多视角叙事与四结局通过] 4 视角切换、5 原著事件链、4 大分支结局与 "
+                  << n_fresh_state.narrative.chronicle.size() << " 条编年史存档往返验证完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 17 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 18 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

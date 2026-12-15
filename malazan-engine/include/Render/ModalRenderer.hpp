@@ -6,6 +6,7 @@
 #include "Components/InventoryComponent.hpp"
 #include "Components/DragnipurComponent.hpp"
 #include "Systems/MoranthCraftingSystem.hpp"
+#include "Story/NarrativeSystem.hpp"
 #include "Render/Font8x8.hpp"
 #include "Render/ViewportState.hpp"
 
@@ -255,6 +256,102 @@ public:
 
         cy += 16.0f;
         FontRenderer::draw_text(renderer, "PRESS [1~4] TO CRAFT MUNITION | [C/ESC] CLOSE WORKSHOP", cx, cy, 1.4f, {255, 215, 0, 255});
+    }
+
+    static void render_chronicle_modal(SDL_Renderer* renderer, ViewportState& vp, const WorldState& state) {
+        SDL_FRect box{100.0f, 70.0f, 760.0f, 680.0f};
+        SDL_SetRenderDrawColor(renderer, 14, 18, 28, 250);
+        SDL_RenderFillRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, 218, 165, 32, 255);
+        SDL_RenderRect(renderer, &box);
+
+        float cx = 128.0f;
+        float cy = 96.0f;
+        FontRenderer::draw_text(renderer, "=== 《月之花园》多视角群像编年史 (CHRONICLE) ===", cx, cy, 1.75f, {255, 215, 0, 255});
+        cy += 30.0f;
+
+        // 4 个可点击群像视角切换标签
+        const NarrativePov povs[4] = {
+            NarrativePov::Kalam_Bridgeburners,
+            NarrativePov::Paran_AdjunctTrail,
+            NarrativePov::Crokus_PhoenixInn,
+            NarrativePov::Rake_MoonsSpawn
+        };
+        const SDL_Keycode pkeys[4] = {SDLK_1, SDLK_2, SDLK_3, SDLK_4};
+        constexpr float tw = 168.0f;
+        for (int i = 0; i < 4; ++i) {
+            float tx = cx + static_cast<float>(i) * (tw + 8.0f);
+            bool active = (state.narrative.active_pov == povs[i]);
+            SDL_FRect tr{tx, cy, tw, 24.0f};
+            SDL_SetRenderDrawColor(renderer, active ? 42 : 22, active ? 68 : 28, active ? 102 : 42, 245);
+            SDL_RenderFillRect(renderer, &tr);
+            SDL_SetRenderDrawColor(renderer, active ? 255 : 90, active ? 215 : 115, active ? 60 : 145, 255);
+            SDL_RenderRect(renderer, &tr);
+            std::string lbl = "[" + std::to_string(i + 1) + "] " + NarrativeSystem::pov_short_label(povs[i]);
+            FontRenderer::draw_text(renderer, lbl, tx + 8.0f, cy + 4.0f, 1.25f, active ? SDL_Color{255, 230, 120, 255} : SDL_Color{185, 200, 215, 255});
+            vp.ui_buttons.push_back(UiHitBox{tx, cy, tw, 24.0f, static_cast<uint32_t>(pkeys[i]), i});
+        }
+        cy += 32.0f;
+
+        FontRenderer::draw_text(renderer, NarrativeSystem::pov_tactical_insight(state.narrative.active_pov), cx, cy, 1.25f, {130, 230, 255, 255});
+        cy += 24.0f;
+
+        // 原著五大关键事件链状态
+        const auto& nv = state.narrative;
+        std::string flags1 = std::string("[事件链] 洛恩精力果: ") + (nv.lorn_finnest_planted ? "已触发" : "未触发")
+                           + " | 雷克立约: " + (nv.rake_pact_sealed ? "已立约" : "未立约")
+                           + " | 克鲁普大梦: " + (nv.kruppe_dream_council ? "已揭露" : "未触发");
+        std::string flags2 = std::string("        沃尔坎停火: ") + (nv.vorcan_guild_truce ? "已同盟" : "未同盟")
+                           + " | 奥彭硬币: " + (nv.crokus_coin_flipped ? "已翻转" : "未翻转")
+                           + " | 终局: " + NarrativeSystem::get_ending_title(nv.unlocked_ending);
+        FontRenderer::draw_text(renderer, flags1, cx, cy, 1.15f, {220, 230, 190, 255});
+        cy += 18.0f;
+        FontRenderer::draw_text(renderer, flags2, cx, cy, 1.15f, {220, 210, 175, 255});
+        cy += 26.0f;
+
+        FontRenderer::draw_text(renderer, "--- 群像编年史记录 (最近 7 条) ---", cx, cy, 1.35f, {180, 195, 210, 255});
+        cy += 22.0f;
+
+        size_t total = nv.chronicle.size();
+        size_t start_idx = (total > 7) ? (total - 7) : 0;
+        for (size_t i = start_idx; i < total; ++i) {
+            const auto& ce = nv.chronicle[i];
+            std::string hdr = "[" + NarrativeSystem::pov_short_label(ce.pov) + "] 《" + ce.title + "》 (Tick " + std::to_string(ce.tick) + ")";
+            FontRenderer::draw_text(renderer, hdr, cx + 6.0f, cy, 1.25f, {255, 225, 110, 255});
+            cy += 18.0f;
+            FontRenderer::draw_text(renderer, "  " + utf8_truncate(ce.text, 92), cx + 6.0f, cy, 1.1f, {215, 220, 228, 255});
+            cy += 24.0f;
+        }
+
+        float foot_y = 708.0f;
+        FontRenderer::draw_text(renderer, "CLICK OR PRESS [1~4] SWITCH POV | [J/ESC] CLOSE", cx, foot_y, 1.3f, {255, 215, 0, 255});
+        vp.ui_buttons.push_back(UiHitBox{cx + 390.0f, foot_y - 2.0f, 160.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
+    }
+
+    static void render_epilogue_modal(SDL_Renderer* renderer, ViewportState& vp, const WorldState& state) {
+        SDL_FRect box{120.0f, 140.0f, 720.0f, 460.0f};
+        SDL_SetRenderDrawColor(renderer, 12, 14, 24, 252);
+        SDL_RenderFillRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, 0, 225, 255, 255);
+        SDL_RenderRect(renderer, &box);
+
+        float ex = 150.0f;
+        float ey = 170.0f;
+        FontRenderer::draw_text(renderer, "=== 达鲁基斯坦终章 · 分支结局 ===", ex, ey, 1.8f, {0, 229, 255, 255});
+        ey += 34.0f;
+        FontRenderer::draw_text(renderer, NarrativeSystem::get_ending_title(state.narrative.unlocked_ending), ex, ey, 1.55f, {255, 215, 0, 255});
+        ey += 34.0f;
+
+        auto lines = NarrativeSystem::get_ending_epilogue(state.narrative.unlocked_ending);
+        for (const auto& line : lines) {
+            FontRenderer::draw_text(renderer, line, ex, ey, 1.25f, {235, 238, 242, 255});
+            ey += 32.0f;
+        }
+
+        ey = 550.0f;
+        FontRenderer::draw_text(renderer, "CLICK OR PRESS [ESC] CLOSE EPILOGUE | [J] VIEW CHRONICLE", ex, ey, 1.3f, {255, 215, 0, 255});
+        vp.ui_buttons.push_back(UiHitBox{ex, ey - 2.0f, 260.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
+        vp.ui_buttons.push_back(UiHitBox{ex + 280.0f, ey - 2.0f, 220.0f, 24.0f, static_cast<uint32_t>(SDLK_J), 0});
     }
 };
 

@@ -5,6 +5,11 @@
 #include "Components/FactionReputationComponent.hpp"
 #include "Core/WorldState.hpp"
 #include "Systems/WarrenSystem.hpp"
+#include "Systems/DeckOfDragonsSystem.hpp"
+#include "Story/NarrativeSystem.hpp"
+#include "Story/SideQuestSystem.hpp"
+#include "Components/InventoryComponent.hpp"
+#include "Items/Item.hpp"
 #include <string>
 #include <vector>
 #include <functional>
@@ -122,19 +127,103 @@ public:
 
         if (npc_actor.name.find("Kruppe") != std::string::npos || npc_actor.name.find("克鲁普") != std::string::npos) {
             if (choice_idx == 0) {
-                // 获得大梦庇护
                 player_actor.hp = std::min(player_actor.max_hp, player_actor.hp + 30);
                 state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 15.0f);
-                out_logs.push_back(">>> 【大梦哲人恩赐】克鲁普塞给你一块热气腾腾的蜂蜜糕点!");
-                out_logs.push_back("古泉法力抚平了达鲁基斯坦地脉异动: 阿扎斯警觉度回落至 " 
-                                   + std::to_string(state.warren.azath_house_alertness).substr(0, 4) + "%!");
+                state.narrative.kruppe_dream_council = true;
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 15);
+                }
+                out_logs.push_back(">>> 【大梦哲人恩赐】克鲁普塞给你一块热气腾腾的蜂蜜糕点！阿扎斯警觉度 -15%，HP +30。");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Crokus_PhoenixInn, "克鲁普的大梦议会",
+                    "克鲁普在凤凰客栈梦境古泉中向焚桥者揭示：古老神祇与阿扎斯地脉早已围绕达鲁基斯坦布下棋局。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                state.narrative.kruppe_dream_council = true;
+                state.narrative.lorn_finnest_planted = true;
+                if (auto* q = SideQuestSystem::find_quest(state, SideQuestId::BarrowFinnestEcho); q && q->status == QuestStatus::Locked) {
+                    q->status = QuestStatus::Active;
+                }
+                out_logs.push_back(">>> 【线索解锁】克鲁普点破副官洛恩与加德罗比丘陵精力果阴谋，支线《精力果共鸣》提前激活！");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Paran_AdjunctTrail, "克鲁普揭露精力果线索",
+                    "克鲁普在梦中窥见副官洛恩携精力果潜入城邦，加诺斯·帕兰的调查线索与凤凰客栈情报网正式合流。",
+                    out_logs
+                );
             }
         } else if (npc_actor.name.find("Crokus") != std::string::npos || npc_actor.name.find("克罗库斯") != std::string::npos) {
             if (choice_idx == 0) {
                 if (reg.has<PositionComponent>(player)) {
                     reg.get<PositionComponent>(player).rooftop_jump_range += 1;
-                    out_logs.push_back(">>> 【飞贼捷径指引】克罗库斯传授了斜瓦抓取绝窍，卡拉姆屋顶飞跃距离 +1 格!");
                 }
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 10);
+                }
+                out_logs.push_back(">>> 【飞贼捷径指引】克罗库斯传授了斜瓦抓取绝窍，卡拉姆屋顶飞跃距离 +1 格！");
+            } else if (choice_idx == 1) {
+                state.narrative.crokus_coin_flipped = true;
+                DeckOfDragonsSystem::draw_next_card(state);
+                out_logs.push_back(">>> 【奥彭硬币翻转】克罗库斯抛出的双子硬币竖立在青瓦之上！龙之塔罗命理已重洗！");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Crokus_PhoenixInn, "奥彭双子硬币干涉",
+                    "克罗库斯抛出的命运硬币引动奥彭小姐与贵族大人的凝视，达鲁基斯坦今夜的胜负天平悄然倾斜。",
+                    out_logs
+                );
+            } else if (choice_idx == 2) {
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 15);
+                }
+                out_logs.push_back(">>> 【凤凰客栈声望 +15】克罗库斯郑重点头，表示会照看好阿普萨拉与客栈众人。");
+            }
+        } else if (npc_actor.name.find("Rake") != std::string::npos || npc_actor.name.find("雷克") != std::string::npos) {
+            if (choice_idx == 0) {
+                state.narrative.rake_pact_sealed = true;
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::TisteAndii, 20);
+                }
+                if (auto* q = SideQuestSystem::find_quest(state, SideQuestId::MoonSpawnWhisper); q && q->status == QuestStatus::Locked) {
+                    q->status = QuestStatus::Active;
+                }
+                out_logs.push_back(">>> 【漂浮城立约】阿诺曼德·雷克应允在雷斯特冰甲破碎后介入！（解锁正史/黑剑分歧终局）");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Rake_MoonsSpawn, "黑夜之子与焚桥者立约",
+                    "阿诺曼德·雷克与卡拉姆在斜瓦暗影中达成默契：若雷斯特踏入城邦，漂浮城与黑剑德拉格尼普尔绝不袖手旁观。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                state.rifts.local_planar_stress = std::max(0.0f, state.rifts.local_planar_stress - 15.0f);
+                out_logs.push_back(">>> 【德拉格尼普尔凝视】纯暗沃伦的沉重威压平息了周遭躁动的空间应力 (-15)。");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Rake_MoonsSpawn, "黑剑大车的低吟",
+                    "卡拉姆凝视德拉格尼普尔剑锋，听见无数远古强者在永恒黑暗中拖拽巨车的铁链轰鸣。",
+                    out_logs
+                );
+            }
+        } else if (npc_actor.name.find("Vorcan") != std::string::npos || npc_actor.name.find("沃尔坎") != std::string::npos) {
+            if (choice_idx == 0) {
+                state.narrative.vorcan_guild_truce = true;
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::CityAssassinsGuild, 25);
+                }
+                if (reg.has<InventoryComponent>(player)) {
+                    reg.get<InventoryComponent>(player).add_item(ItemFactory::create_moranth_cusser());
+                }
+                out_logs.push_back(">>> 【刺客公会交易】沃尔坎收下帝国爪牙密信，赠予【莫兰斯震荡弹】！公会声望 +25。");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Kalam_Bridgeburners, "沃尔坎与刺客公会暗约",
+                    "卡拉姆与刺客公会会长沃尔坎达成利益交换：公会将在今夜放行焚桥者，却也借机觊觎达鲁基斯坦地下霸权。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                state.narrative.vorcan_guild_truce = true;
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::CityAssassinsGuild, 20);
+                }
+                if (reg.has<StealthComponent>(player)) {
+                    reg.get<StealthComponent>(player).in_stealth = true;
+                }
+                out_logs.push_back(">>> 【屋顶停火默契】刺客公会撤离东区斜瓦警戒，卡拉姆重归隐蔽，公会声望 +20。");
             }
         }
     }

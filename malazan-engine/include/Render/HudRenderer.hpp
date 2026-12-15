@@ -9,6 +9,7 @@
 #include "Systems/InteractionSystem.hpp"
 #include "Story/StorylineSystem.hpp"
 #include "Story/SideQuestSystem.hpp"
+#include "Story/NarrativeSystem.hpp"
 #include "Render/AudioSystem.hpp"
 #include "Render/Font8x8.hpp"
 #include "Render/ViewportState.hpp"
@@ -47,6 +48,12 @@ public:
         std::string obj_text = "OBJ: " + StorylineSystem::get_current_objective(state);
         FontRenderer::draw_text(renderer, obj_text, hud_x + 8.0f, y + 24.0f, 1.2f, {220, 220, 220, 255});
         y += 48.0f;
+
+        // 当前群像视角与原著编年史状态 (Phase 8)
+        std::string pov_str = "[O] 视角: " + NarrativeSystem::pov_name(state.narrative.active_pov)
+                            + " | [J] 编年史: " + std::to_string(state.narrative.chronicle.size());
+        FontRenderer::draw_text(renderer, pov_str, hud_x, y, 1.25f, {255, 195, 235, 255});
+        y += 17.0f;
 
         // 跨区块支线追踪与音频 BGM 状态
         FontRenderer::draw_text(renderer, SideQuestSystem::get_active_quest_summary(state), hud_x, y, 1.3f, {255, 225, 130, 255});
@@ -210,8 +217,8 @@ public:
             {"[N] 小地图", SDLK_N,     {110, 240, 180, 255}},
             {"[V] 静音",   SDLK_V,     {140, 210, 255, 255}},
             {"[F5] 存档",  SDLK_F5,    {150, 235, 150, 255}},
-            {"[F9] 读档",  SDLK_F9,    {150, 210, 255, 255}},
-            {"[SPC] 待机", SDLK_SPACE, {200, 200, 200, 255}},
+            {"[J] 编年史", SDLK_J,     {255, 200, 235, 255}},
+            {"[O] 切视角", SDLK_O,     {255, 215, 140, 255}},
         };
         constexpr float btn_w = 126.0f;
         constexpr float btn_h = 22.0f;

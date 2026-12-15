@@ -313,7 +313,47 @@ struct AudioState {
 };
 
 // ============================================================================
-// 11. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
+// 11. 多视角群像叙事、原著事件链与分支结局状态 (NarrativeState)
+// ============================================================================
+enum class NarrativePov : uint8_t {
+    Kalam_Bridgeburners = 0, // 卡拉姆·梅哈尔：焚桥者潜行暗战视角
+    Paran_AdjunctTrail = 1,  // 加诺斯·帕兰：副官洛恩与精力果追踪视角
+    Crokus_PhoenixInn = 2,   // 克罗库斯·幼手：凤凰客栈与奥彭硬币视角
+    Rake_MoonsSpawn = 3      // 阿诺曼德·雷克：漂浮城与黑夜之子视角
+};
+
+enum class EndingId : uint8_t {
+    None = 0,
+    Canon_AzathHouseDawn = 1,        // 正史结局：阿扎斯破土与蓝火之城破晓
+    Dragnipur_DragonConvergence = 2, // 分歧结局：黑剑龙影吞噬暴君
+    Shadow_GuildAscendancy = 3,      // 分歧结局：暗影契约与刺客公会掌权
+    Chaos_PyrrhicWinter = 4          // 分歧结局：混沌裂隙与严霜焦土
+};
+
+struct ChronicleEntry {
+    uint64_t tick{0};
+    NarrativePov pov{NarrativePov::Kalam_Bridgeburners};
+    std::string title;
+    std::string text;
+};
+
+struct NarrativeState {
+    NarrativePov active_pov{NarrativePov::Kalam_Bridgeburners};
+    EndingId unlocked_ending{EndingId::None};
+
+    // 《月之花园》原著关键群像事件链标记
+    bool lorn_finnest_planted{false};  // 副官洛恩在加德罗比丘陵唤醒暴君并埋下精力果
+    bool rake_pact_sealed{false};      // 与雷克达成漂浮城暗夜守护默契
+    bool kruppe_dream_council{false};  // 克鲁普大梦议会揭露神祇布局与副官阴谋
+    bool vorcan_guild_truce{false};    // 与刺客公会沃尔坎达成屋顶停火与情报同盟
+    bool crokus_coin_flipped{false};   // 克罗库斯掷出奥彭硬币，双子运神干涉命运
+    bool epilogue_modal_pending{false};
+
+    std::vector<ChronicleEntry> chronicle;
+};
+
+// ============================================================================
+// 12. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
 // ============================================================================
 struct WorldState {
     TurnState turn;
@@ -326,6 +366,7 @@ struct WorldState {
     HazardState hazards;
     ScreenEffectsState screen_fx;
     AudioState audio;
+    NarrativeState narrative;
     std::mt19937 ai_rng{999};
 
     void reset() {
