@@ -31,6 +31,8 @@ struct ViewportState {
     bool show_inventory{false};
     bool show_dragnipur_wagon{false};
     bool show_crafting_modal{false};
+    bool show_chronicle_modal{false};
+    bool show_epilogue_modal{false};
 
     // NPC 对话状态
     Entity active_dialogue_npc{NULL_ENTITY};

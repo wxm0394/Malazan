@@ -5,6 +5,7 @@
 #include "Components/Components.hpp"
 #include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "Story/NarrativeSystem.hpp"
 
 #include <string>
 #include <vector>
@@ -40,7 +41,9 @@ public:
             case StoryAct::Act3_AzathConvergence:
                 return "唤醒阿扎斯地脉根须，将失去护甲的暴君永世拖入囚笼！";
             case StoryAct::Victory:
-                return "暴君已被封入阿扎斯之屋。达鲁基斯坦守住了自由。";
+                return state.narrative.unlocked_ending != EndingId::None
+                    ? NarrativeSystem::get_ending_title(state.narrative.unlocked_ending)
+                    : "暴君已被封入阿扎斯之屋。达鲁基斯坦守住了自由。";
         }
         return "";
     }
@@ -75,6 +78,7 @@ public:
                 state.audio.current_bgm = BgmTrack::TyrantBossTheme;
                 state.audio.emit_sfx(SfxEvent::BossRoar);
                 spawn_jaghut_tyrant(reg, map, state);
+                NarrativeSystem::on_act_transition(StoryAct::Act2_TyrantAwakening, state, out_logs);
             }
         }
         else if (st.current_act == StoryAct::Act2_TyrantAwakening) {
@@ -88,7 +92,8 @@ public:
                     out_logs.push_back("【主线推进】暴君的远古坚冰护甲全面崩碎！");
                     out_logs.push_back("地底深处的阿扎斯古木感知到了毁灭性混沌引力！");
                     out_logs.push_back("石板路剧烈隆起！万神汇聚的终局时刻已至！");
-                    out_logs.push_back("按 [5] 或 [SPACE] 触发阿扎斯破土永恒封印！");
+                    out_logs.push_back("按 [5] 触发阿扎斯封印，或若已与雷克立约可按 [8] 召唤黑剑德拉格尼普尔斩杀暴君！");
+                    NarrativeSystem::on_act_transition(StoryAct::Act3_AzathConvergence, state, out_logs);
                     out_logs.push_back("=================================================");
                 }
             }
@@ -100,7 +105,8 @@ public:
         Registry& reg,
         DarujhistanMap& map,
         WorldState& state,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        Entity player = NULL_ENTITY
     ) {
         auto& st = state.storyline;
         if (st.current_act != StoryAct::Act3_AzathConvergence) return;
@@ -124,8 +130,17 @@ public:
             }
 
             st.current_act = StoryAct::Victory;
+            state.narrative.unlocked_ending = NarrativeSystem::evaluate_ending(reg, state, player, false);
+            state.narrative.epilogue_modal_pending = true;
             state.audio.current_bgm = BgmTrack::DarujhistanNight;
             state.audio.emit_sfx(SfxEvent::QuestComplete);
+            NarrativeSystem::record_event(
+                state,
+                state.narrative.active_pov,
+                NarrativeSystem::get_ending_title(state.narrative.unlocked_ending),
+                "阿扎斯之屋破土吞噬了贾格特暴君雷斯特，达鲁基斯坦迎来了属于本次抉择的终局。",
+                out_logs
+            );
             out_logs.push_back("*************************************************");
             out_logs.push_back("【神迹封印】苍白的树木与古老石屋自石板下悍然破土！");
             out_logs.push_back("漆黑的树根如巨蟒般死死绞住了贾格特暴君的身躯！");

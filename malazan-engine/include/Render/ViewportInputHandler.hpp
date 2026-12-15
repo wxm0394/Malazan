@@ -21,6 +21,7 @@
 #include "Systems/SquadTacticsSystem.hpp"
 #include "Story/StorylineSystem.hpp"
 #include "Story/SideQuestSystem.hpp"
+#include "Story/NarrativeSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "Render/ViewportState.hpp"
 #include "Render/IsoPicking.hpp"
@@ -45,6 +46,25 @@ public:
         Entity& claw
     ) {
         bool action_took_turn = false;
+
+        // 0. 若处于终章结局弹窗或群像编年史弹窗中
+        if (vp.show_epilogue_modal) {
+            if (key == SDLK_ESCAPE || key == SDLK_SPACE || key == SDLK_J) {
+                vp.show_epilogue_modal = false;
+                if (key == SDLK_J) vp.show_chronicle_modal = true;
+            }
+            return;
+        }
+        if (vp.show_chronicle_modal) {
+            if (key == SDLK_ESCAPE || key == SDLK_J) {
+                vp.show_chronicle_modal = false;
+            } else if (key == SDLK_1 || key == SDLK_2 || key == SDLK_3 || key == SDLK_4) {
+                uint8_t idx = (key == SDLK_1) ? 0 : ((key == SDLK_2) ? 1 : ((key == SDLK_3) ? 2 : 3));
+                state.narrative.active_pov = static_cast<NarrativePov>(idx);
+                vp.add_log("【群像视角切换】-> " + NarrativeSystem::pov_name(state.narrative.active_pov));
+            }
+            return;
+        }
 
         // 1. 对话模态按键拦截
         if (vp.active_dialogue_npc != NULL_ENTITY) {
@@ -121,6 +141,14 @@ public:
             }
 
             case SDLK_8: case SDLK_X: {
+                std::vector<std::string> drag_logs;
+                if (NarrativeSystem::trigger_dragnipur_execution(reg, state, kalam, drag_logs)) {
+                    for (const auto& dl : drag_logs) vp.add_log(dl);
+                    vp.show_epilogue_modal = true;
+                    state.narrative.epilogue_modal_pending = false;
+                    break;
+                }
+                for (const auto& dl : drag_logs) vp.add_log(dl);
                 vp.show_dragnipur_wagon = !vp.show_dragnipur_wagon;
                 vp.add_log(vp.show_dragnipur_wagon
                     ? "[太古神剑] 凝视德拉格尼普尔 (Dragnipur) 内部的纯暗大车与亡魂锁链"
@@ -419,6 +447,22 @@ public:
                 break;
             }
 
+            case SDLK_J:
+                vp.show_chronicle_modal = !vp.show_chronicle_modal;
+                vp.show_inventory = false;
+                vp.show_crafting_modal = false;
+                vp.show_dragnipur_wagon = false;
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                break;
+
+            case SDLK_O: {
+                std::vector<std::string> pov_logs;
+                NarrativeSystem::cycle_pov(state, pov_logs);
+                for (const auto& pl : pov_logs) vp.add_log(pl);
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                break;
+            }
+
             case SDLK_N:
                 vp.show_minimap = !vp.show_minimap;
                 vp.minimap_sector_override.reset();
@@ -477,7 +521,7 @@ public:
         }
 
         // 若当前存在模态弹窗，点击弹窗外区域不再穿透到世界地图
-        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.active_dialogue_npc != NULL_ENTITY) {
+        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.show_chronicle_modal || vp.show_epilogue_modal || vp.active_dialogue_npc != NULL_ENTITY) {
             return;
         }
 

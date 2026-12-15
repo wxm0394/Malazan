@@ -382,6 +382,26 @@ public:
                 {"current_bgm", static_cast<uint8_t>(state.audio.current_bgm)},
                 {"muted", state.audio.muted}
             };
+            json chron_arr = json::array();
+            for (const auto& ce : state.narrative.chronicle) {
+                chron_arr.push_back({
+                    {"tick", ce.tick},
+                    {"pov", static_cast<uint8_t>(ce.pov)},
+                    {"title", ce.title},
+                    {"text", ce.text}
+                });
+            }
+            root["narrative"] = {
+                {"active_pov", static_cast<uint8_t>(state.narrative.active_pov)},
+                {"unlocked_ending", static_cast<uint8_t>(state.narrative.unlocked_ending)},
+                {"lorn_finnest_planted", state.narrative.lorn_finnest_planted},
+                {"rake_pact_sealed", state.narrative.rake_pact_sealed},
+                {"kruppe_dream_council", state.narrative.kruppe_dream_council},
+                {"vorcan_guild_truce", state.narrative.vorcan_guild_truce},
+                {"crokus_coin_flipped", state.narrative.crokus_coin_flipped},
+                {"epilogue_modal_pending", state.narrative.epilogue_modal_pending},
+                {"chronicle", chron_arr}
+            };
 
             std::ofstream out_file(filepath);
             if (!out_file.is_open()) {
@@ -764,6 +784,28 @@ public:
             if (root.contains("audio") && root["audio"].is_object()) {
                 state.audio.current_bgm = static_cast<BgmTrack>(root["audio"].value("current_bgm", static_cast<uint8_t>(BgmTrack::DarujhistanNight)));
                 state.audio.muted = root["audio"].value("muted", false);
+            }
+            if (root.contains("narrative") && root["narrative"].is_object()) {
+                const auto& nv = root["narrative"];
+                state.narrative.active_pov = static_cast<NarrativePov>(nv.value("active_pov", static_cast<uint8_t>(NarrativePov::Kalam_Bridgeburners)));
+                state.narrative.unlocked_ending = static_cast<EndingId>(nv.value("unlocked_ending", static_cast<uint8_t>(EndingId::None)));
+                state.narrative.lorn_finnest_planted = nv.value("lorn_finnest_planted", false);
+                state.narrative.rake_pact_sealed = nv.value("rake_pact_sealed", false);
+                state.narrative.kruppe_dream_council = nv.value("kruppe_dream_council", false);
+                state.narrative.vorcan_guild_truce = nv.value("vorcan_guild_truce", false);
+                state.narrative.crokus_coin_flipped = nv.value("crokus_coin_flipped", false);
+                state.narrative.epilogue_modal_pending = nv.value("epilogue_modal_pending", false);
+                state.narrative.chronicle.clear();
+                if (nv.contains("chronicle") && nv["chronicle"].is_array()) {
+                    for (const auto& ce : nv["chronicle"]) {
+                        state.narrative.chronicle.push_back(ChronicleEntry{
+                            .tick = ce.value("tick", static_cast<uint64_t>(0)),
+                            .pov = static_cast<NarrativePov>(ce.value("pov", static_cast<uint8_t>(NarrativePov::Kalam_Bridgeburners))),
+                            .title = ce.value("title", ""),
+                            .text = ce.value("text", "")
+                        });
+                    }
+                }
             }
 
             int32_t player_hp = (player != NULL_ENTITY && reg.has<ActorComponent>(player))
