@@ -295,6 +295,22 @@ private:
 
         if (ai_comp.skill_cooldown > 0) return false;
 
+        // 0. 帝国副官洛恩 (持有奥塔拉尔铁剑)：近距离 (<=2 格) 触发【奥塔拉尔断魔斩】
+        if (actor.faction == Faction::ImperialClaw && reg.has<OtataralComponent>(ai_ent) && dist_to_player <= 2) {
+            player_actor.take_damage(34, DamageType::PhysicalSlash);
+            state.rifts.local_planar_stress = std::max(0.0f, state.rifts.local_planar_stress - 12.0f);
+            if (reg.has<TurnEnergyComponent>(player_ent)) {
+                reg.get<TurnEnergyComponent>(player_ent).energy -= 200;
+            }
+            ai_comp.skill_cooldown = 3;
+            ScreenEffects::add_trauma(state.screen_fx, 0.45f);
+            ScreenEffects::trigger_blood_flash(state.screen_fx, 0.5f);
+            state.audio.emit_sfx(SfxEvent::SwordSlash);
+            out_logs.push_back(">>> [精英技能·奥塔拉尔断魔斩] [" + actor.name + "] 挥落赭红反魔铁剑重斩 ["
+                               + player_actor.name + "]！造成 34 伤害、压制沃伦应力并震荡 -200 行动能量！");
+            return true;
+        }
+
         // 1. 帝国爪牙：血量低于 50% 触发【暗影烟雾闪避】
         if (actor.faction == Faction::ImperialClaw && actor.hp * 2 < actor.max_hp) {
             actor.hp = std::min(actor.max_hp, actor.hp + 15);

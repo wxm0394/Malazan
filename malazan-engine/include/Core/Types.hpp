@@ -41,7 +41,9 @@ enum class ElevationLevel : uint8_t {
 enum class SectorId : uint8_t {
     PhoenixInnQuarter,      // 凤凰客栈城区 (青石瓦顶、繁华集市、公会暗巷)
     DarujhistanCatacombs,   // 远古地底墓穴与煤气主干管网 (阴暗甬道、易爆气云、阿扎斯根须)
-    GadrobiHillsBarrow      // 加德罗比丘陵上古墓冢 (暴君雷斯特破封荒原、石阵巨石)
+    GadrobiHillsBarrow,     // 加德罗比丘陵上古墓冢 (暴君雷斯特破封荒原、石阵巨石)
+    MajestyHallEstate,      // 西蒙迪贵族庄园与议会区 (仲夏夜化装舞会、巴鲁克炼金密室、副官洛恩)
+    LakeAzurShore           // 蓝湖畔与阿扎斯古园 (漂浮城阴影、帕兰/拉利克/阿普萨拉与暗影猎犬)
 };
 
 [[nodiscard]] inline constexpr std::string_view sector_to_string(SectorId sid) {
@@ -49,6 +51,8 @@ enum class SectorId : uint8_t {
         case SectorId::PhoenixInnQuarter:    return "凤凰客栈城区 (Phoenix Inn Quarter)";
         case SectorId::DarujhistanCatacombs: return "达鲁基斯坦古墓 (Darujhistan Catacombs)";
         case SectorId::GadrobiHillsBarrow:   return "加德罗比丘陵墓冢 (Gadrobi Hills Barrow)";
+        case SectorId::MajestyHallEstate:    return "西蒙迪贵族庄园 (Simtal Estate & Council)";
+        case SectorId::LakeAzurShore:        return "蓝湖畔·漂浮城影 (Lake Azur Shore)";
         default:                             return "未知区块";
     }
 }

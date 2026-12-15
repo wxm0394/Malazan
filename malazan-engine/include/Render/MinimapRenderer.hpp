@@ -62,17 +62,19 @@ public:
         }
         FontRenderer::draw_text(renderer, hdr, px + 8.0f, py + 4.0f, 1.15f, {160, 225, 255, 255});
 
-        // 顶部 3 个可点击区块标签页
-        const SectorId tabs[3] = {
+        // 顶部 5 个可点击区块标签页
+        const SectorId tabs[5] = {
             SectorId::PhoenixInnQuarter,
             SectorId::DarujhistanCatacombs,
-            SectorId::GadrobiHillsBarrow
+            SectorId::GadrobiHillsBarrow,
+            SectorId::MajestyHallEstate,
+            SectorId::LakeAzurShore
         };
-        const char* tab_names[3] = {"凤凰客栈", "地下古墓", "丘陵墓冢"};
-        float tab_w = (pw - 16.0f) / 3.0f;
+        const char* tab_names[5] = {"客栈", "古墓", "丘陵", "庄园", "蓝湖"};
+        float tab_w = (pw - 16.0f) / 5.0f;
         float tab_y = py + MinimapGeometry::TAB_Y_OFFSET;
 
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 5; ++i) {
             float tx = px + 8.0f + static_cast<float>(i) * tab_w;
             SDL_FRect tr{tx, tab_y, tab_w - 2.0f, MinimapGeometry::TAB_H};
             bool is_viewed = (tabs[i] == view_sec);
@@ -116,9 +118,9 @@ public:
         float cell_h = MinimapGeometry::GRID_SIZE / static_cast<float>(mh);
 
         // 1. 绘制地形缩略格
-        ElevationLevel sample_elev = (view_sec == SectorId::PhoenixInnQuarter)
-                                         ? vp.view_elevation
-                                         : ElevationLevel::Underground;
+        ElevationLevel sample_elev = (view_sec == SectorId::DarujhistanCatacombs)
+                                         ? ElevationLevel::Underground
+                                         : ((view_sec == active_sec) ? vp.view_elevation : ElevationLevel::Street);
         for (int32_t y = 0; y < mh; ++y) {
             for (int32_t x = 0; x < mw; ++x) {
                 Vec2i c{x, y};
@@ -180,6 +182,12 @@ public:
         } else if (view_sec == SectorId::GadrobiHillsBarrow) {
             const auto* q2 = SideQuestSystem::find_quest(state, SideQuestId::BarrowFinnestEcho);
             if (q2 && q2->status != QuestStatus::Completed) draw_quest_ping({10, 10});
+        } else if (view_sec == SectorId::MajestyHallEstate) {
+            const auto* q4 = SideQuestSystem::find_quest(state, SideQuestId::SimtalMasqueradePlot);
+            if (q4 && q4->status != QuestStatus::Completed) draw_quest_ping({6, 10});
+        } else if (view_sec == SectorId::LakeAzurShore) {
+            const auto* q5 = SideQuestSystem::find_quest(state, SideQuestId::LakeAzurConvergence);
+            if (q5 && q5->status != QuestStatus::Completed) draw_quest_ping({8, 6});
         }
 
         // 4. 绘制当前预览区块内的鼠标寻路路径

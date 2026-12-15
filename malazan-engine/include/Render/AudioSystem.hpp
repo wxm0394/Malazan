@@ -76,6 +76,8 @@ public:
             case BgmTrack::CatacombDepths:   return "地下古墓·深渊回响";
             case BgmTrack::BarrowOmen:       return "加德罗比丘陵·严霜预兆";
             case BgmTrack::TyrantBossTheme:  return "太古暴君·雷斯特降临";
+            case BgmTrack::SimtalMasquerade: return "西蒙迪庄园·假面暗流";
+            case BgmTrack::LakeAzurNocturne: return "蓝湖之夜·漂浮城影";
             case BgmTrack::None:             return "静音";
         }
         return "未知曲目";
@@ -185,6 +187,8 @@ private:
             case BgmTrack::CatacombDepths:   base_hz = 73.42; fifth_hz = 110.0;  pulse_hz = 0.35; break;
             case BgmTrack::BarrowOmen:       base_hz = 82.41; fifth_hz = 123.47; pulse_hz = 0.5;  break;
             case BgmTrack::TyrantBossTheme:  base_hz = 98.0;  fifth_hz = 146.83; pulse_hz = 2.4;  break;
+            case BgmTrack::SimtalMasquerade: base_hz = 130.81; fifth_hz = 196.0; pulse_hz = 1.1;  break;
+            case BgmTrack::LakeAzurNocturne: base_hz = 92.50; fifth_hz = 138.59; pulse_hz = 0.45; break;
             case BgmTrack::None:             return {};
         }
 

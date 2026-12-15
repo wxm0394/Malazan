@@ -101,6 +101,74 @@ public:
             };
         }
 
+        // 巴鲁克 (Baruk) 高阶炼金术师
+        if (actor.name.find("Baruk") != std::string::npos || actor.name.find("巴鲁克") != std::string::npos) {
+            return DialogueNode{
+                .speaker_name = "巴鲁克 (Baruk)",
+                .speaker_title = "达鲁基斯坦高阶炼金师 · 议会秘密守护者",
+                .dialogue_text = "“西蒙迪夫人的化装舞会只是幌子，图尔班·奥尔与帝国密探已准备出卖议会！\n"
+                                 "我的恶魔信使刚传回消息：帝国副官洛恩正携奥塔拉尔剑在庄园东侧巡逻，\n"
+                                 "若不及时压制地脉波动，蓝火之城恐在今夜毁于一旦。”",
+                .options = {
+                    "[1] 交换议会密报并接受巴鲁克的【炼金稳定剂】(阿扎斯 -12%，获得炼金材料)",
+                    "[2] 询问帝国副官洛恩的奥塔拉尔铁剑弱点",
+                    "[3] 告辞离开炼金密室"
+                },
+                .outcome_summary = "获得巴鲁克议会密报：阿扎斯警觉 -12%，蓝火残渣与莫兰斯甲壳入囊！"
+            };
+        }
+
+        // 加诺斯·帕兰 (Ganoes Paran) 焚桥者上尉
+        if (actor.name.find("Paran") != std::string::npos || actor.name.find("帕兰") != std::string::npos) {
+            return DialogueNode{
+                .speaker_name = "加诺斯·帕兰 (Ganoes Paran)",
+                .speaker_title = "焚桥者上尉 · 奥彭之刃持有者",
+                .dialogue_text = "“卡拉姆，终于在蓝湖畔汇合了！我一路追踪副官洛恩从加德罗比丘陵来到这里。\n"
+                                 "她唤醒了雷斯特，却把精力果种子埋进了城内古园——那是引动阿扎斯之屋的诱饵！\n"
+                                 "威士忌杰克信任我们，今夜焚桥者绝不会沦为女皇的弃子。”",
+                .options = {
+                    "[1] 与帕兰正式合流并接受【奥彭之刃祝福】(生命上限 +25，HP +35，激活精力果线索)",
+                    "[2] 共同分析雷斯特护甲与阿扎斯封印时机",
+                    "[3] 互道保重，各自警戒湖岸"
+                },
+                .outcome_summary = "焚桥者双线合流：生命上限 +25，HP +35，帕兰视角编年史解锁！"
+            };
+        }
+
+        // 拉利克·诺姆 (Rallick Nom) 刺客公会杀手
+        if (actor.name.find("Rallick") != std::string::npos || actor.name.find("拉利克") != std::string::npos) {
+            return DialogueNode{
+                .speaker_name = "拉利克·诺姆 (Rallick Nom)",
+                .speaker_title = "达鲁基斯坦顶尖刺客 · 奥塔拉尔沙粉持有者",
+                .dialogue_text = "“别靠太近，我斗篷上涂满了奥塔拉尔沙粉——连高阶法师的沃伦都穿不透它。\n"
+                                 "沃尔坎那女人接了帝国的脏活，但我来蓝湖只为了结与议会腐败者的旧账。\n"
+                                 "如果你要对付法师或暴君，分你一撮奥塔拉尔粉也无妨。”",
+                .options = {
+                    "[1] 接过拉利克的【奥塔拉尔沙粉】(平复空间应力 -20，进入隐匿状态)",
+                    "[2] 打听沃尔坎与刺客公会内部的裂痕",
+                    "[3] 点头致意后退回暗影"
+                },
+                .outcome_summary = "涂抹奥塔拉尔沙粉：空间应力 -20，卡拉姆立即隐入暗影！"
+            };
+        }
+
+        // 阿普萨拉 / 遗憾 (Apsalar / Sorry)
+        if (actor.name.find("Apsalar") != std::string::npos || actor.name.find("阿普萨拉") != std::string::npos) {
+            return DialogueNode{
+                .speaker_name = "阿普萨拉 (Apsalar / Sorry)",
+                .speaker_title = "摆脱暗影之绳的前附身少女 · 致命舞刃",
+                .dialogue_text = "“考狄利安终于松开了牵引我的暗影之绳……可那些刻在骨血里的杀戮记忆还在。\n"
+                                 "克罗库斯说想送我回伊特科坎的渔村，但在离开达鲁基斯坦前，\n"
+                                 "我可以教你怎么避开暗影猎犬的扑杀轨迹。”",
+                .options = {
+                    "[1] 请教阿普萨拉的【暗影步法】(行动速度 +100，立即恢复隐匿)",
+                    "[2] 祝福她与克罗库斯平安离开蓝火之城",
+                    "[3] 静默颔首离去"
+                },
+                .outcome_summary = "习得暗影步法：行动速度 +100，凤凰客栈声望 +15！"
+            };
+        }
+
         (void)player;
         (void)reg;
         return DialogueNode{
@@ -224,6 +292,79 @@ public:
                     reg.get<StealthComponent>(player).in_stealth = true;
                 }
                 out_logs.push_back(">>> 【屋顶停火默契】刺客公会撤离东区斜瓦警戒，卡拉姆重归隐蔽，公会声望 +20。");
+            }
+        } else if (npc_actor.name.find("Baruk") != std::string::npos || npc_actor.name.find("巴鲁克") != std::string::npos) {
+            if (choice_idx == 0) {
+                state.narrative.baruk_council_intel = true;
+                state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 12.0f);
+                if (reg.has<InventoryComponent>(player)) {
+                    reg.get<InventoryComponent>(player).add_item(ItemFactory::create_blue_fire_residue(2));
+                    reg.get<InventoryComponent>(player).add_item(ItemFactory::create_moranth_chitin_casing(2));
+                }
+                out_logs.push_back(">>> 【巴鲁克炼金密报】阿扎斯警觉 -12%，获得蓝火残渣 x2 与莫兰斯甲壳 x2！");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Crokus_PhoenixInn, "巴鲁克的炼金密室与议会暗流",
+                    "高阶炼金师巴鲁克揭穿西蒙迪庄园舞会下的议会叛变阴谋，并协助焚桥者稳住了达鲁基斯坦躁动的地脉。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                state.narrative.baruk_council_intel = true;
+                out_logs.push_back(">>> 【战术情报】巴鲁克提醒：副官洛恩的奥塔拉尔铁剑会压制沃伦法术，宜用物理斩击或莫兰斯弹药破敌！");
+            }
+        } else if (npc_actor.name.find("Paran") != std::string::npos || npc_actor.name.find("帕兰") != std::string::npos) {
+            if (choice_idx == 0) {
+                state.narrative.paran_finnest_alliance = true;
+                state.narrative.lorn_finnest_planted = true;
+                player_actor.max_hp += 25;
+                player_actor.hp = std::min(player_actor.max_hp, player_actor.hp + 35);
+                out_logs.push_back(">>> 【奥彭之刃祝福】卡拉姆与加诺斯·帕兰在蓝湖畔正式合流！生命上限 +25，HP +35！");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Paran_AdjunctTrail, "蓝湖畔的重逢·帕兰与焚桥者",
+                    "加诺斯·帕兰将副官洛恩埋藏精力果的真相和盘托出，焚桥者双线彻底汇合，剑指阿扎斯古园终局。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                state.narrative.paran_finnest_alliance = true;
+                state.narrative.lorn_finnest_planted = true;
+                out_logs.push_back(">>> 【战局推演】帕兰指出：先去加德罗比丘陵扰乱精力果共鸣，即可大幅削弱雷斯特护甲。");
+            }
+        } else if (npc_actor.name.find("Rallick") != std::string::npos || npc_actor.name.find("拉利克") != std::string::npos) {
+            if (choice_idx == 0) {
+                state.rifts.local_planar_stress = std::max(0.0f, state.rifts.local_planar_stress - 20.0f);
+                if (reg.has<StealthComponent>(player)) {
+                    reg.get<StealthComponent>(player).in_stealth = true;
+                }
+                out_logs.push_back(">>> 【奥塔拉尔沙粉】拉利克·诺姆分赠反魔沙粉，局部空间应力 -20，卡拉姆隐入暗影！");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Crokus_PhoenixInn, "拉利克·诺姆与奥塔拉尔沙粉",
+                    "刺客拉利克·诺姆身披奥塔拉尔沙粉潜行于蓝湖暗巷，为挚友穆里利奥与达鲁基斯坦自由挺身而出。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::CityAssassinsGuild, 10);
+                }
+                out_logs.push_back(">>> 【公会暗流】拉利克冷笑一声，透露沃尔坎已在西蒙迪庄园设下致命伏笔。");
+            }
+        } else if (npc_actor.name.find("Apsalar") != std::string::npos || npc_actor.name.find("阿普萨拉") != std::string::npos) {
+            if (choice_idx == 0) {
+                if (reg.has<TurnEnergyComponent>(player)) {
+                    reg.get<TurnEnergyComponent>(player).speed += 100;
+                }
+                if (reg.has<StealthComponent>(player)) {
+                    reg.get<StealthComponent>(player).in_stealth = true;
+                }
+                out_logs.push_back(">>> 【暗影步法】阿普萨拉指点无声步法！卡拉姆行动速度 +100，重入隐匿！");
+                NarrativeSystem::record_event(
+                    state, NarrativePov::Kalam_Bridgeburners, "阿普萨拉告别暗影之绳",
+                    "摆脱考狄利安附身的阿普萨拉在蓝湖岸边重拾自我，将暗影步法留给焚桥者后准备踏上归乡之路。",
+                    out_logs
+                );
+            } else if (choice_idx == 1) {
+                if (reg.has<FactionReputationComponent>(player)) {
+                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 15);
+                }
+                out_logs.push_back(">>> 【凤凰客栈声望 +15】阿普萨拉轻声致谢，湖面晚风拂过她不再冰冷的双眸。");
             }
         }
     }

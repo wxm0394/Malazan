@@ -64,11 +64,11 @@ struct IsoPicking {
 // 跨区块小地图布局与点击拾取几何（左下角悬浮面板，零 SDL 依赖）
 struct MinimapGeometry {
     static constexpr float PANEL_X = 16.0f;
-    static constexpr float PANEL_W = 244.0f;
+    static constexpr float PANEL_W = 266.0f;
     static constexpr float PANEL_H = 236.0f;
     static constexpr float TAB_Y_OFFSET = 22.0f;
     static constexpr float TAB_H = 20.0f;
-    static constexpr float GRID_X_OFFSET = 22.0f;
+    static constexpr float GRID_X_OFFSET = 43.0f;
     static constexpr float GRID_Y_OFFSET = 48.0f;
     static constexpr float GRID_SIZE = 180.0f; // 20x20 网格每格 9px
 
@@ -81,12 +81,12 @@ struct MinimapGeometry {
         return mx >= PANEL_X && mx <= (PANEL_X + PANEL_W) && my >= py && my <= (py + PANEL_H);
     }
 
-    // 返回命中的区块标签页索引 (0=凤凰客栈, 1=古墓, 2=加德罗比丘陵)，未命中返回 -1
+    // 返回命中的区块标签页索引 (0=客栈, 1=古墓, 2=丘陵, 3=庄园, 4=蓝湖)，未命中返回 -1
     static int sector_tab_at(float mx, float my, int viewport_height) {
         float py = panel_y(viewport_height) + TAB_Y_OFFSET;
         if (my < py || my > py + TAB_H) return -1;
-        float tab_w = (PANEL_W - 16.0f) / 3.0f;
-        for (int i = 0; i < 3; ++i) {
+        float tab_w = (PANEL_W - 16.0f) / 5.0f;
+        for (int i = 0; i < 5; ++i) {
             float tx = PANEL_X + 8.0f + static_cast<float>(i) * tab_w;
             if (mx >= tx && mx < tx + tab_w - 2.0f) {
                 return i;

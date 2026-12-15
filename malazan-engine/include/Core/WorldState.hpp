@@ -37,7 +37,9 @@ enum class QuestStatus : uint8_t {
 enum class SideQuestId : uint8_t {
     CatacombGasSabotage, // 古墓蓝火暗管排查（达鲁基斯坦古墓）
     BarrowFinnestEcho,   // 加德罗比丘陵·精力果共鸣（削弱暴君雷斯特冰甲）
-    MoonSpawnWhisper     // 漂浮城暗影契约（凤凰客栈雷克支线）
+    MoonSpawnWhisper,    // 漂浮城暗影契约（凤凰客栈雷克支线）
+    SimtalMasqueradePlot,// 西蒙迪化装舞会暗流（庄园巴鲁克/副官洛恩支线）
+    LakeAzurConvergence  // 蓝湖暗影·猎犬与漂浮城（蓝湖帕兰/暗影猎犬支线）
 };
 
 struct SideQuestRecord {
@@ -56,6 +58,10 @@ struct SideQuestState {
     bool barrow_entered{false};
     bool barrow_ambush_spawned{false};
     bool raest_finnest_weakened{false};
+    bool estate_entered{false};
+    bool lake_entered{false};
+    bool estate_cast_spawned{false};
+    bool lake_cast_spawned{false};
 
     static std::vector<SideQuestRecord> default_quests() {
         return {
@@ -82,6 +88,24 @@ struct SideQuestState {
                 .title = "漂浮城暗影契约",
                 .objective = "在凤凰客栈屋顶面见阿诺曼德·雷克并清剿至少 1 名帝国爪牙或虚空恶魔",
                 .target_sector = SectorId::PhoenixInnQuarter,
+                .status = QuestStatus::Locked,
+                .progress = 0,
+                .required = 1
+            },
+            {
+                .id = SideQuestId::SimtalMasqueradePlot,
+                .title = "西蒙迪化装舞会暗流",
+                .objective = "潜入西蒙迪贵族庄园面见高阶炼金师巴鲁克，或击败帝国副官洛恩",
+                .target_sector = SectorId::MajestyHallEstate,
+                .status = QuestStatus::Locked,
+                .progress = 0,
+                .required = 1
+            },
+            {
+                .id = SideQuestId::LakeAzurConvergence,
+                .title = "蓝湖暗影·猎犬与漂浮城",
+                .objective = "前往蓝湖畔会合加诺斯·帕兰，或清剿游弋在古园的暗影猎犬",
+                .target_sector = SectorId::LakeAzurShore,
                 .status = QuestStatus::Locked,
                 .progress = 0,
                 .required = 1
@@ -284,7 +308,9 @@ enum class BgmTrack : uint8_t {
     DarujhistanNight,
     CatacombDepths,
     BarrowOmen,
-    TyrantBossTheme
+    TyrantBossTheme,
+    SimtalMasquerade,
+    LakeAzurNocturne
 };
 
 enum class SfxEvent : uint8_t {
@@ -347,6 +373,8 @@ struct NarrativeState {
     bool kruppe_dream_council{false};  // 克鲁普大梦议会揭露神祇布局与副官阴谋
     bool vorcan_guild_truce{false};    // 与刺客公会沃尔坎达成屋顶停火与情报同盟
     bool crokus_coin_flipped{false};   // 克罗库斯掷出奥彭硬币，双子运神干涉命运
+    bool baruk_council_intel{false};   // 巴鲁克揭示西蒙迪庄园议会阴谋
+    bool paran_finnest_alliance{false};// 蓝湖畔与加诺斯·帕兰完成焚桥者合流
     bool epilogue_modal_pending{false};
 
     std::vector<ChronicleEntry> chronicle;
