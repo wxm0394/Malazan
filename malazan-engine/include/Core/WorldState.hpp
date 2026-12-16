@@ -548,8 +548,28 @@ struct VfxState {
     uint64_t total_floating_texts_spawned{0};
 };
 
+
 // ============================================================================
-// 15. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
+// 15. 战术深度状态：警戒哨戒、高地压制与夹击统计 (TacticsState - Phase 13)
+// ============================================================================
+struct OverwatchOrder {
+    Entity watcher{NULL_ENTITY};
+    SquadMemberSlot slot{SquadMemberSlot::Kalam};
+    SectorId sector{SectorId::PhoenixInnQuarter};
+    int32_t range{4};
+    int32_t shots_remaining{1};
+};
+
+struct TacticsState {
+    std::vector<OverwatchOrder> active_overwatches;
+    uint32_t total_overwatch_triggers{0};
+    uint32_t total_flanks_executed{0};
+    uint32_t total_high_ground_strikes{0};
+    uint32_t total_status_ticks{0};
+};
+
+// ============================================================================
+// 16. 聚合世界状态容器 (WorldState) - 消除所有系统 static inline 全局状态
 // ============================================================================
 struct WorldState {
     TurnState turn;
@@ -566,6 +586,7 @@ struct WorldState {
     LootState loot;
     SkirmishState skirmishes;
     VfxState vfx;
+    TacticsState tactics;
     std::mt19937 ai_rng{999};
 
     void reset() {

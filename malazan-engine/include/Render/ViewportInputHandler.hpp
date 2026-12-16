@@ -21,6 +21,7 @@
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/MoranthCraftingSystem.hpp"
 #include "Systems/SquadTacticsSystem.hpp"
+#include "Systems/TacticalCombatSystem.hpp"
 #include "Story/StorylineSystem.hpp"
 #include "Story/SideQuestSystem.hpp"
 #include "Story/NarrativeSystem.hpp"
@@ -492,6 +493,18 @@ public:
                 break;
             }
 
+            case SDLK_H: {
+                std::vector<std::string> ow_logs;
+                SquadTacticsSystem::ensure_bridgeburners_squad(reg, state, kalam, quick_ben, &ow_logs);
+                Entity active_mem = SquadTacticsSystem::get_active_member(state, reg);
+                if (active_mem == NULL_ENTITY) active_mem = kalam;
+                if (TacticalCombatSystem::enter_overwatch(active_mem, state.squad.active_slot, reg, state, ow_logs)) {
+                    action_took_turn = true;
+                }
+                for (const auto& ol : ow_logs) vp.add_log(ol);
+                break;
+            }
+
             case SDLK_U: {
                 std::vector<std::string> l_logs;
                 int32_t picked = LootSystem::pickup_loot_at(kalam, reg, state, 2, &l_logs);
@@ -673,16 +686,16 @@ public:
 
             if (is_hostile) {
                 if (dist <= 2) {
-                    int32_t dmg = 38;
+                    std::vector<std::string> atk_logs;
+                    TacticalCombatSystem::execute_tactical_attack(
+                        kalam, clicked_ent, 38, DamageType::PhysicalSlash,
+                        reg, map, state, atk_logs, StatusEffectType::Bleeding, 2, 8);
                     if (reg.has<StealthComponent>(kalam) && reg.get<StealthComponent>(kalam).in_stealth) {
-                        dmg = 58;
                         reg.get<StealthComponent>(kalam).in_stealth = false;
                     }
-                    target_act.take_damage(dmg, DamageType::PhysicalSlash);
                     ScreenEffects::add_trauma(state.screen_fx, 0.35f);
                     state.audio.emit_sfx(SfxEvent::SwordSlash);
-                    vp.add_log(">>> [鼠标点选斩击] 卡拉姆锁敌突袭 [" + target_act.name + "]，造成 " +
-                               std::to_string(dmg) + " 点伤害！(剩余 HP: " + std::to_string(target_act.hp) + ")");
+                    for (const auto& al : atk_logs) vp.add_log(al);
                     vp.active_mouse_path.clear();
                     advance_turn_systems(vp, reg, map, state, kalam);
                     return;
@@ -729,6 +742,7 @@ public:
 
         std::vector<std::string> ai_logs;
         AISystem::update_ai_turns(reg, active_m, state, kalam, ai_logs);
+        TacticalCombatSystem::tick_all_status_effects(reg, active_m, state, ai_logs);
         SkirmishSystem::advance_skirmishes(reg, state, ai_logs);
         SquadTacticsSystem::sync_squad_formation(reg, active_m, state);
         SquadTacticsSystem::tick_squad_cooldowns(state);

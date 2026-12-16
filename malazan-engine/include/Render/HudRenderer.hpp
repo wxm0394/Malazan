@@ -5,6 +5,7 @@
 #include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
 #include "Components/BossComponent.hpp"
+#include "Components/StatusEffectComponent.hpp"
 #include "Components/FactionReputationComponent.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Story/StorylineSystem.hpp"
@@ -163,6 +164,9 @@ public:
 
             std::string status = title + " - HP: " + std::to_string(a.hp) + "/" + std::to_string(a.max_hp)
                                  + " [" + elev_tag + "]";
+            if (reg.has<StatusEffectComponent>(e) && !reg.get<StatusEffectComponent>(e).effects.empty()) {
+                status += " {" + reg.get<StatusEffectComponent>(e).summary_string() + "}";
+            }
             FontRenderer::draw_text(renderer, status, hud_x, y, 1.45f, color);
             y += 18.0f;
         };
@@ -175,7 +179,7 @@ public:
         if (state.squad.fiddler_entity != NULL_ENTITY) {
             draw_actor_stat(state.squad.fiddler_entity, f_lbl, {255, 185, 80, 255});
         }
-        std::string syn_str = "[Y] SQUAD SWITCH | [K] COMBO SYNERGY: " + std::to_string(state.squad.combo_gauge) + "/100";
+        std::string syn_str = "[Y] 切人 | [K] 合击: " + std::to_string(state.squad.combo_gauge) + "/100 | [H] 警戒: " + std::to_string(state.tactics.active_overwatches.size());
         FontRenderer::draw_text(renderer, syn_str, hud_x, y, 1.35f, {255, 220, 100, 255});
         y += 18.0f;
         draw_actor_stat(claw, "[C] IMPERIAL CLAW", {255, 100, 100, 255});
