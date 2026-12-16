@@ -194,6 +194,9 @@ private:
         if (m_vp.show_epilogue_modal) {
             ModalRenderer::render_epilogue_modal(m_renderer, m_vp, state);
         }
+        if (m_vp.show_game_over_modal) {
+            ModalRenderer::render_game_over_modal(m_renderer, m_vp);
+        }
 
         m_audio.update(state.audio);
         VfxSystem::update(state, 0.016f);

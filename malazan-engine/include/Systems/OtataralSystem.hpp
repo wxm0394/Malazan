@@ -8,6 +8,7 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <optional>
 
 namespace Malazan {
 
@@ -17,23 +18,29 @@ struct ActiveOtataralField {
     float radius;
     float intensity;
     Entity source_entity;
+    std::optional<Faction> source_faction{std::nullopt};
+    SectorId sector{SectorId::PhoenixInnQuarter};
 };
 
 class OtataralSystem {
 public:
-    // 获取当前世界中所有激活的奥塔拉尔反魔力场
+    // 获取当前世界中所有激活的奥塔拉尔反魔力场（携带来源阵营与所在区块）
     static std::vector<ActiveOtataralField> get_active_fields(Registry& reg) {
         std::vector<ActiveOtataralField> fields;
 
         // 1. 检查拥有 OtataralComponent 的实体
         for (auto [ent, pos, ota] : reg.view<PositionComponent, OtataralComponent>()) {
             if (ota.is_active) {
+                if (reg.has<ActorComponent>(ent) && !reg.get<ActorComponent>(ent).is_alive) continue;
+                std::optional<Faction> src_fac = reg.has<ActorComponent>(ent) ? std::optional<Faction>(reg.get<ActorComponent>(ent).faction) : std::nullopt;
                 fields.push_back(ActiveOtataralField{
                     .center = pos.coord,
                     .elevation = pos.elevation,
                     .radius = ota.radius,
                     .intensity = ota.deaden_intensity,
-                    .source_entity = ent
+                    .source_entity = ent,
+                    .source_faction = src_fac,
+                    .sector = pos.sector
                 });
             }
         }
@@ -41,13 +48,17 @@ public:
         // 2. 检查装备了奥塔拉尔武器的实体（如卡拉姆装备了奥塔拉尔匕首）
         for (auto [ent, pos, inv] : reg.view<PositionComponent, InventoryComponent>()) {
             if (inv.has_otataral_equipped()) {
+                if (reg.has<ActorComponent>(ent) && !reg.get<ActorComponent>(ent).is_alive) continue;
+                std::optional<Faction> src_fac = reg.has<ActorComponent>(ent) ? std::optional<Faction>(reg.get<ActorComponent>(ent).faction) : std::nullopt;
                 float r = inv.get_max_otataral_radius();
                 fields.push_back(ActiveOtataralField{
                     .center = pos.coord,
                     .elevation = pos.elevation,
                     .radius = r,
                     .intensity = 1.0f,
-                    .source_entity = ent
+                    .source_entity = ent,
+                    .source_faction = src_fac,
+                    .sector = pos.sector
                 });
             }
         }
@@ -55,15 +66,20 @@ public:
         return fields;
     }
 
-    // 判定特定坐标是否处于任何奥塔拉尔力场的压制范围内
+    // 判定特定坐标是否处于敌对奥塔拉尔力场的压制范围内（B2: 排除同阵营来源与异区力场）
     static bool is_suppressed_at(
         Vec2i coord,
         ElevationLevel elev,
         Registry& reg,
-        float* out_intensity = nullptr
+        float* out_intensity = nullptr,
+        std::optional<Faction> subject_faction = std::nullopt,
+        std::optional<SectorId> subject_sector = std::nullopt
     ) {
         auto fields = get_active_fields(reg);
         for (const auto& f : fields) {
+            if (subject_sector.has_value() && f.sector != *subject_sector) continue;
+            if (subject_faction.has_value() && f.source_faction.has_value() && *f.source_faction == *subject_faction) continue;
+
             float dx = static_cast<float>(coord.x - f.center.x);
             float dy = static_cast<float>(coord.y - f.center.y);
             float dist = std::sqrt(dx * dx + dy * dy);
@@ -84,7 +100,7 @@ public:
         return false;
     }
 
-    // 沃伦施法绝魔检定：施法者或目标处在力场中时，法术将遭生锈赭红死域强行熄灭并引发混沌震荡
+    // 沃伦施法绝魔检定：仅受异阵营同区块奥塔拉尔死域压制，同队卡拉姆的匕首不再误伤快本
     static bool check_and_suppress_spell(
         Entity caster,
         Vec2i target_coord,
@@ -93,10 +109,13 @@ public:
     ) {
         if (!reg.has<PositionComponent>(caster)) return false;
         auto& caster_pos = reg.get<PositionComponent>(caster);
+        std::optional<Faction> caster_fac = reg.has<ActorComponent>(caster)
+            ? std::optional<Faction>(reg.get<ActorComponent>(caster).faction)
+            : std::nullopt;
 
         float intensity = 0.0f;
-        bool caster_suppressed = is_suppressed_at(caster_pos.coord, caster_pos.elevation, reg, &intensity);
-        bool target_suppressed = is_suppressed_at(target_coord, caster_pos.elevation, reg, &intensity);
+        bool caster_suppressed = is_suppressed_at(caster_pos.coord, caster_pos.elevation, reg, &intensity, caster_fac, caster_pos.sector);
+        bool target_suppressed = is_suppressed_at(target_coord, caster_pos.elevation, reg, &intensity, caster_fac, caster_pos.sector);
 
         if (caster_suppressed || target_suppressed) {
             std::string caster_name = reg.has<ActorComponent>(caster) 

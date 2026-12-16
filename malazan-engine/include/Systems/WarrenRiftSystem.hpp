@@ -27,12 +27,13 @@ public:
         Registry& reg,
         DarujhistanMap& map,
         WorldState& state,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        SectorId sector
     ) {
         state.rifts.local_planar_stress += flux;
         if (state.rifts.local_planar_stress >= 70.0f) {
             state.rifts.local_planar_stress = 0.0f;
-            open_rift(pos, elev, RiftType::ChaosDistortion, state, out_logs);
+            open_rift(pos, elev, RiftType::ChaosDistortion, state, out_logs, sector);
         }
         (void)reg;
         (void)map;
@@ -43,10 +44,11 @@ public:
         ElevationLevel elev,
         RiftType type,
         WorldState& state,
-        float instability = 100.0f
+        float instability,
+        SectorId sector
     ) {
         std::vector<std::string> dummy_logs;
-        open_rift(pos, elev, type, state, dummy_logs);
+        open_rift(pos, elev, type, state, dummy_logs, sector);
         if (!state.rifts.active_rifts.empty()) {
             state.rifts.active_rifts.back().instability = instability;
         }
@@ -58,7 +60,8 @@ public:
         ElevationLevel elev,
         RiftType type,
         WorldState& state,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        SectorId sector
     ) {
         WarrenRift rift{
             .pos = pos,
@@ -69,7 +72,8 @@ public:
             .instability = 100.0f,
             .danger_radius = 2,
             .demon_spawned = false,
-            .is_open = true
+            .is_open = true,
+            .sector = sector
         };
         state.rifts.active_rifts.push_back(rift);
 
@@ -105,7 +109,7 @@ public:
             // 1. 裂隙引力对周围实体的波及
             for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
                 if (!actor.is_alive) continue;
-                if (pos.elevation != rift.elev) continue;
+                if (pos.sector != rift.sector || pos.elevation != rift.elev) continue;
 
                 int dist = pos.coord.manhattan_dist(rift.pos);
                 if (dist <= rift.danger_radius) {
@@ -126,7 +130,7 @@ public:
 
             // 2. 提兰荒火引爆周边瓦斯气云
             if (rift.type == RiftType::TellannElderFire) {
-                HazardSystem::check_and_detonate_gas(rift.pos, rift.elev, reg, map, state, out_logs);
+                HazardSystem::check_and_detonate_gas(rift.pos, rift.elev, reg, map, state, out_logs, rift.sector);
             }
 
             // 3. 混沌裂隙恶魔入侵 (Demon Incursion)
@@ -137,7 +141,8 @@ public:
                     .coord = rift.pos,
                     .elevation = rift.elev,
                     .can_climb_roofs = true,
-                    .rooftop_jump_range = 2
+                    .rooftop_jump_range = 2,
+                    .sector = rift.sector
                 });
                 reg.emplace<ActorComponent>(demon, ActorComponent{
                     .name = "混沌裂隙恶魔 (Chaos Rift Demon)",

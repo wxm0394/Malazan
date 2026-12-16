@@ -35,6 +35,7 @@ struct ViewportState {
     bool show_crafting_modal{false};
     bool show_chronicle_modal{false};
     bool show_epilogue_modal{false};
+    bool show_game_over_modal{false};
 
     // NPC 对话状态
     Entity active_dialogue_npc{NULL_ENTITY};

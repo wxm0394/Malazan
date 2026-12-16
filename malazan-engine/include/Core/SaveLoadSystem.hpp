@@ -88,11 +88,16 @@ public:
 
             // 1. 世界全局状态 (WorldState)
             root["global_tick"] = state.turn.global_tick_count;
+            json azath_arr = json::array();
+            for (const auto& tp : state.storyline.azath_sealed_tiles) {
+                azath_arr.push_back({{"x", tp.x}, {"y", tp.y}});
+            }
             root["storyline"] = {
                 {"current_act", static_cast<uint8_t>(state.storyline.current_act)},
                 {"claws_eliminated", state.storyline.claws_eliminated},
                 {"claws_required", state.storyline.claws_required},
-                {"boss_raest_entity", state.storyline.boss_raest_entity}
+                {"boss_raest_entity", state.storyline.boss_raest_entity},
+                {"azath_sealed_tiles", azath_arr}
             };
             root["azath_alertness"] = state.warren.azath_house_alertness;
             root["active_tarot_card"] = {
@@ -368,7 +373,8 @@ public:
                     {"instability", r.instability},
                     {"danger_radius", r.danger_radius},
                     {"demon_spawned", r.demon_spawned},
-                    {"is_open", r.is_open}
+                    {"is_open", r.is_open},
+                    {"sector", static_cast<uint8_t>(r.sector)}
                 });
             }
             root["warren_rifts"] = rifts_arr;
@@ -562,6 +568,22 @@ public:
                 state.storyline.claws_eliminated = st.value("claws_eliminated", 0);
                 state.storyline.claws_required = st.value("claws_required", 1);
                 state.storyline.boss_raest_entity = st.value("boss_raest_entity", NULL_ENTITY);
+                state.storyline.azath_sealed_tiles.clear();
+                if (st.contains("azath_sealed_tiles") && st["azath_sealed_tiles"].is_array()) {
+                    DarujhistanMap& az_map = (world && world->has_sector(SectorId::PhoenixInnQuarter))
+                        ? world->get_sector(SectorId::PhoenixInnQuarter).map()
+                        : map;
+                    for (const auto& t : st["azath_sealed_tiles"]) {
+                        Vec2i tp{t.value("x", 0), t.value("y", 0)};
+                        state.storyline.azath_sealed_tiles.push_back(tp);
+                        if (az_map.in_bounds(tp)) {
+                            auto& street = az_map.get_cell(tp, ElevationLevel::Street);
+                            street.terrain = TileTerrain::BuildingWall;
+                            street.blocks_movement = true;
+                            street.blocks_sight = true;
+                        }
+                    }
+                }
             } else {
                 state.storyline.current_act = static_cast<StoryAct>(root.value("current_act", static_cast<uint8_t>(StoryAct::Act1_Infiltration)));
             }
@@ -886,7 +908,8 @@ public:
                         .instability = r.value("instability", 100.0f),
                         .danger_radius = r.value("danger_radius", 2),
                         .demon_spawned = r.value("demon_spawned", false),
-                        .is_open = r.value("is_open", true)
+                        .is_open = r.value("is_open", true),
+                        .sector = static_cast<SectorId>(r.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
                     });
                 }
             }

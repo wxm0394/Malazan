@@ -106,7 +106,7 @@ int main(int argc, char* argv[]) {
     });
 
     // 部署地下墓穴高压易爆瓦斯气云 (HazardSystem)
-    HazardSystem::spawn_gas_leak(world_state, {10, 10}, ElevationLevel::Underground, 85.0f);
+    HazardSystem::spawn_gas_leak(world_state, {10, 10}, ElevationLevel::Underground, 85.0f, SectorId::DarujhistanCatacombs);
 
     // 3. 数据驱动实体生成
     Entity kalam = DataLoader::spawn_actor_from_json(
@@ -263,9 +263,9 @@ int main(int argc, char* argv[]) {
 
     // 6. Phase 3：地下高压易燃瓦斯云爆与震荡连环引爆测试
     std::cout << "\n--- [测试 6: 地下高压易爆瓦斯云爆与连环毁伤 (HazardSystem)] --- \n";
-    HazardSystem::spawn_gas_leak(world_state, {10, 6}, ElevationLevel::Street, 95.0f);
+    HazardSystem::spawn_gas_leak(world_state, {10, 6}, ElevationLevel::Street, 95.0f, SectorId::PhoenixInnQuarter);
     std::vector<std::string> haz_logs;
-    bool haz_detonated = HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Street, reg, city_map, world_state, haz_logs);
+    bool haz_detonated = HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Street, reg, city_map, world_state, haz_logs, SectorId::PhoenixInnQuarter);
     require(haz_detonated, "高压瓦斯云爆未引爆");
     for (const auto& hl : haz_logs) std::cout << "    " << hl << "\n";
 
@@ -347,7 +347,7 @@ int main(int argc, char* argv[]) {
 
     // 10. Phase 4：动态次元裂隙、魔法撕裂与虚空恶魔入侵
     std::cout << "\n--- [测试 10: 动态次元裂隙、魔法撕裂与虚空恶魔入侵 (WarrenRiftSystem)] --- \n";
-    WarrenRiftSystem::open_rift({12, 8}, ElevationLevel::Street, WarrenRiftType::ChaosDistortion, world_state, 75.0f);
+    WarrenRiftSystem::open_rift({12, 8}, ElevationLevel::Street, WarrenRiftType::ChaosDistortion, world_state, 75.0f, SectorId::PhoenixInnQuarter);
     require(world_state.rifts.active_rifts.size() == 1, "混沌裂隙未能开启");
 
     std::vector<std::string> rift_logs;
@@ -969,7 +969,7 @@ int main(int argc, char* argv[]) {
         Entity p10_kalam = p10_reg.create_entity();
         p10_reg.emplace<PositionComponent>(p10_kalam, PositionComponent{.coord = {9, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         p10_reg.emplace<ActorComponent>(p10_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
-        p10_reg.emplace<TurnEnergyComponent>(p10_kalam, TurnEnergyComponent{1000, 110});
+        p10_reg.emplace<TurnEnergyComponent>(p10_kalam, TurnEnergyComponent{1000, 1100});
         InventoryComponent init_inv;
         init_inv.equip(ItemFactory::create_bridgeburner_blade());
         p10_reg.emplace<InventoryComponent>(p10_kalam, std::move(init_inv));
@@ -1074,7 +1074,7 @@ int main(int argc, char* argv[]) {
         Entity s_kalam = sq_reg.create_entity();
         sq_reg.emplace<PositionComponent>(s_kalam, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         sq_reg.emplace<ActorComponent>(s_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 120, 140, true});
-        sq_reg.emplace<TurnEnergyComponent>(s_kalam, TurnEnergyComponent{1000, 120});
+        sq_reg.emplace<TurnEnergyComponent>(s_kalam, TurnEnergyComponent{1000, 1200});
         InventoryComponent k_inv;
         k_inv.equip(ItemFactory::create_otataral_dagger());
         sq_reg.emplace<InventoryComponent>(s_kalam, std::move(k_inv));
@@ -1083,7 +1083,7 @@ int main(int argc, char* argv[]) {
         Entity s_qben = sq_reg.create_entity();
         sq_reg.emplace<PositionComponent>(s_qben, PositionComponent{.coord = {7, 8}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         sq_reg.emplace<ActorComponent>(s_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
-        sq_reg.emplace<TurnEnergyComponent>(s_qben, TurnEnergyComponent{1000, 110});
+        sq_reg.emplace<TurnEnergyComponent>(s_qben, TurnEnergyComponent{1000, 1100});
 
         // 21A. 集结三人小队（自动部署费德勒与莫兰斯装备）
         Entity s_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(sq_reg, sq_state, s_kalam, s_qben, &sq_logs);
@@ -1235,12 +1235,12 @@ int main(int argc, char* argv[]) {
         Entity t_kalam = t_reg.create_entity();
         t_reg.emplace<PositionComponent>(t_kalam, PositionComponent{.coord = cover_attacker_pos, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         t_reg.emplace<ActorComponent>(t_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 140, 140, true});
-        t_reg.emplace<TurnEnergyComponent>(t_kalam, TurnEnergyComponent{1000, 120});
+        t_reg.emplace<TurnEnergyComponent>(t_kalam, TurnEnergyComponent{1000, 1200});
 
         Entity t_qben = t_reg.create_entity();
         t_reg.emplace<PositionComponent>(t_qben, PositionComponent{.coord = {1, 1}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         t_reg.emplace<ActorComponent>(t_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
-        t_reg.emplace<TurnEnergyComponent>(t_qben, TurnEnergyComponent{1000, 110});
+        t_reg.emplace<TurnEnergyComponent>(t_qben, TurnEnergyComponent{1000, 1100});
 
         Entity t_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(t_reg, t_state, t_kalam, t_qben, &t_logs);
         t_reg.get<PositionComponent>(t_fiddler).coord = {1, 2};
@@ -1250,7 +1250,7 @@ int main(int argc, char* argv[]) {
         t_reg.emplace<ActorComponent>(t_enemy, ActorComponent{"帝国爪牙哨兵", Faction::ImperialClaw, 300, 300, true});
         AIComponent t_ai; t_ai.state = AIBehaviorState::Combat; t_ai.sight_range = 8; t_ai.attack_range = 1; t_ai.attack_power = 24;
         t_reg.emplace<AIComponent>(t_enemy, std::move(t_ai));
-        t_reg.emplace<TurnEnergyComponent>(t_enemy, TurnEnergyComponent{1000, 100});
+        t_reg.emplace<TurnEnergyComponent>(t_enemy, TurnEnergyComponent{1000, 1000});
 
         // 23A. 方向掩体 (-30%) 与高地压制 (+25%)
         auto mod_cover = TacticalCombatSystem::evaluate_tactical_modifiers(t_kalam, t_enemy, t_reg, t_map, false);
@@ -1364,12 +1364,12 @@ int main(int argc, char* argv[]) {
         Entity f_kalam = f_reg.create_entity();
         f_reg.emplace<PositionComponent>(f_kalam, PositionComponent{.coord = {8, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         f_reg.emplace<ActorComponent>(f_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 140, 140, true});
-        f_reg.emplace<TurnEnergyComponent>(f_kalam, TurnEnergyComponent{1000, 120});
+        f_reg.emplace<TurnEnergyComponent>(f_kalam, TurnEnergyComponent{1000, 1200});
 
         Entity f_qben = f_reg.create_entity();
         f_reg.emplace<PositionComponent>(f_qben, PositionComponent{.coord = {7, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
         f_reg.emplace<ActorComponent>(f_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
-        f_reg.emplace<TurnEnergyComponent>(f_qben, TurnEnergyComponent{1000, 110});
+        f_reg.emplace<TurnEnergyComponent>(f_qben, TurnEnergyComponent{1000, 1100});
 
         Entity f_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(f_reg, f_state, f_kalam, f_qben, &f_logs);
         (void)f_fiddler;
@@ -1377,7 +1377,7 @@ int main(int argc, char* argv[]) {
         Entity f_target = f_reg.create_entity();
         f_reg.emplace<PositionComponent>(f_target, PositionComponent{.coord = {12, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
         f_reg.emplace<ActorComponent>(f_target, ActorComponent{"帝国爪牙狙击手", Faction::ImperialClaw, 260, 260, true});
-        f_reg.emplace<TurnEnergyComponent>(f_target, TurnEnergyComponent{1000, 100});
+        f_reg.emplace<TurnEnergyComponent>(f_target, TurnEnergyComponent{1000, 1000});
 
         // 24A. 街面视线被 (10,10) 完好建筑墙阻挡 -> 街面狙击失败
         auto street_los = TacticalCombatSystem::check_line_of_sight({8, 10}, ElevationLevel::Street, {12, 10}, ElevationLevel::Street, f_map);
@@ -1611,11 +1611,28 @@ int main(int argc, char* argv[]) {
         require(ug_fog[1 * 20 + 5] == VisibilityState::Unexplored,
                 "地下墓穴中 CatacombWall 后方深处格子 (5,1) 应被遮挡而不可见");
 
-        fov_map.add_building({10, 4}, 4, 4, TileTerrain::SlateRooftop);
+        // A1: 屋顶视角脚下本栋建筑不应截断视线；离开本栋后最多越过 1 栋独立建筑
+        fov_map.add_building({4, 4}, 4, 4, TileTerrain::SlateRooftop);   // 角色脚下建筑 (4..7, 4..7)
+        fov_map.add_building({10, 4}, 2, 4, TileTerrain::SlateRooftop);  // 远处第 1 栋建筑 (10..11)
+        fov_map.add_building({14, 4}, 2, 4, TileTerrain::SlateRooftop);  // 远处第 2 栋建筑 (14..15)
         std::vector<VisibilityState> roof_fog;
-        FOVSystem::compute_fov({8, 5}, ElevationLevel::Rooftop, 8, fov_map, roof_fog);
-        require(roof_fog[5 * 20 + 14] == VisibilityState::Unexplored,
-                "屋顶视野遇连续建筑墙体最多穿透 1 格，不应无限看穿整排建筑后的 (14,5)");
+        FOVSystem::compute_fov({6, 6}, ElevationLevel::Rooftop, 8, fov_map, roof_fog);
+        int32_t roof_vis_cnt = 0;
+        for (auto v : roof_fog) if (v == VisibilityState::Visible) roof_vis_cnt++;
+        require(roof_vis_cnt > 120,
+                "站在屋顶 (6,6) 不应被脚下建筑墙截断，可见格数应远超 120 格 (无回退)");
+        require(roof_fog[6 * 20 + 12] == VisibilityState::Visible,
+                "屋顶视野应可越过脚下建筑与第 1 栋街面建筑看到 (12,6)");
+        require(roof_fog[6 * 20 + 17] == VisibilityState::Unexplored,
+                "屋顶视野遇第 2 栋独立建筑时应被阻断，不应看穿后方的 (17,6)");
+
+        // A4: 沃伦裂隙区块隔离校验
+        iso_state.rifts.active_rifts.clear();
+        WarrenRiftSystem::open_rift({10, 8}, ElevationLevel::Street, RiftType::ChaosDistortion, iso_state, iso_logs, SectorId::PhoenixInnQuarter);
+        int32_t other_sec_hp_before_rift = iso_reg.get<ActorComponent>(enemy_other_sector).hp;
+        WarrenRiftSystem::update_rifts(iso_reg, iso_map, iso_state, iso_logs);
+        require(iso_reg.get<ActorComponent>(enemy_other_sector).hp == other_sec_hp_before_rift,
+                "凤凰客栈开启的混沌裂隙绝不应伤害古墓区块同坐标敌人");
 
         // 26E. 资源相对路径统一解析
         std::string resolved_actors = resolve_asset_path("assets/data/actors.json");
@@ -1625,8 +1642,96 @@ int main(int argc, char* argv[]) {
         std::cout << "  [P0 核心机制修复通过] 能量速度调度、沃伦压力衰减、跨区/跨层爆炸法术隔离、地下/屋顶 FOV 与资源路径校验完成\n";
     }
 
+
+    // ========================================================================
+    // 测试 27: 批次 B 主线通关阻断项修复校验 (B1-B7)
+    // ========================================================================
+    std::cout << "\n--- [测试 27: 暴君出生/二幕推进、奥塔拉尔敌我隔离、小队主控、封印持久化与交互过滤 (Batch B)] --- \n";
+    {
+        Registry b_reg;
+        WorldManager b_world = WorldManager::create_darujhistan_world();
+        WorldState b_state;
+        std::vector<std::string> b_logs;
+
+        // B1: 暴君出生在可通行街面而非墙内，且半血可直接推进第三幕（不依赖特定坐标）
+        Entity b_kalam = b_reg.create_entity();
+        b_reg.emplace<PositionComponent>(b_kalam, PositionComponent{.coord = {6, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        b_reg.emplace<ActorComponent>(b_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
+        b_reg.emplace<TurnEnergyComponent>(b_kalam, TurnEnergyComponent{1000, 1350});
+        InventoryComponent k_inv;
+        k_inv.equip(ItemFactory::create_otataral_dagger());
+        b_reg.emplace<InventoryComponent>(b_kalam, std::move(k_inv));
+
+        Entity b_qben = b_reg.create_entity();
+        b_reg.emplace<PositionComponent>(b_qben, PositionComponent{.coord = {7, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        b_reg.emplace<ActorComponent>(b_qben, ActorComponent{"快本", Faction::Bridgeburners, 110, 110, true});
+        b_reg.emplace<TurnEnergyComponent>(b_qben, TurnEnergyComponent{1000, 1100});
+        WarrenChannelerComponent qwc;
+        qwc.affinities[WarrenType::Telas] = 90.0f;
+        b_reg.emplace<WarrenChannelerComponent>(b_qben, std::move(qwc));
+
+        // 推进第一幕 -> 第二幕生成暴君
+        StorylineSystem::check_progression(b_reg, b_world.active_map(), b_state, b_logs);
+        require(b_state.storyline.current_act == StoryAct::Act2_TyrantAwakening, "肃清爪牙后应进入第二幕");
+        Entity raest = b_state.storyline.boss_raest_entity;
+        require(raest != NULL_ENTITY && b_reg.has<PositionComponent>(raest), "应生成贾格特暴君雷斯特");
+        Vec2i raest_coord = b_reg.get<PositionComponent>(raest).coord;
+        require(!b_world.get_sector(SectorId::PhoenixInnQuarter).map().get_cell(raest_coord, ElevationLevel::Street).blocks_movement,
+                "B1: 暴君出生格必须是可通行街面，绝不可出生在建筑墙内");
+
+        // 将暴君移到远处并压至半血以下，验证不依赖 (10,6) 坐标即可推进第三幕
+        b_reg.get<PositionComponent>(raest).coord = {2, 18};
+        b_reg.get<ActorComponent>(raest).hp = 150;
+        StorylineSystem::check_progression(b_reg, b_world.active_map(), b_state, b_logs);
+        require(b_state.storyline.current_act == StoryAct::Act3_AzathConvergence,
+                "B1: 暴君血量降至半血以下应直接推进至第三幕，不锁死特定坐标");
+
+        // B2: 同阵营卡拉姆的奥塔拉尔匕首绝不压制快本施法；敌对帝国爪牙的奥塔拉尔应压制快本
+        require(!OtataralSystem::check_and_suppress_spell(b_qben, {10, 6}, b_reg, b_logs),
+                "B2: 同阵营卡拉姆的奥塔拉尔力场不应压制同队快本的施法");
+        Entity enemy_ota = b_reg.create_entity();
+        b_reg.emplace<PositionComponent>(enemy_ota, PositionComponent{.coord = {7, 7}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        b_reg.emplace<ActorComponent>(enemy_ota, ActorComponent{"帝国奥塔拉尔猎手", Faction::ImperialClaw, 100, 100, true});
+        b_reg.emplace<OtataralComponent>(enemy_ota, OtataralComponent{.radius = 3.0f, .deaden_intensity = 1.0f, .is_active = true});
+        require(OtataralSystem::check_and_suppress_spell(b_qben, {10, 6}, b_reg, b_logs),
+                "B2: 敌对阵营的奥塔拉尔力场应正常压制快本施法");
+
+        // B7: 按 E 交互应跳过身旁 1 格的同队快本，选中 2 格外的克鲁普；并忽略异层/异区 NPC
+        Entity b_kruppe = b_reg.create_entity();
+        b_reg.emplace<PositionComponent>(b_kruppe, PositionComponent{.coord = {8, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        b_reg.emplace<ActorComponent>(b_kruppe, ActorComponent{"克鲁普 (Kruppe)", Faction::PhoenixInnCircle, 80, 80, true});
+        Entity b_roof_npc = b_reg.create_entity();
+        b_reg.emplace<PositionComponent>(b_roof_npc, PositionComponent{.coord = {6, 6}, .elevation = ElevationLevel::Rooftop, .sector = SectorId::PhoenixInnQuarter});
+        b_reg.emplace<ActorComponent>(b_roof_npc, ActorComponent{"屋顶NPC", Faction::PhoenixInnCircle, 80, 80, true});
+        Entity interact_ent = InteractionSystem::find_nearby_interactable(b_kalam, b_reg, 2);
+        require(interact_ent == b_kruppe,
+                "B7: 交互检索应排除同队快本与不同高度层 NPC，准确选中同层克鲁普");
+
+        // B5 + B6: 在异区触发阿扎斯封印时，墙体仍写入凤凰城区地图并随存档持久保留
+        b_world.set_active_sector(SectorId::DarujhistanCatacombs);
+        StorylineSystem::trigger_azath_sealing(b_reg, b_world.active_map(), b_state, b_logs, b_kalam, &b_world);
+        require(b_state.storyline.current_act == StoryAct::Victory, "B5: 阿扎斯封印应完成主线进入 Victory");
+        require(b_world.get_sector(SectorId::PhoenixInnQuarter).map().get_cell({10, 6}, ElevationLevel::Street).blocks_movement,
+                "B6: 阿扎斯封印墙体应写入凤凰城区地图");
+        require(b_state.storyline.azath_sealed_tiles.size() == 9, "B6: 应记录 9 格阿扎斯封印坐标");
+
+        require(SaveLoadSystem::save_game("assets/saves/batch_b_verify.json", b_reg, b_world.active_map(), b_state, b_kalam, b_logs, &b_world),
+                "B6: 存档失败");
+        Registry b_fresh_reg;
+        WorldManager b_fresh_world = WorldManager::create_darujhistan_world();
+        WorldState b_fresh_state;
+        Entity b_rebuilt_p = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/batch_b_verify.json", b_fresh_reg, b_fresh_world.active_map(), b_fresh_state, b_rebuilt_p, b_logs, &b_fresh_world),
+                "B6: 读档失败");
+        require(b_fresh_world.get_sector(SectorId::PhoenixInnQuarter).map().get_cell({10, 6}, ElevationLevel::Street).blocks_movement &&
+                b_fresh_state.storyline.azath_sealed_tiles.size() == 9,
+                "B6: 读档后凤凰城区阿扎斯封印墙体必须被完整恢复");
+
+        std::cout << "  [批次 B 全部 7 项主线阻断修复通过] 暴君出生/二幕推进、奥塔拉尔敌我隔离、交互过滤与封印持久化校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 26 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 27 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

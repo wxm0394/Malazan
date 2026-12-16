@@ -213,31 +213,31 @@ private:
             spawn_combatant(reg, "沃尔坎公会暗刃·第" + std::to_string(wave) + "队",
                             Faction::CityAssassinsGuild, sk.sector,
                             {8, static_cast<int32_t>(8 + wave)}, ElevationLevel::Street,
-                            65 + wave * 10, 120, 2);
+                            65 + wave * 10, 1200, 2);
             spawn_combatant(reg, "帝国爪牙夜袭手·第" + std::to_string(wave) + "队",
                             Faction::ImperialClaw, sk.sector,
                             {10, static_cast<int32_t>(8 + wave)}, ElevationLevel::Street,
-                            60 + wave * 10, 115, 2);
+                            60 + wave * 10, 1150, 2);
             out_logs.push_back("  -> 凤凰街区涌入刺客公会暗刃与帝国爪牙夜袭手，双方展开近距离巷战！");
         } else if (sk.id == SkirmishId::EstateClawPurge) {
             spawn_combatant(reg, "巴鲁克炼金卫士·第" + std::to_string(wave) + "队",
                             Faction::PhoenixInnCircle, sk.sector,
                             {7, static_cast<int32_t>(9 + wave)}, ElevationLevel::Street,
-                            70 + wave * 10, 105, 2);
+                            70 + wave * 10, 1050, 2);
             spawn_combatant(reg, "帝国爪牙清剿手·第" + std::to_string(wave) + "队",
                             Faction::ImperialClaw, sk.sector,
                             {9, static_cast<int32_t>(9 + wave)}, ElevationLevel::Street,
-                            65 + wave * 10, 115, 2);
+                            65 + wave * 10, 1150, 2);
             out_logs.push_back("  -> 西蒙迪庄园庭院爆发冲突：炼金卫士与帝国爪牙迎面死斗！");
         } else {
             spawn_combatant(reg, "帝国爪牙先遣队·第" + std::to_string(wave) + "波",
                             Faction::ImperialClaw, sk.sector,
                             {9, static_cast<int32_t>(9 + wave)}, ElevationLevel::Street,
-                            65 + wave * 10, 115, 2);
+                            65 + wave * 10, 1150, 2);
             spawn_combatant(reg, "暗影王座猎手·第" + std::to_string(wave) + "波",
                             Faction::ShadowThrone, sk.sector,
                             {11, static_cast<int32_t>(9 + wave)}, ElevationLevel::Street,
-                            70 + wave * 12, 125, 2);
+                            70 + wave * 12, 1250, 2);
             out_logs.push_back("  -> 蓝湖畔夜雾翻涌：帝国爪牙与暗影王座猎手爆发三方混战！");
         }
     }

@@ -24,6 +24,7 @@ struct StorylineState {
     int32_t claws_eliminated{0};
     int32_t claws_required{1};
     Entity boss_raest_entity{NULL_ENTITY};
+    std::vector<Vec2i> azath_sealed_tiles;
 };
 
 // ============================================================================

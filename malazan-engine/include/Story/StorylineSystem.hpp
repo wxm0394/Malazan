@@ -5,6 +5,7 @@
 #include "Components/Components.hpp"
 #include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "World/WorldSector.hpp"
 #include "Story/NarrativeSystem.hpp"
 
 #include <string>
@@ -37,7 +38,7 @@ public:
                        + std::to_string(state.storyline.claws_eliminated) + "/"
                        + std::to_string(state.storyline.claws_required) + ")";
             case StoryAct::Act2_TyrantAwakening:
-                return "诱导贾格特暴君雷斯特至煤气中心 (10, 6)，击碎其坚冰护甲";
+                return "击碎贾格特暴君雷斯特的坚冰护甲，或将其重创至半血以下";
             case StoryAct::Act3_AzathConvergence:
                 return "唤醒阿扎斯地脉根须，将失去护甲的暴君永世拖入囚笼！";
             case StoryAct::Victory:
@@ -82,11 +83,13 @@ public:
             }
         }
         else if (st.current_act == StoryAct::Act2_TyrantAwakening) {
-            if (st.boss_raest_entity != NULL_ENTITY && reg.has<ActorComponent>(st.boss_raest_entity)) {
-                auto& boss_pos = reg.get<PositionComponent>(st.boss_raest_entity);
+            if (st.boss_raest_entity != NULL_ENTITY && reg.has<ActorComponent>(st.boss_raest_entity) &&
+                reg.has<JaghutTyrantComponent>(st.boss_raest_entity)) {
+                auto& boss_actor = reg.get<ActorComponent>(st.boss_raest_entity);
                 auto& boss_comp = reg.get<JaghutTyrantComponent>(st.boss_raest_entity);
 
-                if (boss_comp.frost_armor <= 0 && boss_pos.coord.manhattan_dist({10, 6}) <= 2) {
+                // B1: 不再依赖暴君必须停在特定坐标；击破冰甲、血量低于半血或击倒均可推进至第三幕
+                if (boss_comp.frost_armor <= 0 || boss_actor.hp <= boss_actor.max_hp / 2 || !boss_actor.is_alive) {
                     st.current_act = StoryAct::Act3_AzathConvergence;
                     out_logs.push_back("=================================================");
                     out_logs.push_back("【主线推进】暴君的远古坚冰护甲全面崩碎！");
@@ -100,13 +103,14 @@ public:
         }
     }
 
-    // 触发第三幕阿扎斯破土封印大结局
+    // 触发第三幕阿扎斯破土封印大结局（B6: 始终写入凤凰城区地图并记录至存档状态）
     static void trigger_azath_sealing(
         Registry& reg,
         DarujhistanMap& map,
         WorldState& state,
         std::vector<std::string>& out_logs,
-        Entity player = NULL_ENTITY
+        Entity player = NULL_ENTITY,
+        WorldManager* world = nullptr
     ) {
         auto& st = state.storyline;
         if (st.current_act != StoryAct::Act3_AzathConvergence) return;
@@ -118,13 +122,20 @@ public:
             boss_comp.is_sealed_in_azath = true;
             boss_actor.is_alive = false;
 
+            DarujhistanMap& target_map = (world && world->has_sector(SectorId::PhoenixInnQuarter))
+                ? world->get_sector(SectorId::PhoenixInnQuarter).map()
+                : map;
+
+            st.azath_sealed_tiles.clear();
             for (int dy = -1; dy <= 1; ++dy) {
                 for (int dx = -1; dx <= 1; ++dx) {
                     Vec2i p{10 + dx, 6 + dy};
-                    if (map.in_bounds(p)) {
-                        auto& street = map.get_cell(p, ElevationLevel::Street);
+                    if (target_map.in_bounds(p)) {
+                        auto& street = target_map.get_cell(p, ElevationLevel::Street);
                         street.terrain = TileTerrain::BuildingWall;
                         street.blocks_movement = true;
+                        street.blocks_sight = true;
+                        st.azath_sealed_tiles.push_back(p);
                     }
                 }
             }
@@ -166,9 +177,10 @@ private:
         });
 
         reg.emplace<PositionComponent>(boss, PositionComponent{
-            .coord = {13, 7},
+            .coord = {11, 7},
             .elevation = ElevationLevel::Street,
-            .can_climb_roofs = false
+            .can_climb_roofs = false,
+            .sector = SectorId::PhoenixInnQuarter
         });
 
         reg.emplace<TurnEnergyComponent>(boss, TurnEnergyComponent{

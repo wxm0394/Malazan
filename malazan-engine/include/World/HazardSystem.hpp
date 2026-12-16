@@ -5,6 +5,7 @@
 #include "Components/Components.hpp"
 #include "World/DarujhistanMap.hpp"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <string>
 
@@ -16,8 +17,8 @@ public:
         WorldState& state,
         Vec2i pos,
         ElevationLevel elev,
-        float conc = 85.0f,
-        SectorId sector = SectorId::PhoenixInnQuarter
+        float conc,
+        SectorId sector
     ) {
         state.hazards.active_gas_clouds.push_back(GasCloud{
             .pos = pos,
@@ -36,7 +37,7 @@ public:
         DarujhistanMap& map,
         WorldState& state,
         std::vector<std::string>& out_logs,
-        SectorId sector = SectorId::PhoenixInnQuarter
+        SectorId sector
     ) {
         auto& clouds = state.hazards.active_gas_clouds;
         std::vector<size_t> ignited_indices;
@@ -61,8 +62,9 @@ public:
             for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
                 if (!actor.is_alive) continue;
                 if (pos.sector == sector && pos.elevation == elev && pos.coord.manhattan_dist(blast_p) <= 2) {
-                    actor.take_damage(65, DamageType::MoranthExplosive);
-                    out_logs.push_back("    * [" + actor.name + "] 遭受瓦斯云爆冲击！承受 65 点剧烈爆震伤害！(HP: "
+                    int32_t gas_dmg = std::max(1, static_cast<int32_t>(std::round(65.0f * state.deck.active_card.moranth_blast_mult)));
+                    actor.take_damage(gas_dmg, DamageType::MoranthExplosive);
+                    out_logs.push_back("    * [" + actor.name + "] 遭受瓦斯云爆冲击！承受 " + std::to_string(gas_dmg) + " 点剧烈爆震伤害！(HP: "
                                        + std::to_string(actor.hp) + ")");
                 }
             }
