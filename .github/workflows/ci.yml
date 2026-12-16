@@ -34,8 +34,10 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DMALAZAN_HEADLESS_ONLY=ON \
             -DMALAZAN_BUILD_TESTS=ON \
-            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
+            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Werror"
       - name: Build
         run: cmake --build build-asan -j"$(nproc)"
       - name: Run CTest under ASan/UBSan
         run: ctest --test-dir build-asan --output-on-failure
+      - name: Run headless slice under ASan/UBSan
+        run: ./build-asan/darujhistan_slice

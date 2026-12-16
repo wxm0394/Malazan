@@ -115,6 +115,63 @@ public:
         SDL_RenderLine(renderer, t_w.x, t_w.y, t_n.x, t_n.y);
     }
 
+    // 绘制阿扎斯之屋活体石屋/根须方尖碑 (AzathRootNode: 不可破坏的封印石壁与发光缠绕根须)
+    static void draw_iso_azath_monolith(
+        SDL_Renderer* renderer,
+        float gx, float gy,
+        float origin_x, float origin_y,
+        float pulse
+    ) {
+        float h_w = TILE_W * 0.5f;
+        float h_h = TILE_H * 0.5f;
+
+        SDL_FPoint b_center = world_to_screen(gx, gy, 0.0f, origin_x, origin_y);
+        SDL_FPoint t_center = world_to_screen(gx, gy, 1.15f, origin_x, origin_y);
+
+        SDL_FPoint b_e{b_center.x + h_w, b_center.y};
+        SDL_FPoint b_s{b_center.x, b_center.y + h_h};
+        SDL_FPoint b_w{b_center.x - h_w, b_center.y};
+
+        SDL_FPoint t_n{t_center.x, t_center.y - h_h};
+        SDL_FPoint t_e{t_center.x + h_w, t_center.y};
+        SDL_FPoint t_s{t_center.x, t_center.y + h_h};
+        SDL_FPoint t_w{t_center.x - h_w, t_center.y};
+
+        SDL_FColor wall_left{0.10f, 0.20f, 0.14f, 1.0f};
+        SDL_FColor wall_right{0.16f, 0.30f, 0.21f, 1.0f};
+        SDL_FColor roof_top{0.20f, 0.42f, 0.28f, 1.0f};
+
+        int quad_idx[6] = {0, 1, 2, 0, 2, 3};
+        SDL_Vertex left_verts[4] = {
+            { t_w, wall_left, {0,0} }, { t_s, wall_left, {1,0} },
+            { b_s, wall_left, {1,1} }, { b_w, wall_left, {0,1} }
+        };
+        SDL_RenderGeometry(renderer, nullptr, left_verts, 4, quad_idx, 6);
+
+        SDL_Vertex right_verts[4] = {
+            { t_s, wall_right, {0,0} }, { t_e, wall_right, {1,0} },
+            { b_e, wall_right, {1,1} }, { b_s, wall_right, {0,1} }
+        };
+        SDL_RenderGeometry(renderer, nullptr, right_verts, 4, quad_idx, 6);
+
+        SDL_Vertex top_verts[4] = {
+            { t_n, roof_top, {0,0} }, { t_e, roof_top, {1,0} },
+            { t_s, roof_top, {1,1} }, { t_w, roof_top, {0,1} }
+        };
+        SDL_RenderGeometry(renderer, nullptr, top_verts, 4, quad_idx, 6);
+
+        // 发光的阿扎斯翡翠根须脉络
+        uint8_t glow = static_cast<uint8_t>(165.0f + 75.0f * (0.5f + 0.5f * std::sin(pulse * 3.5f)));
+        SDL_SetRenderDrawColor(renderer, 95, glow, 130, 240);
+        SDL_RenderLine(renderer, t_n.x, t_n.y, t_e.x, t_e.y);
+        SDL_RenderLine(renderer, t_e.x, t_e.y, t_s.x, t_s.y);
+        SDL_RenderLine(renderer, t_s.x, t_s.y, t_w.x, t_w.y);
+        SDL_RenderLine(renderer, t_w.x, t_w.y, t_n.x, t_n.y);
+        SDL_RenderLine(renderer, b_w.x, b_w.y, t_s.x, t_s.y);
+        SDL_RenderLine(renderer, b_s.x, b_s.y, t_e.x, t_e.y);
+        SDL_RenderLine(renderer, b_s.x, b_s.y, t_s.x, t_s.y);
+    }
+
     // 绘制 3D 实体战术角色立柱 Token (带地面投影与 3D 高度立体感)
     static void draw_iso_character_token(
         SDL_Renderer* renderer,
