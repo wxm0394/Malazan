@@ -122,7 +122,7 @@ public:
                     cr = 255; cg = 145; cb = 40;
                     if (reg.has<PositionComponent>(ent)) {
                         const auto& p = reg.get<PositionComponent>(ent);
-                        HazardSystem::check_and_detonate_gas(p.coord, p.elevation, reg, map, state, out_logs);
+                        HazardSystem::check_and_detonate_gas(p.coord, p.elevation, reg, map, state, out_logs, p.sector);
                     }
                 } else if (it->type == StatusEffectType::Poisoned) {
                     dot_dmg = std::max(6, it->potency);
@@ -284,7 +284,8 @@ public:
                             .pos = pt,
                             .elev = ElevationLevel::Street,
                             .concentration = 90.0f,
-                            .is_combustible = true
+                            .is_combustible = true,
+                            .sector = sector
                         });
                         out_logs.push_back("【煤气灯破裂】爆破震裂蓝火煤气路灯，高压易燃瓦斯涌出街面！");
                     }

@@ -3,6 +3,7 @@
 #include "Core/Types.hpp"
 #include "Core/WorldState.hpp"
 #include "Core/json.hpp"
+#include "Core/AssetPaths.hpp"
 #include "Components/Components.hpp"
 #include "Components/AIComponent.hpp"
 #include "Components/InventoryComponent.hpp"
@@ -75,7 +76,8 @@ public:
         const WorldManager* world = nullptr
     ) {
         try {
-            std::filesystem::path p(filepath);
+            std::string resolved_save = resolve_writable_path(filepath);
+            std::filesystem::path p(resolved_save);
             if (p.has_parent_path()) {
                 std::filesystem::create_directories(p.parent_path());
             }
@@ -177,7 +179,9 @@ public:
                         {"is_lit", bf.is_lit},
                         {"is_leaking", bf.is_leaking},
                         {"blast_yield", bf.blast_yield},
-                        {"blast_radius", bf.blast_radius}
+                        {"blast_radius", bf.blast_radius},
+                        {"sector", static_cast<uint8_t>(bf.sector)},
+                        {"elevation", static_cast<uint8_t>(bf.elevation)}
                     };
                 }
 
@@ -346,7 +350,8 @@ public:
                     {"y", g.pos.y},
                     {"elevation", static_cast<uint8_t>(g.elev)},
                     {"concentration", g.concentration},
-                    {"is_combustible", g.is_combustible}
+                    {"is_combustible", g.is_combustible},
+                    {"sector", static_cast<uint8_t>(g.sector)}
                 });
             }
             root["gas_clouds"] = gas_arr;
@@ -378,7 +383,8 @@ public:
                     {"damage", m.damage},
                     {"trigger_dist", m.trigger_dist},
                     {"placed_by", static_cast<uint8_t>(m.placed_by)},
-                    {"is_armed", m.is_armed}
+                    {"is_armed", m.is_armed},
+                    {"sector", static_cast<uint8_t>(m.sector)}
                 });
             }
             root["deployed_mines"] = mines_arr;
@@ -504,7 +510,7 @@ public:
                 {"total_sniper_shots", state.tactics.total_sniper_shots}
             };
 
-            std::ofstream out_file(filepath);
+            std::ofstream out_file(resolved_save);
             if (!out_file.is_open()) {
                 out_logs.push_back("[存档失败] 无法创建存档文件: " + filepath);
                 return false;
@@ -534,7 +540,9 @@ public:
         WorldManager* world = nullptr
     ) {
         try {
-            std::ifstream in_file(filepath);
+            std::string resolved_load = resolve_asset_path(filepath);
+            if (!std::filesystem::exists(resolved_load)) resolved_load = resolve_writable_path(filepath);
+            std::ifstream in_file(resolved_load);
             if (!in_file.is_open()) {
                 out_logs.push_back("[读档失败] 未找到存档文件: " + filepath);
                 return false;
@@ -654,7 +662,9 @@ public:
                             .is_lit = bf.value("is_lit", true),
                             .is_leaking = bf.value("is_leaking", false),
                             .blast_yield = bf.value("blast_yield", 65),
-                            .blast_radius = bf.value("blast_radius", 3)
+                            .blast_radius = bf.value("blast_radius", 3),
+                            .sector = static_cast<SectorId>(bf.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter))),
+                            .elevation = static_cast<ElevationLevel>(bf.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)))
                         });
                     }
 
@@ -854,7 +864,8 @@ public:
                         .pos = {g.value("x", 0), g.value("y", 0)},
                         .elev = static_cast<ElevationLevel>(g.value("elevation", static_cast<uint8_t>(ElevationLevel::Street))),
                         .concentration = g.value("concentration", 80.0f),
-                        .is_combustible = g.value("is_combustible", true)
+                        .is_combustible = g.value("is_combustible", true),
+                        .sector = static_cast<SectorId>(g.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
                     });
                 }
             }
@@ -894,7 +905,8 @@ public:
                         .damage = m.value("damage", 125),
                         .trigger_dist = m.value("trigger_dist", 1),
                         .placed_by = static_cast<Faction>(m.value("placed_by", static_cast<uint8_t>(Faction::Bridgeburners))),
-                        .is_armed = m.value("is_armed", true)
+                        .is_armed = m.value("is_armed", true),
+                        .sector = static_cast<SectorId>(m.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
                     });
                 }
             }

@@ -46,6 +46,7 @@ public:
         // 项目内置轻量开源中文字体优先（零宿主机字体依赖）
         candidates.push_back("assets/fonts/NotoSansSC-Malazan.otf");
         candidates.push_back("../assets/fonts/NotoSansSC-Malazan.otf");
+        candidates.push_back("malazan-engine/assets/fonts/NotoSansSC-Malazan.otf");
         candidates.push_back("assets/fonts/NotoSansCJK-Regular.ttc");
         candidates.push_back("assets/fonts/SourceHanSansSC-Regular.otf");
         candidates.push_back("assets/fonts/font.ttf");

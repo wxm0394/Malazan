@@ -314,24 +314,28 @@ public:
                 break;
 
             case SDLK_W: case SDLK_UP:
-                try_move_player(vp, kalam, reg, map, {0, -1});
-                vp.update_fov(reg, map, kalam);
-                action_took_turn = true;
+                if (try_move_player(vp, kalam, reg, map, {0, -1})) {
+                    vp.update_fov(reg, map, kalam);
+                    action_took_turn = true;
+                }
                 break;
             case SDLK_S: case SDLK_DOWN:
-                try_move_player(vp, kalam, reg, map, {0, 1});
-                vp.update_fov(reg, map, kalam);
-                action_took_turn = true;
+                if (try_move_player(vp, kalam, reg, map, {0, 1})) {
+                    vp.update_fov(reg, map, kalam);
+                    action_took_turn = true;
+                }
                 break;
             case SDLK_A: case SDLK_LEFT:
-                try_move_player(vp, kalam, reg, map, {-1, 0});
-                vp.update_fov(reg, map, kalam);
-                action_took_turn = true;
+                if (try_move_player(vp, kalam, reg, map, {-1, 0})) {
+                    vp.update_fov(reg, map, kalam);
+                    action_took_turn = true;
+                }
                 break;
             case SDLK_D: case SDLK_RIGHT:
-                try_move_player(vp, kalam, reg, map, {1, 0});
-                vp.update_fov(reg, map, kalam);
-                action_took_turn = true;
+                if (try_move_player(vp, kalam, reg, map, {1, 0})) {
+                    vp.update_fov(reg, map, kalam);
+                    action_took_turn = true;
+                }
                 break;
 
             case SDLK_1: {
@@ -347,7 +351,7 @@ public:
                 for (const auto& l : spell_logs) vp.add_log(l);
 
                 std::vector<std::string> haz_logs;
-                HazardSystem::check_and_detonate_gas(claw_pos.coord, claw_pos.elevation, reg, map, state, haz_logs);
+                HazardSystem::check_and_detonate_gas(claw_pos.coord, claw_pos.elevation, reg, map, state, haz_logs, claw_pos.sector);
                 for (const auto& hl : haz_logs) vp.add_log(hl);
 
                 action_took_turn = true;
@@ -355,16 +359,31 @@ public:
             }
 
             case SDLK_2: {
+                SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+                ElevationLevel cur_elev = reg.has<PositionComponent>(kalam) ? reg.get<PositionComponent>(kalam).elevation : ElevationLevel::Street;
+                Vec2i bomb_target{10, 6};
+                if (vp.selected_target != NULL_ENTITY && reg.has<PositionComponent>(vp.selected_target) &&
+                    reg.get<PositionComponent>(vp.selected_target).sector == cur_sec) {
+                    bomb_target = reg.get<PositionComponent>(vp.selected_target).coord;
+                } else if (claw != NULL_ENTITY && reg.has<PositionComponent>(claw) &&
+                           reg.has<ActorComponent>(claw) && reg.get<ActorComponent>(claw).is_alive &&
+                           reg.get<PositionComponent>(claw).sector == cur_sec) {
+                    bomb_target = reg.get<PositionComponent>(claw).coord;
+                } else if (reg.has<PositionComponent>(kalam)) {
+                    Vec2i kp = reg.get<PositionComponent>(kalam).coord;
+                    bomb_target = {std::clamp(kp.x + 2, 1, map.width() - 2), kp.y};
+                }
                 std::vector<std::string> b_logs;
                 state.audio.emit_sfx(SfxEvent::Explosion);
-                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Burner, {10, 6}, reg, map, false, &b_logs);
+                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Burner, bomb_target, reg, map, false, &b_logs);
                 for (const auto& l : b_logs) vp.add_log(l);
 
                 std::vector<std::string> haz_logs;
-                HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Street, reg, map, state, haz_logs);
-                HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Underground, reg, map, state, haz_logs);
-                TacticalCombatSystem::breach_cover_in_radius({10, 6}, ElevationLevel::Street, 1, 70, map, state,
-                    vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter, haz_logs);
+                ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground) ? ElevationLevel::Underground : ElevationLevel::Street;
+                HazardSystem::check_and_detonate_gas(bomb_target, blast_elev, reg, map, state, haz_logs, cur_sec);
+                if (blast_elev == ElevationLevel::Street) {
+                    TacticalCombatSystem::breach_cover_in_radius(bomb_target, ElevationLevel::Street, 1, 70, map, state, cur_sec, haz_logs);
+                }
                 for (const auto& hl : haz_logs) vp.add_log(hl);
 
                 action_took_turn = true;
@@ -768,7 +787,8 @@ public:
         DarujhistanMap& active_m = vp.world ? vp.world->active_map() : map;
 
         std::vector<std::string> ai_logs;
-        AISystem::update_ai_turns(reg, active_m, state, kalam, ai_logs);
+        AISystem::advance_energy_scheduled_turns(reg, active_m, state, kalam, ai_logs);
+        WarrenSystem::tick_stress_decay(reg, state, 14.0f);
         TacticalCombatSystem::tick_all_status_effects(reg, active_m, state, ai_logs);
         SkirmishSystem::advance_skirmishes(reg, state, ai_logs);
         SquadTacticsSystem::sync_squad_formation(reg, active_m, state);
@@ -797,30 +817,34 @@ public:
     }
 
 private:
-    static void try_move_player(ViewportState& vp, Entity ent, Registry& reg, DarujhistanMap& map, Vec2i delta) {
-        if (!reg.has<PositionComponent>(ent)) return;
+    static bool try_move_player(ViewportState& vp, Entity ent, Registry& reg, DarujhistanMap& map, Vec2i delta) {
+        if (!reg.has<PositionComponent>(ent)) return false;
         auto& pos = reg.get<PositionComponent>(ent);
         Vec2i target = pos.coord + delta;
-        if (!map.in_bounds(target)) return;
+        if (!map.in_bounds(target)) return false;
 
+        Vec2i old_coord = pos.coord;
         if (pos.elevation == ElevationLevel::Rooftop) {
             std::vector<std::string> leap_logs;
             RooftopTacticsSystem::attempt_rooftop_leap(ent, reg, map, target, &leap_logs);
             for (const auto& l : leap_logs) vp.add_log(l);
+            return pos.coord != old_coord;
         } else if (pos.elevation == ElevationLevel::Underground) {
             const auto& cell = map.get_cell(target, ElevationLevel::Underground);
             if (!cell.blocks_movement) {
                 pos.coord = target;
-            } else {
-                vp.add_log("前方是地下墓穴古老石壁，无法通行。");
+                return true;
             }
+            vp.add_log("前方是地下墓穴古老石壁，无法通行。");
+            return false;
         } else {
             const auto& cell = map.get_cell(target, ElevationLevel::Street);
             if (!cell.blocks_movement) {
                 pos.coord = target;
-            } else {
-                vp.add_log("前方是坚实建筑外墙，无法穿透。");
+                return true;
             }
+            vp.add_log("前方是坚实建筑外墙，无法穿透。");
+            return false;
         }
     }
 };

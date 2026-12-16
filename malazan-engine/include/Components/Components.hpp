@@ -70,6 +70,8 @@ struct BlueFireNodeComponent {
     bool is_leaking{false};     // 是否已遭击穿泄漏
     int32_t blast_yield{65};    // 殉爆造成的范围杀伤力
     int32_t blast_radius{3};    // 爆炸波及半径
+    SectorId sector{SectorId::PhoenixInnQuarter}; // 所属大世界区块（防止跨区殉爆）
+    ElevationLevel elevation{ElevationLevel::Street}; // 所属高度层
 };
 
 // 莫兰斯炼金弹药组件（破桥军特权装备）

@@ -9,6 +9,7 @@
 #include "Components/FactionReputationComponent.hpp"
 #include "Items/Item.hpp"
 #include "Core/json.hpp"
+#include "Core/AssetPaths.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -41,6 +42,7 @@ inline Faction parse_faction(const std::string& str) {
     if (str == "JaghutTyrantRaest") return Faction::JaghutTyrantRaest;
     if (str == "TlanImass") return Faction::TlanImass;
     if (str == "ChaosVoidDemons") return Faction::ChaosVoidDemons;
+    if (str == "ShadowThrone") return Faction::ShadowThrone;
     return Faction::NeutralCivilians;
 }
 
@@ -59,7 +61,8 @@ class DataLoader {
 public:
     static std::unordered_map<std::string, SpellDefinition> load_spells(const std::string& filepath) {
         std::unordered_map<std::string, SpellDefinition> result;
-        std::ifstream file(filepath);
+        std::string resolved = resolve_asset_path(filepath);
+        std::ifstream file(resolved);
         if (!file.is_open()) {
             std::cerr << "[DataLoader] 错误: 无法打开法术数据文件: " << filepath << "\n";
             return result;
@@ -101,7 +104,8 @@ public:
         Vec2i spawn_pos,
         ElevationLevel elev
     ) {
-        std::ifstream file(filepath);
+        std::string resolved = resolve_asset_path(filepath);
+        std::ifstream file(resolved);
         if (!file.is_open()) {
             std::cerr << "[DataLoader] 无法打开角色模板文件: " << filepath << "\n";
             return NULL_ENTITY;

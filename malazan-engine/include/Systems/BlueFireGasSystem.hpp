@@ -55,9 +55,13 @@ public:
         }
         log_msg("    * 剧烈冲击波震碎附近建筑拱顶，瓦砾崩塌至小巷中！");
 
-        // 2. 波及范围内的所有生物
+        // 2. 波及同区块同高度层（街面殉爆可波及屋顶，不穿透地下墓穴与其他区块）的所有生物
         for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
             if (!actor.is_alive) continue;
+            if (pos.sector != node.sector) continue;
+            bool elev_hit = (pos.elevation == node.elevation) ||
+                            (node.elevation == ElevationLevel::Street && pos.elevation == ElevationLevel::Rooftop);
+            if (!elev_hit) continue;
 
             int32_t dist = pos.coord.manhattan_dist(center);
             if (dist <= radius) {
@@ -125,10 +129,18 @@ public:
         log_msg("\n>>> [破桥军战术] " + actor.name + " 投掷 " + bomb_name + " 直击坐标 (" 
                 + std::to_string(target_coord.x) + ", " + std::to_string(target_coord.y) + ")!");
 
-        // 检查落点是否有蓝火煤气节点
+        SectorId throw_sector = SectorId::PhoenixInnQuarter;
+        ElevationLevel throw_elev = ElevationLevel::Street;
+        if (reg.has<PositionComponent>(thrower)) {
+            const auto& tp = reg.get<PositionComponent>(thrower);
+            throw_sector = tp.sector;
+            throw_elev = tp.elevation;
+        }
+
+        // 检查落点同区块是否有蓝火煤气节点
         bool detonated_gas = false;
         for (auto [node_ent, node_comp] : reg.view<BlueFireNodeComponent>()) {
-            if (node_comp.coord.manhattan_dist(target_coord) <= 2) {
+            if (node_comp.sector == throw_sector && node_comp.coord.manhattan_dist(target_coord) <= 2) {
                 log_msg("    * 炸药火舌触及了裸露的蓝火管线！");
                 detonate_gas_node(node_ent, reg, map, out_logs);
                 detonated_gas = true;
@@ -148,6 +160,8 @@ public:
                 }
             }
             for (auto [ent, pos, victim] : reg.view<PositionComponent, ActorComponent>()) {
+                if (pos.sector != throw_sector) continue;
+                if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 int32_t dist = pos.coord.manhattan_dist(target_coord);
                 if (dist <= 4 && victim.is_alive) {
                     int32_t c_dmg = 160 - dist * 25;
@@ -169,6 +183,8 @@ public:
         if (!detonated_gas) {
             log_msg("    * 莫兰斯炸药轰鸣炸裂，黑烟与炽烈破片扫荡四周！");
             for (auto [ent, pos, victim] : reg.view<PositionComponent, ActorComponent>()) {
+                if (pos.sector != throw_sector) continue;
+                if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 if (pos.coord.manhattan_dist(target_coord) <= 2 && victim.is_alive) {
                     victim.take_damage(45, DamageType::MoranthExplosive);
                     log_msg("      [" + victim.name + "] 被破片波及，受到 45 点伤害 (剩余 HP: " 

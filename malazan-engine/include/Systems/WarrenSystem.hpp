@@ -80,8 +80,39 @@ public:
             trigger_overdraw_backfire(caster, actor, channeler, state, out_logs);
         }
 
-        resolve_spell_impact(reg, spell_name, weave, target_coord, out_logs);
+        SectorId cast_sector = SectorId::PhoenixInnQuarter;
+        ElevationLevel cast_elev = ElevationLevel::Street;
+        if (reg.has<PositionComponent>(caster)) {
+            const auto& cpos = reg.get<PositionComponent>(caster);
+            cast_sector = cpos.sector;
+            cast_elev = cpos.elevation;
+        }
+        resolve_spell_impact(caster, actor.faction, cast_sector, cast_elev, reg, state, spell_name, weave, target_coord, out_logs);
         return true;
+    }
+
+    // 每回合施法压力自然衰减 + 阿扎斯地脉警觉度缓慢平复
+    static void tick_stress_decay(
+        Registry& reg,
+        WorldState& state,
+        float stress_decay = 14.0f,
+        std::vector<std::string>* out_logs = nullptr
+    ) {
+        for (auto [ent, channeler, actor] : reg.view<WarrenChannelerComponent, ActorComponent>()) {
+            (void)ent;
+            if (!actor.is_alive) continue;
+            if (channeler.current_stress > 0.0f) {
+                channeler.current_stress = std::max(0.0f, channeler.current_stress - stress_decay);
+                if (out_logs) {
+                    out_logs->push_back("【沃伦调息】" + actor.name + " 舒缓法门负荷，当前压力降至 " +
+                                        std::to_string(static_cast<int32_t>(channeler.current_stress)) + "/" +
+                                        std::to_string(static_cast<int32_t>(channeler.max_safe_stress)));
+                }
+            }
+        }
+        if (state.warren.azath_house_alertness > 0.0f) {
+            state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 1.5f);
+        }
     }
 
 private:
@@ -103,7 +134,7 @@ private:
 
         std::uniform_real_distribution<float> dist(0.0f, 1.0f);
 
-        if (dist(state.warren.rng) < (overflow * 0.03f)) {
+        if (dist(state.warren.rng) < (overflow * 0.03f * state.deck.active_card.backfire_mult)) {
             int32_t chaos_dmg = static_cast<int32_t>(overflow * 1.5f);
             log_msg("    [反噬灾难!] 现实空间被撕裂，混沌能量灼烧法师神经! "
                     + actor.name + " 承受 " + std::to_string(chaos_dmg) + " 点真实混沌伤害!");
@@ -115,7 +146,12 @@ private:
     }
 
     static void resolve_spell_impact(
+        Entity caster,
+        Faction caster_faction,
+        SectorId cast_sector,
+        ElevationLevel cast_elev,
         Registry& reg,
+        const WorldState& state,
         const std::string& spell_name,
         const std::vector<SpellWeaveNode>& weave,
         Vec2i target_coord,
@@ -128,10 +164,18 @@ private:
         };
 
         for (auto [target_ent, pos, target_actor] : reg.view<PositionComponent, ActorComponent>()) {
-            if (pos.coord == target_coord && target_actor.is_alive) {
+            if (target_ent == caster || !target_actor.is_alive) continue;
+            if (target_actor.faction == caster_faction) continue; // 避免法术误伤同阵营队友
+            if (pos.sector != cast_sector) continue;              // 严格区块隔离
+            // 地下层与地表隔离；屋顶可向街面倾泻法术，反之同层命中
+            bool elev_ok = (pos.elevation == cast_elev) ||
+                           (cast_elev == ElevationLevel::Rooftop && pos.elevation == ElevationLevel::Street);
+            if (!elev_ok) continue;
+
+            if (pos.coord == target_coord) {
                 int32_t total_dmg = 0;
                 for (const auto& node : weave) {
-                    total_dmg += static_cast<int32_t>(node.intensity * 1.2f);
+                    total_dmg += static_cast<int32_t>(node.intensity * 1.2f * state.deck.active_card.warren_power_mult);
                 }
 
                 log_msg("    => 命中目标 [" + target_actor.name + "] 于坐标 ("

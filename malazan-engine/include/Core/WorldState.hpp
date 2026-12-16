@@ -253,6 +253,7 @@ struct WarrenRift {
     int32_t danger_radius{2};
     bool demon_spawned{false};
     bool is_open{true};
+    SectorId sector{SectorId::PhoenixInnQuarter};
 };
 
 struct WarrenRiftState {
@@ -272,6 +273,7 @@ struct SapperMine {
     int32_t trigger_dist{1};
     Faction placed_by{Faction::Bridgeburners};
     bool is_armed{true};
+    SectorId sector{SectorId::PhoenixInnQuarter};
 };
 
 enum class SquadMemberSlot : uint8_t {
@@ -315,6 +317,7 @@ struct GasCloud {
     ElevationLevel elev{ElevationLevel::Underground};
     float concentration{80.0f};
     bool is_combustible{true};
+    SectorId sector{SectorId::PhoenixInnQuarter};
 };
 
 struct HazardState {
