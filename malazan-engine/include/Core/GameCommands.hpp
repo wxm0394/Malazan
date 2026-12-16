@@ -23,6 +23,8 @@
 #include "Story/StorylineSystem.hpp"
 #include "Story/SideQuestSystem.hpp"
 #include "Story/NarrativeSystem.hpp"
+#include "Story/DialogueSystem.hpp"
+#include "Systems/MoranthCraftingSystem.hpp"
 
 #include <algorithm>
 #include <string>
@@ -107,6 +109,28 @@ struct GameContext {
 class GameCommands {
 public:
     // 返回本次动作是否消耗了回合（或状态变更）
+    // 执行对话分支选择（统一通过 GameCommands 保持参数顺序与回合推进一致，便于无头测试覆盖）
+    static bool choose_dialogue(Entity npc, int choice_idx, GameContext& ctx) {
+        if (ctx.show_game_over_modal || npc == NULL_ENTITY) return false;
+        Entity ctrl = ctx.controlled();
+        std::vector<std::string> d_logs;
+        DialogueSystem::apply_dialogue_choice(npc, ctrl, choice_idx, ctx.reg, ctx.state, d_logs);
+        for (const auto& l : d_logs) ctx.add_log(l);
+        advance_turn(ctx);
+        return true;
+    }
+
+    // 按配方列表索引执行莫兰斯炼金合成（直接取 get_all_recipes()[idx].type，保证按键与菜单顺序严格一致）
+    static bool craft_recipe_index(size_t recipe_idx, GameContext& ctx) {
+        if (ctx.show_game_over_modal) return false;
+        const auto recipes = MoranthCraftingSystem::get_all_recipes();
+        if (recipe_idx >= recipes.size()) return false;
+        std::vector<std::string> c_logs;
+        bool ok = MoranthCraftingSystem::craft(ctx.kalam, recipes[recipe_idx].type, ctx.reg, c_logs);
+        for (const auto& l : c_logs) ctx.add_log(l);
+        return ok;
+    }
+
     static bool execute(GameAction action, GameContext& ctx) {
         if (action == GameAction::None) return false;
 

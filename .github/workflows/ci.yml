@@ -1,4 +1,4 @@
-name: Malazan C++20 Headless & Sanitizer CI
+name: Malazan C++20 Headless, GUI & Sanitizer CI
 
 on:
   push:
@@ -41,3 +41,38 @@ jobs:
         run: ctest --test-dir build-asan --output-on-failure
       - name: Run headless slice under ASan/UBSan
         run: ./build-asan/darujhistan_slice
+
+  gui-sdl3-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache SDL3 install prefix
+        id: cache-sdl3
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/sdl3
+          key: sdl3-release-3.2.10-${{ runner.os }}
+      - name: Build & install SDL3 (cached)
+        if: steps.cache-sdl3.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch release-3.2.10 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          cmake -S /tmp/SDL -B /tmp/SDL-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/.local/sdl3" \
+            -DSDL_TEST_LIBRARY=OFF \
+            -DSDL_TESTS=OFF \
+            -DSDL_EXAMPLES=OFF
+          cmake --build /tmp/SDL-build -j"$(nproc)"
+          cmake --install /tmp/SDL-build
+      - name: Configure CMake (Full GUI with SDL3 + -Werror)
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/../.local/sdl3/lib/pkgconfig
+        run: |
+          export PKG_CONFIG_PATH="$HOME/.local/sdl3/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cmake -S malazan-engine -B build-gui \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMALAZAN_HEADLESS_ONLY=OFF \
+            -DMALAZAN_BUILD_TESTS=OFF \
+            -DCMAKE_CXX_FLAGS="-Werror"
+      - name: Build GUI executable (compile-only verification)
+        run: cmake --build build-gui -j"$(nproc)"
