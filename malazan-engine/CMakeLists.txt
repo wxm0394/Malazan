@@ -62,6 +62,8 @@ if(MALAZAN_BUILD_TESTS)
     add_test(NAME story_and_saveload COMMAND malazan_tests -sf=*test_story_and_saveload.cpp)
     add_test(NAME e2e_playthrough COMMAND malazan_tests -sf=*test_e2e_playthrough.cpp)
     set_tests_properties(core_systems combat_and_world story_and_saveload e2e_playthrough
-        PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+            ENVIRONMENT "MALAZAN_SAVE_DIR=${CMAKE_CURRENT_BINARY_DIR}/test_saves"
     )
 endif()

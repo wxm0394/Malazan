@@ -8,6 +8,7 @@
 #include "Components/FactionReputationComponent.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "Core/DataLoader.hpp"
+#include "Core/GameBootstrap.hpp"
 #include "Systems/TurnSystem.hpp"
 #include "Systems/DeckOfDragonsSystem.hpp"
 #include "Systems/WarrenSystem.hpp"
@@ -94,69 +95,22 @@ int main(int argc, char* argv[]) {
     std::cout << "  * 已注册复合术式: 【" << spells["shadowfire_tempest"].name << "】\n";
     std::cout << "  * 已构建大世界三区块拓扑: " << world.active_sector().name() << " / 古墓 / 加德罗比丘陵\n";
 
-    // 部署达鲁基斯坦蓝火路灯
-    Entity gas_lamp = reg.create_entity();
-    reg.emplace<BlueFireNodeComponent>(gas_lamp, BlueFireNodeComponent{
-        .coord = {10, 6},
-        .gas_pressure = 100.0f,
-        .is_lit = true,
-        .is_leaking = true,
-        .blast_yield = 75,
-        .blast_radius = 3
-    });
-
-    // 部署地下墓穴高压易爆瓦斯气云 (HazardSystem)
-    HazardSystem::spawn_gas_leak(world_state, {10, 10}, ElevationLevel::Underground, 85.0f, SectorId::DarujhistanCatacombs);
-
-    // 3. 数据驱动实体生成
-    Entity kalam = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "kalam_mekhar", {6, 6}, ElevationLevel::Rooftop
-    );
-    Entity quick_ben = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "quick_ben", {5, 5}, ElevationLevel::Rooftop
-    );
-    world_state.squad.kalam_entity = kalam;
-    world_state.squad.quick_ben_entity = quick_ben;
-    Entity claw_agent = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "claw_assassin", {10, 6}, ElevationLevel::Street
-    );
-
-    // Phase 2 活化沙盒 NPC 生态入场
-    Entity kruppe = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "kruppe", {5, 5}, ElevationLevel::Street
-    );
-    Entity crokus = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "crokus", {7, 6}, ElevationLevel::Rooftop
-    );
-    Entity rake = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "anomander_rake", {14, 4}, ElevationLevel::Rooftop
-    );
-    Entity guard = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "city_watch_guard", {2, 4}, ElevationLevel::Street
-    );
-
-    // Phase 3 新增：地下墓穴远古守望者 泰兰·伊玛斯 白骨战将
-    Entity tlan_warrior = DataLoader::spawn_actor_from_json(
-        reg, "assets/data/actors.json", "tlan_imass_warrior", {10, 8}, ElevationLevel::Underground
-    );
-    if (reg.has<PositionComponent>(tlan_warrior)) {
-        reg.get<PositionComponent>(tlan_warrior).sector = SectorId::DarujhistanCatacombs;
-    }
-    if (!reg.has<InventoryComponent>(tlan_warrior)) {
-        reg.emplace<InventoryComponent>(tlan_warrior);
-    }
-    reg.get<InventoryComponent>(tlan_warrior).equip(ItemFactory::create_tlan_flint_sword());
+    // 2. 与端到端测试共用的唯一开局初始化入口 (GameBootstrap)
+    BootstrapEntities boot = GameBootstrap::new_game(reg, world, world_state);
+    Entity kalam = boot.kalam;
+    Entity quick_ben = boot.quick_ben;
+    Entity claw_agent = boot.claw_agent;
+    Entity kruppe = boot.kruppe;
+    Entity crokus = boot.crokus;
+    Entity rake = boot.rake;
+    Entity guard = boot.guard;
+    Entity tlan_warrior = boot.tlan_warrior;
 
     require(kalam != NULL_ENTITY && quick_ben != NULL_ENTITY && claw_agent != NULL_ENTITY, "核心角色实体生成失败");
     std::cout << "  * 破桥军小队、克鲁普、克罗库斯、城防守卫、雷克与地下墓穴【泰兰·伊玛斯】已全部就位。\n";
 
     if (reg.has<InventoryComponent>(kalam)) {
         auto& inv = reg.get<InventoryComponent>(kalam);
-        inv.backpack.push_back(ItemFactory::create_moranth_chitin_casing(6));
-        inv.backpack.push_back(ItemFactory::create_sulfur_crystal(6));
-        inv.backpack.push_back(ItemFactory::create_blue_fire_residue(6));
-        inv.backpack.push_back(ItemFactory::create_quick_alchemical_fuse(4));
-
         std::cout << "  * [装备验证] 卡拉姆主手已装备: 【"
                   << (inv.equipped_main_hand.has_value() ? inv.equipped_main_hand->name : "空") << "】\n";
         std::cout << "  * [军火配给] 卡拉姆已配发莫兰斯甲壳、高纯度硫磺晶体、蓝火残渣与速燃炼金引信。\n";

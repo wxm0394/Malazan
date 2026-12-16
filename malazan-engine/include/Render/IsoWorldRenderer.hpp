@@ -184,6 +184,9 @@ public:
                         bool is_collapsed = roof_cell.roof_collapsed;
                         IsometricRenderer::draw_iso_building_block(renderer, static_cast<float>(x), static_cast<float>(y),
                                                                   origin_x, origin_y, is_terrace, is_collapsed);
+                    } else if (street_cell.terrain == TileTerrain::AzathRootNode) {
+                        IsometricRenderer::draw_iso_azath_monolith(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                                   origin_x, origin_y, pulse);
                     }
 
                     for (auto [node_ent, node] : reg.view<BlueFireNodeComponent>()) {
