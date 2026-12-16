@@ -564,10 +564,11 @@ public:
                 for (const auto& tp : state.storyline.azath_sealed_tiles) {
                     if (prev_az_map.in_bounds(tp)) {
                         auto& street = prev_az_map.get_cell(tp, ElevationLevel::Street);
-                        if (street.original_street_terrain != TileTerrain::BuildingWall) {
+                        if (street.terrain == TileTerrain::AzathRootNode) {
                             street.terrain = street.original_street_terrain;
-                            street.blocks_movement = false;
-                            street.blocks_sight = false;
+                            bool orig_wall = (street.original_street_terrain == TileTerrain::BuildingWall);
+                            street.blocks_movement = orig_wall;
+                            street.blocks_sight = orig_wall;
                         }
                     }
                 }
@@ -595,7 +596,7 @@ public:
                         state.storyline.azath_sealed_tiles.push_back(tp);
                         if (az_map.in_bounds(tp)) {
                             auto& street = az_map.get_cell(tp, ElevationLevel::Street);
-                            street.terrain = TileTerrain::BuildingWall;
+                            street.terrain = TileTerrain::AzathRootNode;
                             street.blocks_movement = true;
                             street.blocks_sight = true;
                         }
