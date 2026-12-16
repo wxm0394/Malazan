@@ -8,6 +8,7 @@
 #include "Components/StatusEffectComponent.hpp"
 #include "Components/FactionReputationComponent.hpp"
 #include "Systems/InteractionSystem.hpp"
+#include "Systems/SquadTacticsSystem.hpp"
 #include "Story/StorylineSystem.hpp"
 #include "Story/SideQuestSystem.hpp"
 #include "Story/NarrativeSystem.hpp"
@@ -179,7 +180,7 @@ public:
         if (state.squad.fiddler_entity != NULL_ENTITY) {
             draw_actor_stat(state.squad.fiddler_entity, f_lbl, {255, 185, 80, 255});
         }
-        std::string syn_str = "[Y] 切人 | [K] 合击: " + std::to_string(state.squad.combo_gauge) + "/100 | [H] 警戒: " + std::to_string(state.tactics.active_overwatches.size());
+        std::string syn_str = "[Y] 切人 | [K] 合击:" + std::to_string(state.squad.combo_gauge) + " | [H] 警戒:" + std::to_string(state.tactics.active_overwatches.size()) + " | [T] " + SquadTacticsSystem::formation_to_name(state.squad.formation) + " | [L] 狙击";
         FontRenderer::draw_text(renderer, syn_str, hud_x, y, 1.35f, {255, 220, 100, 255});
         y += 18.0f;
         draw_actor_stat(claw, "[C] IMPERIAL CLAW", {255, 100, 100, 255});

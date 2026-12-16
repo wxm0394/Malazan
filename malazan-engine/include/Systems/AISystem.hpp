@@ -441,7 +441,7 @@ private:
         auto& atk_comp = reg.get<AIComponent>(attacker);
         auto& vic_actor = reg.get<ActorComponent>(target);
 
-        TacticalModifiers mod = TacticalCombatSystem::evaluate_tactical_modifiers(attacker, target, reg, map, false);
+        TacticalModifiers mod = TacticalCombatSystem::evaluate_tactical_modifiers(attacker, target, reg, map, false, &state);
         int32_t dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(atk_comp.attack_power) * mod.damage_multiplier)));
 
         float intensity = 0.0f;
