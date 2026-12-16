@@ -53,7 +53,9 @@ public:
             float cx = static_cast<float>(origin.x) + 0.5f;
             float cy = static_cast<float>(origin.y) + 0.5f;
 
-            int32_t rooftop_penetration_used = 0;
+            bool left_origin_roof = false;
+            bool in_other_building = false;
+            int32_t buildings_crossed = 0;
             for (int r = 1; r <= actual_radius; ++r) {
                 cx += cos_a;
                 cy += sin_a;
@@ -67,18 +69,36 @@ public:
                 size_t idx = static_cast<size_t>(gy * w + gx);
                 out_fog_grid[idx] = VisibilityState::Visible;
 
-                // 按角色实际所在高度层检测遮挡（地下层检测 CatacombWall，地表检测 BuildingWall）
-                ElevationLevel sample_elev = (elevation == ElevationLevel::Underground)
-                    ? ElevationLevel::Underground : ElevationLevel::Street;
-                const auto& cell = map.get_cell(cur, sample_elev);
-                if (cell.blocks_sight) {
-                    if (elevation == ElevationLevel::Rooftop) {
-                        rooftop_penetration_used++;
-                        // 屋顶允许向墙后延伸看穿 1 格，随后阻断（防止无限透视全图）
-                        if (rooftop_penetration_used >= 2) {
-                            break;
+                if (elevation == ElevationLevel::Rooftop) {
+                    // 屋顶视角先检查屋顶层遮挡；脚下本栋建筑不阻断视野，离开本栋屋顶后最多越过 1 栋街面建筑
+                    const auto& roof_cell = map.get_cell(cur, ElevationLevel::Rooftop);
+                    if (roof_cell.blocks_sight) break;
+
+                    bool on_roof = (roof_cell.terrain != TileTerrain::EmptyAir);
+                    if (!left_origin_roof) {
+                        if (!on_roof) {
+                            left_origin_roof = true;
                         }
                     } else {
+                        const auto& street_cell = map.get_cell(cur, ElevationLevel::Street);
+                        if (street_cell.blocks_sight) {
+                            if (!in_other_building) {
+                                in_other_building = true;
+                                buildings_crossed++;
+                            }
+                            if (buildings_crossed >= 2) {
+                                break;
+                            }
+                        } else {
+                            in_other_building = false;
+                        }
+                    }
+                } else {
+                    // 地下层检测 CatacombWall，街面层检测 BuildingWall
+                    ElevationLevel sample_elev = (elevation == ElevationLevel::Underground)
+                        ? ElevationLevel::Underground : ElevationLevel::Street;
+                    const auto& cell = map.get_cell(cur, sample_elev);
+                    if (cell.blocks_sight) {
                         break;
                     }
                 }

@@ -399,7 +399,7 @@ public:
             fact.is_alive = true;
             reg.emplace<ActorComponent>(fid, std::move(fact));
 
-            reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 115});
+            reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 1150});
 
             InventoryComponent finv;
             finv.equip(ItemFactory::create_bridgeburner_blade());
@@ -645,7 +645,7 @@ public:
                 handle_kill_rewards(fiddler, te);
             }
 
-            HazardSystem::check_and_detonate_gas(tpos.coord, tpos.elevation, reg, map, state, out_logs);
+            HazardSystem::check_and_detonate_gas(tpos.coord, tpos.elevation, reg, map, state, out_logs, tpos.sector);
             if (tpos.elevation == ElevationLevel::Rooftop) {
                 map.collapse_rooftop(tpos.coord);
             }

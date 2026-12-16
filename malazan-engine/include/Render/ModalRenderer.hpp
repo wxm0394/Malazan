@@ -372,6 +372,23 @@ public:
         vp.ui_buttons.push_back(UiHitBox{ex, ey - 2.0f, 260.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
         vp.ui_buttons.push_back(UiHitBox{ex + 280.0f, ey - 2.0f, 220.0f, 24.0f, static_cast<uint32_t>(SDLK_J), 0});
     }
+    static void render_game_over_modal(SDL_Renderer* renderer, ViewportState& vp) {
+        SDL_FRect box{220.0f, 210.0f, 520.0f, 240.0f};
+        SDL_SetRenderDrawColor(renderer, 28, 10, 14, 252);
+        SDL_RenderFillRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, 255, 65, 65, 255);
+        SDL_RenderRect(renderer, &box);
+
+        float gx = 250.0f;
+        float gy = 240.0f;
+        FontRenderer::draw_text(renderer, "=== 破桥军阵亡 · 任务失败 (GAME OVER) ===", gx, gy, 1.6f, {255, 80, 80, 255});
+        gy += 46.0f;
+        FontRenderer::draw_text(renderer, "卡拉姆在达鲁基斯坦的夜色中倒下，蓝火之城陷入未知的命运。", gx, gy, 1.2f, {235, 235, 240, 255});
+        gy += 68.0f;
+        FontRenderer::draw_text(renderer, "[F9] 读取快速存档   |   [ESC] 关闭弹窗", gx, gy, 1.3f, {255, 215, 0, 255});
+        vp.ui_buttons.push_back(UiHitBox{gx, gy - 2.0f, 190.0f, 24.0f, static_cast<uint32_t>(SDLK_F9), 0});
+        vp.ui_buttons.push_back(UiHitBox{gx + 220.0f, gy - 2.0f, 170.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
+    }
 };
 
 } // namespace Malazan

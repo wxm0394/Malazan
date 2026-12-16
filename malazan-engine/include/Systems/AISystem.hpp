@@ -48,6 +48,16 @@ public:
         const auto& p_pos = reg.get<PositionComponent>(player_ent);
         p_energy.consume(player_action_cost);
 
+        // 预先收集一次本区块活跃 AI 实体，避免每次 AI 行动都 O(n^2) 全表重建
+        std::vector<Entity> sector_ai_entities;
+        for (auto [e_it, aic_it, act_it, pos_it, en_it] :
+             reg.view<AIComponent, ActorComponent, PositionComponent, TurnEnergyComponent>()) {
+            (void)aic_it; (void)en_it;
+            if (act_it.is_alive && act_it.faction != p_actor.faction && pos_it.sector == p_pos.sector) {
+                sector_ai_entities.push_back(e_it);
+            }
+        }
+
         int32_t ai_actions_taken = 0;
         constexpr int32_t MAX_AI_ACTIONS_PER_TURN = 64;
         for (int32_t guard = 0; guard < MAX_AI_ACTIONS_PER_TURN; ++guard) {
@@ -69,7 +79,7 @@ public:
                 reg.get<TurnEnergyComponent>(ready).consume(1000);
                 continue;
             }
-            execute_single_ai_turn(ready, player_ent, reg, map, state, out_logs);
+            execute_single_ai_turn(ready, player_ent, sector_ai_entities, reg, map, state, out_logs);
             ai_actions_taken++;
         }
         return ai_actions_taken;
@@ -103,7 +113,7 @@ public:
         }
 
         for (Entity ai_ent : ai_entities) {
-            execute_single_ai_turn(ai_ent, player_ent, reg, map, state, out_logs);
+            execute_single_ai_turn(ai_ent, player_ent, ai_entities, reg, map, state, out_logs);
         }
     }
 
@@ -111,6 +121,7 @@ private:
     static void execute_single_ai_turn(
         Entity ai_ent,
         Entity player_ent,
+        const std::vector<Entity>& ai_entities,
         Registry& reg,
         DarujhistanMap& map,
         WorldState& state,
@@ -127,14 +138,6 @@ private:
             auto& st = reg.get<StealthComponent>(player_ent);
             player_stealthed = st.in_stealth;
             player_stealth_val = st.stealth_power * state.deck.active_card.stealth_mult;
-        }
-        std::vector<Entity> ai_entities;
-        for (auto [e_it, aic_it, act_it, pos_it, en_it] :
-             reg.view<AIComponent, ActorComponent, PositionComponent, TurnEnergyComponent>()) {
-            (void)aic_it; (void)en_it;
-            if (act_it.is_alive && act_it.faction != player_actor.faction && pos_it.sector == player_pos.sector) {
-                ai_entities.push_back(e_it);
-            }
         }
             if (!reg.has<AIComponent>(ai_ent) || !reg.has<ActorComponent>(ai_ent) ||
                 !reg.has<PositionComponent>(ai_ent) || !reg.has<TurnEnergyComponent>(ai_ent)) {
@@ -338,7 +341,7 @@ private:
                 out_logs.push_back("=================================================================");
                 if (!tyrant.phase3_rift_opened) {
                     tyrant.phase3_rift_opened = true;
-                    WarrenRiftSystem::open_rift(boss_pos.coord, boss_pos.elevation, RiftType::ChaosDistortion, state, out_logs);
+                    WarrenRiftSystem::open_rift(boss_pos.coord, boss_pos.elevation, RiftType::ChaosDistortion, state, out_logs, boss_pos.sector);
                 }
             }
         }
@@ -519,7 +522,7 @@ private:
 
         float intensity = 0.0f;
         auto& target_pos = reg.get<PositionComponent>(target);
-        if (OtataralSystem::is_suppressed_at(target_pos.coord, target_pos.elevation, reg, &intensity)) {
+        if (OtataralSystem::is_suppressed_at(target_pos.coord, target_pos.elevation, reg, &intensity, atk_actor.faction, target_pos.sector)) {
             dmg = static_cast<int32_t>(dmg * (1.0f - 0.4f * intensity));
             out_logs.push_back("【奥塔拉尔压制!】目标的生锈死域弱化了 [" + atk_actor.name + "] 的暗影淬毒效果!");
         }

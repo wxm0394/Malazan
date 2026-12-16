@@ -50,7 +50,23 @@ public:
     ) {
         bool action_took_turn = false;
 
-        // 0. 若处于终章结局弹窗或群像编年史弹窗中
+        // 0. 若玩家已阵亡，仅允许 [F9] 读档或 [ESC] 关闭阵亡弹窗
+        if (vp.show_game_over_modal) {
+            if (key == SDLK_F9) {
+                std::vector<std::string> l_logs;
+                if (SaveLoadSystem::load_game("assets/saves/quick_save.json", reg, map, state, kalam, l_logs, vp.world)) {
+                    vp.show_game_over_modal = false;
+                    vp.view_elevation = reg.get<PositionComponent>(kalam).elevation;
+                    vp.update_fov(reg, vp.world ? vp.world->active_map() : map, kalam);
+                }
+                for (const auto& l : l_logs) vp.add_log(l);
+            } else if (key == SDLK_ESCAPE) {
+                vp.show_game_over_modal = false;
+            }
+            return;
+        }
+
+        // 0b. 若处于终章结局弹窗或群像编年史弹窗中
         if (vp.show_epilogue_modal) {
             if (key == SDLK_ESCAPE || key == SDLK_SPACE || key == SDLK_J) {
                 vp.show_epilogue_modal = false;
@@ -281,21 +297,22 @@ public:
                 if (kalam_act.hp < kalam_act.max_hp * 0.5f) {
                     SquadTacticsSystem::trigger_meanas_veil(quick_ben, kalam, reg, state, sq_logs);
                 } else {
+                    SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
                     Entity target_enemy = NULL_ENTITY;
                     for (auto [e, pos, a] : reg.view<PositionComponent, ActorComponent>()) {
-                        (void)pos;
-                        if (a.is_alive && (a.faction == Faction::ImperialClaw ||
-                                           a.faction == Faction::ChaosVoidDemons ||
-                                           a.faction == Faction::JaghutTyrantRaest)) {
+                        if (a.is_alive && pos.sector == cur_sec &&
+                            (a.faction == Faction::ImperialClaw ||
+                             a.faction == Faction::ChaosVoidDemons ||
+                             a.faction == Faction::JaghutTyrantRaest)) {
                             target_enemy = e;
                             break;
                         }
                     }
                     if (target_enemy != NULL_ENTITY) {
-                        auto enemy_coord = reg.get<PositionComponent>(target_enemy).coord;
-                        SquadTacticsSystem::trigger_covering_fire(quick_ben, kalam, enemy_coord, reg, state, sq_logs);
+                        auto enemy_pos = reg.get<PositionComponent>(target_enemy);
+                        SquadTacticsSystem::trigger_covering_fire(quick_ben, kalam, enemy_pos.coord, reg, state, sq_logs);
                         std::vector<std::string> haz_logs;
-                        HazardSystem::check_and_detonate_gas(enemy_coord, ElevationLevel::Street, reg, map, state, haz_logs);
+                        HazardSystem::check_and_detonate_gas(enemy_pos.coord, enemy_pos.elevation, reg, map, state, haz_logs, enemy_pos.sector);
                         for (const auto& hl : haz_logs) vp.add_log(hl);
                     } else {
                         SquadTacticsSystem::trigger_meanas_veil(quick_ben, kalam, reg, state, sq_logs);
@@ -313,30 +330,38 @@ public:
                     : "[装备行囊] 已关闭装备界面");
                 break;
 
-            case SDLK_W: case SDLK_UP:
-                if (try_move_player(vp, kalam, reg, map, {0, -1})) {
-                    vp.update_fov(reg, map, kalam);
+            case SDLK_W: case SDLK_UP: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (try_move_player(vp, controlled, reg, map, {0, -1})) {
+                    vp.update_fov(reg, map, controlled);
                     action_took_turn = true;
                 }
                 break;
-            case SDLK_S: case SDLK_DOWN:
-                if (try_move_player(vp, kalam, reg, map, {0, 1})) {
-                    vp.update_fov(reg, map, kalam);
+            }
+            case SDLK_S: case SDLK_DOWN: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (try_move_player(vp, controlled, reg, map, {0, 1})) {
+                    vp.update_fov(reg, map, controlled);
                     action_took_turn = true;
                 }
                 break;
-            case SDLK_A: case SDLK_LEFT:
-                if (try_move_player(vp, kalam, reg, map, {-1, 0})) {
-                    vp.update_fov(reg, map, kalam);
+            }
+            case SDLK_A: case SDLK_LEFT: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (try_move_player(vp, controlled, reg, map, {-1, 0})) {
+                    vp.update_fov(reg, map, controlled);
                     action_took_turn = true;
                 }
                 break;
-            case SDLK_D: case SDLK_RIGHT:
-                if (try_move_player(vp, kalam, reg, map, {1, 0})) {
-                    vp.update_fov(reg, map, kalam);
+            }
+            case SDLK_D: case SDLK_RIGHT: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (try_move_player(vp, controlled, reg, map, {1, 0})) {
+                    vp.update_fov(reg, map, controlled);
                     action_took_turn = true;
                 }
                 break;
+            }
 
             case SDLK_1: {
                 if (claw == NULL_ENTITY || !reg.has<PositionComponent>(claw)) break;
@@ -375,7 +400,7 @@ public:
                 }
                 std::vector<std::string> b_logs;
                 state.audio.emit_sfx(SfxEvent::Explosion);
-                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Burner, bomb_target, reg, map, false, &b_logs);
+                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Burner, bomb_target, reg, map, false, &b_logs, state.deck.active_card.moranth_blast_mult);
                 for (const auto& l : b_logs) vp.add_log(l);
 
                 std::vector<std::string> haz_logs;
@@ -422,7 +447,7 @@ public:
 
             case SDLK_5: {
                 std::vector<std::string> story_logs;
-                StorylineSystem::trigger_azath_sealing(reg, map, state, story_logs);
+                StorylineSystem::trigger_azath_sealing(reg, map, state, story_logs, kalam, vp.world);
                 for (const auto& l : story_logs) vp.add_log(l);
                 action_took_turn = true;
                 break;
@@ -456,20 +481,27 @@ public:
             }
 
             case SDLK_7: {
+                SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+                ElevationLevel cur_elev = reg.has<PositionComponent>(kalam) ? reg.get<PositionComponent>(kalam).elevation : ElevationLevel::Street;
                 Vec2i blast_target = {10, 6};
                 Entity boss = state.storyline.boss_raest_entity;
-                if (boss != NULL_ENTITY && reg.has<PositionComponent>(boss)) {
+                if (boss != NULL_ENTITY && reg.has<PositionComponent>(boss) &&
+                    reg.get<PositionComponent>(boss).sector == cur_sec) {
                     blast_target = reg.get<PositionComponent>(boss).coord;
+                } else if (vp.selected_target != NULL_ENTITY && reg.has<PositionComponent>(vp.selected_target) &&
+                           reg.get<PositionComponent>(vp.selected_target).sector == cur_sec) {
+                    blast_target = reg.get<PositionComponent>(vp.selected_target).coord;
                 }
                 std::vector<std::string> cusser_logs;
-                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Sharper, blast_target, reg, map, true, &cusser_logs);
+                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Sharper, blast_target, reg, map, true, &cusser_logs, state.deck.active_card.moranth_blast_mult);
                 for (const auto& l : cusser_logs) vp.add_log(l);
 
                 std::vector<std::string> haz_logs;
-                HazardSystem::check_and_detonate_gas(blast_target, ElevationLevel::Street, reg, map, state, haz_logs);
-                HazardSystem::check_and_detonate_gas(blast_target, ElevationLevel::Underground, reg, map, state, haz_logs);
-                TacticalCombatSystem::breach_cover_in_radius(blast_target, ElevationLevel::Street, 1, 80, map, state,
-                    vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter, haz_logs);
+                ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground) ? ElevationLevel::Underground : ElevationLevel::Street;
+                HazardSystem::check_and_detonate_gas(blast_target, blast_elev, reg, map, state, haz_logs, cur_sec);
+                if (blast_elev == ElevationLevel::Street) {
+                    TacticalCombatSystem::breach_cover_in_radius(blast_target, ElevationLevel::Street, 1, 80, map, state, cur_sec, haz_logs);
+                }
                 for (const auto& hl : haz_logs) vp.add_log(hl);
 
                 action_took_turn = true;
@@ -496,6 +528,11 @@ public:
                 std::vector<std::string> sq_logs;
                 SquadTacticsSystem::ensure_bridgeburners_squad(reg, state, kalam, quick_ben, &sq_logs);
                 SquadTacticsSystem::cycle_active_member(reg, state, sq_logs);
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (controlled != NULL_ENTITY && reg.has<PositionComponent>(controlled)) {
+                    vp.view_elevation = reg.get<PositionComponent>(controlled).elevation;
+                    vp.update_fov(reg, map, controlled);
+                }
                 for (const auto& sl : sq_logs) vp.add_log(sl);
                 break;
             }
@@ -587,8 +624,7 @@ public:
                 break;
 
             case SDLK_SPACE:
-                state.turn.global_tick_count++;
-                vp.add_log("时间片推移... (Tick +" + std::to_string(state.turn.global_tick_count) + ")");
+                vp.add_log("时间片推移... (当前 Tick: " + std::to_string(state.turn.global_tick_count + 1) + ")");
                 action_took_turn = true;
                 break;
 
@@ -637,7 +673,7 @@ public:
         }
 
         // 若当前存在模态弹窗，点击弹窗外区域不再穿透到世界地图
-        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.show_chronicle_modal || vp.show_epilogue_modal || vp.active_dialogue_npc != NULL_ENTITY) {
+        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.show_chronicle_modal || vp.show_epilogue_modal || vp.show_game_over_modal || vp.active_dialogue_npc != NULL_ENTITY) {
             return;
         }
 
@@ -702,17 +738,18 @@ public:
         Entity& quick_ben,
         Entity& claw
     ) {
-        if (kalam == NULL_ENTITY || !reg.has<PositionComponent>(kalam) || !reg.has<ActorComponent>(kalam)) {
+        Entity controlled = active_controlled_actor(state, reg, kalam);
+        if (controlled == NULL_ENTITY || !reg.has<PositionComponent>(controlled) || !reg.has<ActorComponent>(controlled)) {
             return;
         }
-        auto& k_pos = reg.get<PositionComponent>(kalam);
-        auto& k_act = reg.get<ActorComponent>(kalam);
+        auto& k_pos = reg.get<PositionComponent>(controlled);
+        auto& k_act = reg.get<ActorComponent>(controlled);
         SectorId cur_sec = vp.world ? vp.world->active_sector_id() : k_pos.sector;
 
         // 检查点击格上是否存在存活角色
         Entity clicked_ent = NULL_ENTITY;
         for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
-            if (!act.is_alive || ent == kalam || pos.sector != cur_sec) continue;
+            if (!act.is_alive || ent == controlled || pos.sector != cur_sec) continue;
             if (pos.coord == tile) {
                 clicked_ent = ent;
                 break;
@@ -725,19 +762,16 @@ public:
             auto& target_pos = reg.get<PositionComponent>(clicked_ent);
             int32_t dist = k_pos.coord.manhattan_dist(target_pos.coord);
 
-            bool is_hostile = (target_act.faction == Faction::ImperialClaw ||
-                               target_act.faction == Faction::JaghutTyrantRaest ||
-                               target_act.faction == Faction::TlanImass ||
-                               target_act.faction == Faction::ChaosVoidDemons);
+            bool is_hostile = FactionSystem::are_factions_hostile(k_act.faction, target_act.faction);
 
             if (is_hostile) {
                 if (dist <= 2) {
                     std::vector<std::string> atk_logs;
                     TacticalCombatSystem::execute_tactical_attack(
-                        kalam, clicked_ent, 38, DamageType::PhysicalSlash,
+                        controlled, clicked_ent, 38, DamageType::PhysicalSlash,
                         reg, map, state, atk_logs, StatusEffectType::Bleeding, 2, 8);
-                    if (reg.has<StealthComponent>(kalam) && reg.get<StealthComponent>(kalam).in_stealth) {
-                        reg.get<StealthComponent>(kalam).in_stealth = false;
+                    if (reg.has<StealthComponent>(controlled) && reg.get<StealthComponent>(controlled).in_stealth) {
+                        reg.get<StealthComponent>(controlled).in_stealth = false;
                     }
                     ScreenEffects::add_trauma(state.screen_fx, 0.35f);
                     state.audio.emit_sfx(SfxEvent::SwordSlash);
@@ -763,7 +797,7 @@ public:
             k_pos.elevation = path[1].elev;
             vp.view_elevation = k_pos.elevation;
             vp.active_mouse_path.assign(path.begin() + 1, path.end());
-            vp.update_fov(reg, map, kalam);
+            vp.update_fov(reg, map, controlled);
             state.audio.emit_sfx(SfxEvent::Footstep);
             vp.add_log("【鼠标寻路】卡拉姆移动至 (" + std::to_string(k_pos.coord.x) + "," +
                        std::to_string(k_pos.coord.y) + ")，剩余 " +
@@ -814,9 +848,28 @@ public:
         std::vector<std::string> skirm_logs;
         SquadTacticsSystem::update_cross_faction_skirmishes(reg, active_m, skirm_logs);
         for (const auto& skl : skirm_logs) vp.add_log(skl);
+
+        // B4: 玩家阵亡判定与结束弹窗触发
+        if (kalam != NULL_ENTITY && reg.has<ActorComponent>(kalam) && !reg.get<ActorComponent>(kalam).is_alive) {
+            if (!vp.show_game_over_modal) {
+                vp.show_game_over_modal = true;
+                state.audio.emit_sfx(SfxEvent::BossRoar);
+                vp.add_log("=================================================");
+                vp.add_log("【任务失败】卡拉姆已阵亡！按 [F9] 读取快速存档，或按 [ESC] 关闭弹窗。");
+                vp.add_log("=================================================");
+            }
+        }
     }
 
 private:
+    static Entity active_controlled_actor(const WorldState& state, Registry& reg, Entity fallback_kalam) {
+        Entity active = SquadTacticsSystem::get_active_member(state, reg);
+        if (active != NULL_ENTITY && reg.has<ActorComponent>(active) && reg.get<ActorComponent>(active).is_alive &&
+            reg.has<PositionComponent>(active)) {
+            return active;
+        }
+        return fallback_kalam;
+    }
     static bool try_move_player(ViewportState& vp, Entity ent, Registry& reg, DarujhistanMap& map, Vec2i delta) {
         if (!reg.has<PositionComponent>(ent)) return false;
         auto& pos = reg.get<PositionComponent>(ent);

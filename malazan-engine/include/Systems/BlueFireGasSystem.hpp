@@ -5,6 +5,7 @@
 #include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
 #include <iostream>
+#include <cmath>
 #include <vector>
 #include <string>
 
@@ -17,7 +18,8 @@ public:
         Entity node_ent,
         Registry& reg,
         DarujhistanMap& map,
-        std::vector<std::string>* out_logs = nullptr
+        std::vector<std::string>* out_logs = nullptr,
+        float blast_mult = 1.0f
     ) {
         if (!reg.has<BlueFireNodeComponent>(node_ent)) return;
 
@@ -34,7 +36,7 @@ public:
 
         Vec2i center = node.coord;
         int32_t radius = node.blast_radius;
-        int32_t blast_dmg = node.blast_yield;
+        int32_t blast_dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(node.blast_yield) * blast_mult)));
 
         // 管道泄压失效
         node.gas_pressure = 0.0f;
@@ -84,7 +86,8 @@ public:
         Registry& reg,
         DarujhistanMap& map,
         bool is_cusser = false,
-        std::vector<std::string>* out_logs = nullptr
+        std::vector<std::string>* out_logs = nullptr,
+        float blast_mult = 1.0f
     ) {
         if (!reg.has<ActorComponent>(thrower)) return false;
 
@@ -142,7 +145,7 @@ public:
         for (auto [node_ent, node_comp] : reg.view<BlueFireNodeComponent>()) {
             if (node_comp.sector == throw_sector && node_comp.coord.manhattan_dist(target_coord) <= 2) {
                 log_msg("    * 炸药火舌触及了裸露的蓝火管线！");
-                detonate_gas_node(node_ent, reg, map, out_logs);
+                detonate_gas_node(node_ent, reg, map, out_logs, blast_mult);
                 detonated_gas = true;
                 break;
             }
@@ -164,7 +167,7 @@ public:
                 if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 int32_t dist = pos.coord.manhattan_dist(target_coord);
                 if (dist <= 4 && victim.is_alive) {
-                    int32_t c_dmg = 160 - dist * 25;
+                    int32_t c_dmg = static_cast<int32_t>(std::round(static_cast<float>(160 - dist * 25) * blast_mult));
                     if (c_dmg > 0) {
                         // 暴君雷斯特破盾
                         if (reg.has<JaghutTyrantComponent>(ent)) {
@@ -186,8 +189,9 @@ public:
                 if (pos.sector != throw_sector) continue;
                 if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 if (pos.coord.manhattan_dist(target_coord) <= 2 && victim.is_alive) {
-                    victim.take_damage(45, DamageType::MoranthExplosive);
-                    log_msg("      [" + victim.name + "] 被破片波及，受到 45 点伤害 (剩余 HP: " 
+                    int32_t frag_dmg = std::max(1, static_cast<int32_t>(std::round(45.0f * blast_mult)));
+                    victim.take_damage(frag_dmg, DamageType::MoranthExplosive);
+                    log_msg("      [" + victim.name + "] 被破片波及，受到 " + std::to_string(frag_dmg) + " 点伤害 (剩余 HP: "
                             + std::to_string(victim.hp) + ")");
                 }
             }
