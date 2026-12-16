@@ -12,6 +12,7 @@
 #include "Render/ScreenEffects.hpp"
 #include "Render/ViewportState.hpp"
 #include "Render/VfxRenderer.hpp"
+#include "Render/TacticalOverlayRenderer.hpp"
 #include "Render/IsoPicking.hpp"
 
 #include <algorithm>
@@ -113,6 +114,8 @@ public:
 
                     if (street_cell.terrain == TileTerrain::NarrowAlley) {
                         street_col = {0.18f, 0.14f, 0.12f, 1.0f};
+                    } else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) {
+                        street_col = {0.24f, 0.19f, 0.16f, 1.0f};
                     }
 
                     if (v_state == VisibilityState::Explored) {
@@ -126,7 +129,15 @@ public:
 
                     if (street_cell.terrain == TileTerrain::SewerGrateStairs) {
                         IsometricRenderer::draw_iso_sewer_grate(renderer, static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                    } else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) {
+                        TacticalOverlayRenderer::render_rubble_tile(renderer, x, y, origin_x, origin_y, pulse);
                     }
+                }
+            }
+            for (const auto& cloud : state.hazards.active_gas_clouds) {
+                if (cloud.elev == ElevationLevel::Street) {
+                    IsometricRenderer::draw_iso_gas_cloud(renderer, static_cast<float>(cloud.pos.x), static_cast<float>(cloud.pos.y),
+                                                         0.0f, origin_x, origin_y, cloud.concentration, pulse);
                 }
             }
         }
@@ -306,6 +317,9 @@ public:
             }
         }
 
+        // C1.4. 阵型连线、警戒范围与高空狙击红线覆盖层 (Phase 15)
+        TacticalOverlayRenderer::render_tactical_overlays(renderer, vp, reg, map, state, origin_x, origin_y, pulse);
+
         // C1.5. 地面战利品稀有度光柱 (Phase 12)
         VfxRenderer::render_ground_loot_pillars(renderer, vp, state, origin_x, origin_y, pulse);
 
@@ -368,6 +382,9 @@ private:
             if (actor.name.find("Kalam") != std::string::npos || actor.name.find("卡拉姆") != std::string::npos) {
                 color = {0.15f, 0.70f, 0.25f, 1.0f};
                 glyph = 'K';
+            } else if (actor.name.find("Fiddler") != std::string::npos || actor.name.find("费德勒") != std::string::npos) {
+                color = {0.92f, 0.62f, 0.22f, 1.0f};
+                glyph = 'F';
             } else {
                 color = {0.60f, 0.20f, 0.90f, 1.0f};
                 glyph = 'Q';

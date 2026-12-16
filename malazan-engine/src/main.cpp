@@ -22,6 +22,7 @@
 #include "Systems/SkirmishSystem.hpp"
 #include "Systems/VfxSystem.hpp"
 #include "Systems/TacticalCombatSystem.hpp"
+#include "Systems/TacticalOverlaySystem.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "World/WorldSector.hpp"
@@ -1438,8 +1439,75 @@ int main(int argc, char* argv[]) {
         std::cout << "  [阵型与地形互动通过] 可破坏掩体与煤气灯爆破、3D 高空狙击视野线、三套小队阵型及存档往返校验完成\n";
     }
 
+
+
+    // ------------------------------------------------------------------------
+    // 测试 25: 战场视觉覆盖层快照 — 瓦砾地形、高空狙击红线与阵型/警戒标记 (Phase 15)
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 25: 瓦砾地形、高空狙击红线与阵型/警戒视觉快照 (TacticalOverlaySystem)] --- \n";
+    {
+        Registry o_reg;
+        WorldState o_state;
+        WorldManager o_world = WorldManager::create_darujhistan_world();
+        DarujhistanMap& o_map = o_world.sectors().at(SectorId::PhoenixInnQuarter)->map();
+        std::vector<std::string> o_logs;
+
+        o_map.add_building({10, 10}, 1, 1, TileTerrain::FlatTerrace);
+
+        Entity o_kalam = o_reg.create_entity();
+        o_reg.emplace<PositionComponent>(o_kalam, PositionComponent{.coord = {8, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        o_reg.emplace<ActorComponent>(o_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 140, 140, true});
+
+        Entity o_qben = o_reg.create_entity();
+        o_reg.emplace<PositionComponent>(o_qben, PositionComponent{.coord = {7, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        o_reg.emplace<ActorComponent>(o_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
+
+        SquadTacticsSystem::ensure_bridgeburners_squad(o_reg, o_state, o_kalam, o_qben, &o_logs);
+
+        Entity o_target = o_reg.create_entity();
+        o_reg.emplace<PositionComponent>(o_target, PositionComponent{.coord = {12, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
+        o_reg.emplace<ActorComponent>(o_target, ActorComponent{"帝国爪牙斥候", Faction::ImperialClaw, 180, 180, true});
+
+        // 25A. 街面被完好墙体阻挡时：狙击红线应标记“掩体阻挡”并定位 (10,10)，阵型连线应为 2 条
+        auto snap_blocked = TacticalOverlaySystem::build_overlay_snapshot(
+            o_reg, o_map, o_state, o_target, SectorId::PhoenixInnQuarter);
+        require(snap_blocked.sniper_line.active && !snap_blocked.sniper_line.los.clear &&
+                snap_blocked.sniper_line.los.blocked_at == Vec2i{10, 10} &&
+                snap_blocked.sniper_line.label == "掩体阻挡",
+                "街面阻挡时视觉快照应准确输出掩体阻挡标签与阻挡坐标 (10,10)");
+        require(snap_blocked.formation_anchors.size() == 3 && snap_blocked.formation_links.size() == 2,
+                "三人小队应生成 3 个阵型锚点与 2 条主控连线");
+
+        // 25B. 攀登屋顶 + 切换高空狙击阵 + 开启警戒：狙击红线应为“高空狙击 [L]”，警戒范围应为 6 格
+        o_reg.get<PositionComponent>(o_kalam).elevation = ElevationLevel::Rooftop;
+        SquadTacticsSystem::cycle_formation(o_reg, o_map, o_state, o_logs); // PhalanxShield
+        SquadTacticsSystem::cycle_formation(o_reg, o_map, o_state, o_logs); // RooftopOverwatch
+        TacticalCombatSystem::enter_overwatch(o_kalam, SquadMemberSlot::Kalam, o_reg, o_state, o_logs);
+
+        auto snap_roof = TacticalOverlaySystem::build_overlay_snapshot(
+            o_reg, o_map, o_state, o_target, SectorId::PhoenixInnQuarter);
+        require(snap_roof.sniper_line.active && snap_roof.sniper_line.is_high_ground_snipe &&
+                snap_roof.sniper_line.in_range && snap_roof.sniper_line.label == "高空狙击 [L]",
+                "屋顶狙击阵下应输出高空狙击 [L] 红色激光覆盖层状态");
+        require(snap_roof.formation == SquadFormation::RooftopOverwatch &&
+                snap_roof.overwatch_zones.size() == 1 && snap_roof.overwatch_zones[0].range == 6,
+                "高空狙击阵下应输出 6 格警戒范围视觉环");
+
+        // 25C. 爆破 (10,10) 墙体后：快照应检测到瓦砾地形并畅通街面视野
+        TacticalCombatSystem::breach_cover_in_radius(
+            {10, 10}, ElevationLevel::Street, 0, 80, o_map, o_state, SectorId::PhoenixInnQuarter, o_logs);
+        o_reg.get<PositionComponent>(o_kalam).elevation = ElevationLevel::Street;
+        auto snap_rubble = TacticalOverlaySystem::build_overlay_snapshot(
+            o_reg, o_map, o_state, o_target, SectorId::PhoenixInnQuarter);
+        require(snap_rubble.rubble_tiles.size() == 1 && snap_rubble.rubble_tiles[0] == Vec2i{10, 10} &&
+                snap_rubble.sniper_line.los.clear && snap_rubble.sniper_line.label == "视野贯通 [L]",
+                "爆破墙体后快照应收录 (10,10) 瓦砾残骸格位并切换为视野贯通 [L]");
+
+        std::cout << "  [战术视觉覆盖层通过] 瓦砾地形检测、高空狙击红线/阻挡警示与阵型/警戒标记快照校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 24 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 25 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;
