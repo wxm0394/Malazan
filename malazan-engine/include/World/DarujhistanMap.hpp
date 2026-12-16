@@ -109,7 +109,10 @@ public:
         roof.blocks_movement = true;
 
         auto& street = get_cell(pos, ElevationLevel::Street);
-        street.terrain = TileTerrain::NarrowAlley; // 瓦砾堆，减速
+        // 阿扎斯封印石屋不可被屋顶坍塌或卡瑟爆破覆盖
+        if (street.terrain != TileTerrain::AzathRootNode) {
+            street.terrain = TileTerrain::NarrowAlley; // 瓦砾堆，减速
+        }
     }
 
 
@@ -139,7 +142,7 @@ public:
         if (out_lamp_ruptured) *out_lamp_ruptured = false;
         if (!in_bounds(pos) || elev != ElevationLevel::Street || dmg <= 0) return false;
         auto& cell = get_cell(pos, ElevationLevel::Street);
-        if (cell.cover_destroyed) return false;
+        if (cell.cover_destroyed || cell.terrain == TileTerrain::AzathRootNode) return false;
         bool is_destructible = (cell.terrain == TileTerrain::BuildingWall || cell.has_gas_lamp);
         if (!is_destructible) return false;
 

@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(MalazanEngine VERSION 0.5.0 LANGUAGES CXX)
+project(MalazanEngine VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(MALAZAN_HEADLESS_ONLY "Build headless tactical logic runner without SDL3" OFF)
+option(MALAZAN_BUILD_TESTS "Build doctest CTest suite" ON)
 
 if(MSVC)
     add_compile_options(/W4 /permissive-)
@@ -16,6 +17,7 @@ endif()
 file(GLOB_RECURSE SOURCES "src/*.cpp")
 add_executable(darujhistan_slice ${SOURCES})
 target_include_directories(darujhistan_slice PRIVATE include)
+target_compile_definitions(darujhistan_slice PRIVATE MALAZAN_ENGINE_VERSION="${PROJECT_VERSION}")
 
 if(MALAZAN_HEADLESS_ONLY)
     target_compile_definitions(darujhistan_slice PRIVATE MALAZAN_HEADLESS_ONLY)
@@ -42,3 +44,24 @@ add_custom_command(TARGET darujhistan_slice POST_BUILD
         ${CMAKE_CURRENT_SOURCE_DIR}/assets
         $<TARGET_FILE_DIR:darujhistan_slice>/assets
 )
+
+if(MALAZAN_BUILD_TESTS)
+    enable_testing()
+    add_executable(malazan_tests
+        tests/test_main.cpp
+        tests/test_core_systems.cpp
+        tests/test_combat_and_world.cpp
+        tests/test_story_and_saveload.cpp
+        tests/test_e2e_playthrough.cpp
+    )
+    target_include_directories(malazan_tests PRIVATE include third_party)
+    target_compile_definitions(malazan_tests PRIVATE MALAZAN_HEADLESS_ONLY MALAZAN_ENGINE_VERSION="${PROJECT_VERSION}")
+
+    add_test(NAME core_systems COMMAND malazan_tests -sf=*test_core_systems.cpp)
+    add_test(NAME combat_and_world COMMAND malazan_tests -sf=*test_combat_and_world.cpp)
+    add_test(NAME story_and_saveload COMMAND malazan_tests -sf=*test_story_and_saveload.cpp)
+    add_test(NAME e2e_playthrough COMMAND malazan_tests -sf=*test_e2e_playthrough.cpp)
+    set_tests_properties(core_systems combat_and_world story_and_saveload e2e_playthrough
+        PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+endif()

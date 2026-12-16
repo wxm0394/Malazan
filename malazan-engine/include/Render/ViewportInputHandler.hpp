@@ -4,6 +4,7 @@
 #include "Core/Types.hpp"
 #include "Core/WorldState.hpp"
 #include "Core/SaveLoadSystem.hpp"
+#include "Core/GameCommands.hpp"
 #include "Components/Components.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "World/DarujhistanMap.hpp"
@@ -38,6 +39,38 @@ namespace Malazan {
 
 class ViewportInputHandler {
 public:
+    static GameAction map_key_to_action(SDL_Keycode key) {
+        switch (key) {
+            case SDLK_W: case SDLK_UP:    return GameAction::MoveNorth;
+            case SDLK_S: case SDLK_DOWN:  return GameAction::MoveSouth;
+            case SDLK_A: case SDLK_LEFT:  return GameAction::MoveWest;
+            case SDLK_D: case SDLK_RIGHT: return GameAction::MoveEast;
+            case SDLK_SPACE:              return GameAction::Wait;
+            case SDLK_1:                  return GameAction::CastWarren;
+            case SDLK_2:                  return GameAction::ThrowMoranth;
+            case SDLK_3:                  return GameAction::PlungingAmbush;
+            case SDLK_4:                  return GameAction::DrawTarot;
+            case SDLK_5:                  return GameAction::AzathSeal;
+            case SDLK_6:                  return GameAction::DrinkPotion;
+            case SDLK_7:                  return GameAction::ThrowCusser;
+            case SDLK_Y:                  return GameAction::CycleSquad;
+            case SDLK_K:                  return GameAction::SquadCombo;
+            case SDLK_H:                  return GameAction::Overwatch;
+            case SDLK_T:                  return GameAction::CycleFormation;
+            case SDLK_L:                  return GameAction::HighGroundSnipe;
+            case SDLK_U:                  return GameAction::PickupLoot;
+            case SDLK_B:                  return GameAction::TriggerSkirmish;
+            case SDLK_P:                  return GameAction::PortalTravel;
+            case SDLK_G:                  return GameAction::ClimbGrate;
+            case SDLK_M:                  return GameAction::DeployMine;
+            case SDLK_R:                  return GameAction::CoveringFire;
+            case SDLK_F5:                 return GameAction::QuickSave;
+            case SDLK_F9:                 return GameAction::QuickLoad;
+            case SDLK_TAB:                return GameAction::ToggleElevation;
+            default:                      return GameAction::None;
+        }
+    }
+
     static void handle_key(
         SDL_Keycode key,
         ViewportState& vp,
@@ -137,6 +170,36 @@ public:
                 MoranthCraftingSystem::craft(kalam, MoranthRecipeType::DirectionalMine, reg, c_logs);
             }
             for (const auto& l : c_logs) vp.add_log(l);
+            return;
+        }
+
+        // 将核心玩法按键统一路由至无 SDL 依赖的 GameCommands::execute(action, ctx)
+        GameAction mapped = map_key_to_action(key);
+        if (mapped != GameAction::None) {
+            GameContext ctx{
+                .reg = reg,
+                .world = vp.world,
+                .fallback_map = &map,
+                .state = state,
+                .kalam = kalam,
+                .quick_ben = quick_ben,
+                .claw = claw,
+                .selected_target = vp.selected_target,
+                .view_elevation = vp.view_elevation,
+                .show_game_over_modal = vp.show_game_over_modal,
+                .show_epilogue_modal = vp.show_epilogue_modal,
+                .logs = {}
+            };
+            GameCommands::execute(mapped, ctx);
+            vp.selected_target = ctx.selected_target;
+            vp.view_elevation = ctx.view_elevation;
+            vp.show_game_over_modal = ctx.show_game_over_modal;
+            vp.show_epilogue_modal = ctx.show_epilogue_modal;
+            for (const auto& l : ctx.logs) vp.add_log(l);
+            Entity ctrl = ctx.controlled();
+            if (ctrl != NULL_ENTITY && reg.has<PositionComponent>(ctrl)) {
+                vp.update_fov(reg, ctx.active_map(), ctrl);
+            }
             return;
         }
 
@@ -470,7 +533,7 @@ public:
 
             case SDLK_5: {
                 std::vector<std::string> story_logs;
-                StorylineSystem::trigger_azath_sealing(reg, map, state, story_logs, kalam, vp.world);
+                StorylineSystem::trigger_azath_sealing(reg, map, state, story_logs, active_controlled_actor(state, reg, kalam), vp.world);
                 for (const auto& l : story_logs) vp.add_log(l);
                 action_took_turn = true;
                 break;
@@ -861,7 +924,7 @@ public:
         for (const auto& l : story_logs) vp.add_log(l);
 
         std::vector<std::string> quest_logs;
-        SideQuestSystem::update_quests(reg, state, kalam, quest_logs);
+        SideQuestSystem::update_quests(reg, state, controlled, quest_logs);
         for (const auto& ql : quest_logs) vp.add_log(ql);
 
         std::vector<std::string> rift_logs;

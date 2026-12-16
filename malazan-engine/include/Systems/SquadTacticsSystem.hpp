@@ -276,19 +276,12 @@ public:
             for (auto [e2, p2, a2] : reg.view<PositionComponent, ActorComponent>()) {
                 if (e1 >= e2) continue;
                 if (!a2.is_alive) continue;
-                if (p1.elevation != p2.elevation) continue;
+                if (p1.sector != p2.sector || p1.elevation != p2.elevation) continue;
                 if (a1.faction == a2.faction) continue;
+                // 玩家阵营由玩家主动交战，不自动触发街市路人混战
+                if (a1.faction == Faction::Bridgeburners || a2.faction == Faction::Bridgeburners) continue;
 
-                bool is_hostile = false;
-                if ((a1.faction == Faction::ImperialClaw && a2.faction == Faction::CityAssassinsGuild) ||
-                    (a1.faction == Faction::CityAssassinsGuild && a2.faction == Faction::ImperialClaw)) {
-                    is_hostile = true;
-                } else if ((a1.faction == Faction::ChaosVoidDemons) || (a2.faction == Faction::ChaosVoidDemons)) {
-                    is_hostile = true;
-                } else if ((a1.faction == Faction::NeutralCivilians && a2.faction == Faction::ImperialClaw) ||
-                           (a1.faction == Faction::ImperialClaw && a2.faction == Faction::NeutralCivilians)) {
-                    is_hostile = true;
-                }
+                bool is_hostile = FactionSystem::are_factions_hostile(a1.faction, a2.faction);
 
                 if (is_hostile && p1.coord.manhattan_dist(p2.coord) <= 1) {
                     int32_t dmg1 = 28;

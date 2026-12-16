@@ -161,7 +161,7 @@ public:
                     Vec2i p{10 + dx, 6 + dy};
                     if (target_map.in_bounds(p)) {
                         auto& street = target_map.get_cell(p, ElevationLevel::Street);
-                        street.terrain = TileTerrain::BuildingWall;
+                        street.terrain = TileTerrain::AzathRootNode;
                         street.blocks_movement = true;
                         street.blocks_sight = true;
                         st.azath_sealed_tiles.push_back(p);

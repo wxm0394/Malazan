@@ -1,0 +1,41 @@
+name: Malazan C++20 Headless & Sanitizer CI
+
+on:
+  push:
+    branches: [main, "fix/**", "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  headless-ctest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake (Headless + CTest)
+        run: |
+          cmake -S malazan-engine -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMALAZAN_HEADLESS_ONLY=ON \
+            -DMALAZAN_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Run CTest (doctest + E2E playthrough)
+        run: ctest --test-dir build --output-on-failure
+      - name: Run headless slice from repo root
+        run: ./build/darujhistan_slice
+
+  asan-ubsan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake (ASan + UBSan + -Werror)
+        run: |
+          cmake -S malazan-engine -B build-asan \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DMALAZAN_HEADLESS_ONLY=ON \
+            -DMALAZAN_BUILD_TESTS=ON \
+            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Werror"
+      - name: Build
+        run: cmake --build build-asan -j"$(nproc)"
+      - name: Run CTest under ASan/UBSan
+        run: ctest --test-dir build-asan --output-on-failure
