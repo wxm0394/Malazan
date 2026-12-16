@@ -4,6 +4,7 @@
 #include "Components/InventoryComponent.hpp"
 #include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "Systems/CombatSystem.hpp"
 #include <iostream>
 #include <cmath>
 #include <vector>
@@ -19,7 +20,9 @@ public:
         Registry& reg,
         DarujhistanMap& map,
         std::vector<std::string>* out_logs = nullptr,
-        float blast_mult = 1.0f
+        float blast_mult = 1.0f,
+        WorldState* state = nullptr,
+        Entity instigator = NULL_ENTITY
     ) {
         if (!reg.has<BlueFireNodeComponent>(node_ent)) return;
 
@@ -71,7 +74,7 @@ public:
                 if (actual_dmg > 0) {
                     log_msg("    * 幽蓝烈焰席卷 [" + actor.name + "]！造成 " 
                             + std::to_string(actual_dmg) + " 点莫兰斯/瓦斯爆炸混合伤害！");
-                    actor.take_damage(actual_dmg, DamageType::MoranthExplosive);
+                    CombatSystem::apply_damage(instigator, ent, actual_dmg, DamageType::MoranthExplosive, reg, state, out_logs, state != nullptr, false);
                     log_msg("      [" + actor.name + "] 剩余生命: " + std::to_string(actor.hp));
                 }
             }
@@ -87,7 +90,8 @@ public:
         DarujhistanMap& map,
         bool is_cusser = false,
         std::vector<std::string>* out_logs = nullptr,
-        float blast_mult = 1.0f
+        float blast_mult = 1.0f,
+        WorldState* state = nullptr
     ) {
         if (!reg.has<ActorComponent>(thrower)) return false;
 
@@ -145,7 +149,7 @@ public:
         for (auto [node_ent, node_comp] : reg.view<BlueFireNodeComponent>()) {
             if (node_comp.sector == throw_sector && node_comp.coord.manhattan_dist(target_coord) <= 2) {
                 log_msg("    * 炸药火舌触及了裸露的蓝火管线！");
-                detonate_gas_node(node_ent, reg, map, out_logs, blast_mult);
+                detonate_gas_node(node_ent, reg, map, out_logs, blast_mult, state, thrower);
                 detonated_gas = true;
                 break;
             }
@@ -169,13 +173,13 @@ public:
                 if (dist <= 4 && victim.is_alive) {
                     int32_t c_dmg = static_cast<int32_t>(std::round(static_cast<float>(160 - dist * 25) * blast_mult));
                     if (c_dmg > 0) {
-                        // 暴君雷斯特破盾
+                        // 暴君雷斯特破盾（卡瑟额外破甲 + 统一伤害/击杀结算）
                         if (reg.has<JaghutTyrantComponent>(ent)) {
                             auto& tyr = reg.get<JaghutTyrantComponent>(ent);
                             tyr.frost_armor = std::max(0, tyr.frost_armor - 80);
                             log_msg("    * 卡瑟巨力轰碎贾格特暴君坚冰护甲 -80！剩余护甲: " + std::to_string(tyr.frost_armor));
                         }
-                        victim.take_damage(c_dmg, DamageType::MoranthExplosive);
+                        CombatSystem::apply_damage(thrower, ent, c_dmg, DamageType::MoranthExplosive, reg, state, out_logs, state != nullptr, false);
                         log_msg("    * [" + victim.name + "] 承受 " + std::to_string(c_dmg) + " 点毁灭爆破冲击! (HP: " + std::to_string(victim.hp) + ")");
                     }
                 }
@@ -190,7 +194,7 @@ public:
                 if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 if (pos.coord.manhattan_dist(target_coord) <= 2 && victim.is_alive) {
                     int32_t frag_dmg = std::max(1, static_cast<int32_t>(std::round(45.0f * blast_mult)));
-                    victim.take_damage(frag_dmg, DamageType::MoranthExplosive);
+                    CombatSystem::apply_damage(thrower, ent, frag_dmg, DamageType::MoranthExplosive, reg, state, out_logs, state != nullptr, false);
                     log_msg("      [" + victim.name + "] 被破片波及，受到 " + std::to_string(frag_dmg) + " 点伤害 (剩余 HP: "
                             + std::to_string(victim.hp) + ")");
                 }

@@ -7,6 +7,7 @@
 #include "Systems/OtataralSystem.hpp"
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
+#include "Systems/CombatSystem.hpp"
 #include "Systems/VfxSystem.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "World/HazardSystem.hpp"
@@ -158,7 +159,7 @@ public:
 
         auto& target_act = reg.get<ActorComponent>(target);
         int32_t spell_dmg = 45;
-        target_act.take_damage(spell_dmg, DamageType::WarrenFire);
+        CombatSystem::apply_damage(kalam, target, spell_dmg, DamageType::WarrenFire, reg, &state, &out_logs, true, false);
 
         ScreenEffects::add_trauma(state.screen_fx, 0.35f);
         out_logs.push_back("=================================================");
@@ -222,7 +223,13 @@ public:
         std::vector<std::string>& out_logs
     ) {
         if (!reg.has<ActorComponent>(kalam)) return false;
+        if (state.squad.covering_fire_cooldown > 0) {
+            out_logs.push_back("[战术冷却] 米纳斯幻象脱离尚需冷却 " +
+                               std::to_string(state.squad.covering_fire_cooldown) + " 回合，无法连续触发。");
+            return false;
+        }
         auto& kalam_act = reg.get<ActorComponent>(kalam);
+        state.squad.covering_fire_cooldown = 4;
 
         kalam_act.hp = std::min(kalam_act.max_hp, kalam_act.hp + 40);
         if (reg.has<StealthComponent>(kalam)) {
@@ -527,6 +534,9 @@ public:
         if (state.squad.combo_cooldown > 0) {
             state.squad.combo_cooldown--;
         }
+        if (state.squad.covering_fire_cooldown > 0) {
+            state.squad.covering_fire_cooldown--;
+        }
         gain_combo_gauge(state, 10);
     }
 
@@ -560,12 +570,17 @@ public:
         const auto& tpos = reg.get<PositionComponent>(target);
         auto& tact = reg.get<ActorComponent>(target);
 
-        auto handle_kill_rewards = [&](Entity killer, Entity victim) {
-            if (!reg.get<ActorComponent>(victim).is_alive) {
-                FactionSystem::on_kill(killer, victim, reg, out_logs);
-                LootSystem::roll_enemy_loot(victim, reg, state, out_logs);
+        Entity leader = get_active_member(state, reg);
+        if (leader == NULL_ENTITY) leader = kalam;
+        if (leader != NULL_ENTITY && reg.has<PositionComponent>(leader)) {
+            const auto& lpos = reg.get<PositionComponent>(leader);
+            int32_t dist = lpos.coord.manhattan_dist(tpos.coord);
+            if (lpos.sector != tpos.sector || dist > 6) {
+                out_logs.push_back("[射程不足] 破桥军小队合击最大接战距离为 6 格（当前目标距离 " +
+                                   std::to_string(dist) + " 格）！");
+                return false;
             }
-        };
+        }
 
         if (combo == SquadComboId::ShadowVeilAssassination) {
             constexpr int32_t cost = 40;
@@ -590,7 +605,7 @@ public:
 
             reg.get<PositionComponent>(kalam).coord = tpos.coord;
             reg.get<PositionComponent>(kalam).sector = tpos.sector;
-            tact.take_damage(dmg, DamageType::PhysicalSlash);
+            CombatSystem::apply_damage(kalam, target, dmg, DamageType::PhysicalSlash, reg, &state, &out_logs, false, true);
 
             ScreenEffects::trigger_distortion_wave(state.screen_fx, 0.5f);
             VfxSystem::spawn_combo_burst(state, tpos.sector, tpos.coord, tpos.elevation, SquadComboId::ShadowVeilAssassination);
@@ -602,7 +617,6 @@ public:
             out_logs.push_back("快本展开米纳斯幻影掩护并治愈卡拉姆 +20 HP，卡拉姆瞬步切入死角重创 [" +
                                tact.name + "]，造成 " + std::to_string(dmg) + " 点奥塔拉尔背刺伤害！");
             out_logs.push_back("========================================================================");
-            handle_kill_rewards(kalam, target);
             return true;
         }
 
@@ -632,10 +646,8 @@ public:
             }
 
             for (Entity te : targets_in_blast) {
-                auto& a = reg.get<ActorComponent>(te);
-                a.take_damage(82, DamageType::MoranthExplosive);
+                CombatSystem::apply_damage(fiddler, te, 82, DamageType::MoranthExplosive, reg, &state, &out_logs, false, false);
                 hit_count++;
-                handle_kill_rewards(fiddler, te);
             }
 
             HazardSystem::check_and_detonate_gas(tpos.coord, tpos.elevation, reg, map, state, out_logs, tpos.sector);
@@ -674,16 +686,14 @@ public:
         int32_t bonus_atk = reg.has<InventoryComponent>(kalam)
             ? reg.get<InventoryComponent>(kalam).get_total_weapon_damage() / 2 : 20;
         int32_t total_burst = 55 + 60 + 65 + bonus_atk; // 费德勒爆破 + 快本双沃伦 + 卡拉姆绝杀
-        tact.take_damage(total_burst, DamageType::MoranthExplosive);
-        handle_kill_rewards(kalam, target);
+        CombatSystem::apply_damage(kalam, target, total_burst, DamageType::MoranthExplosive, reg, &state, &out_logs, false, true);
 
         // 溅射周边 2 格其他敌军
         for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
             if (ent == target || !act.is_alive || pos.sector != tpos.sector) continue;
             if (act.faction == Faction::Bridgeburners || act.faction == Faction::PhoenixInnCircle) continue;
             if (pos.coord.manhattan_dist(tpos.coord) <= 2) {
-                act.take_damage(40, DamageType::WarrenFire);
-                handle_kill_rewards(qben, ent);
+                CombatSystem::apply_damage(qben, ent, 40, DamageType::WarrenFire, reg, &state, &out_logs, false, false);
             }
         }
 

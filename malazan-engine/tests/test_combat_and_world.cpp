@@ -9,6 +9,9 @@
 #include "Systems/BlueFireGasSystem.hpp"
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/SkirmishSystem.hpp"
+#include "World/WorldSector.hpp"
+#include "Core/GameBootstrap.hpp"
+#include "Core/GameCommands.hpp"
 
 using namespace Malazan;
 
@@ -86,4 +89,62 @@ TEST_CASE("SkirmishSystem spawns combatants with 1000-scale speeds") {
         count++;
     }
     CHECK(count >= 2);
+}
+
+TEST_CASE("Batch C1: spells.json range/cooldown and range limits on [1]/[2]/[7]/[K]") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+
+    // 将卡拉姆与快本置于 (1,1)，爪牙置于 (15,15)，曼哈顿距离 28 > 6
+    reg.get<PositionComponent>(ent.kalam).coord = {1, 1};
+    reg.get<PositionComponent>(ent.kalam).elevation = ElevationLevel::Street;
+    reg.get<PositionComponent>(ent.quick_ben).coord = {1, 2};
+    reg.get<PositionComponent>(ent.quick_ben).elevation = ElevationLevel::Street;
+    reg.get<PositionComponent>(ent.claw_agent).coord = {15, 15};
+    reg.get<PositionComponent>(ent.claw_agent).elevation = ElevationLevel::Street;
+
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = ent.kalam, .quick_ben = ent.quick_ben, .claw = ent.claw_agent,
+        .selected_target = ent.claw_agent, .view_elevation = ElevationLevel::Street,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+
+    uint64_t tick0 = state.turn.global_tick_count;
+    CHECK_FALSE(GameCommands::execute(GameAction::CastWarren, ctx));
+    CHECK_FALSE(GameCommands::execute(GameAction::ThrowMoranth, ctx));
+    CHECK_FALSE(GameCommands::execute(GameAction::ThrowCusser, ctx));
+    CHECK_FALSE(GameCommands::execute(GameAction::SquadCombo, ctx));
+    CHECK(state.turn.global_tick_count == tick0); // 超射程不消耗回合
+
+    // 拉近到 4 格内后施放 shadowfire_tempest：生效并进入 spells.json 配置的 4 回合冷却
+    reg.get<PositionComponent>(ent.claw_agent).coord = {4, 2};
+    REQUIRE(GameCommands::execute(GameAction::CastWarren, ctx));
+    // execute 会调用 advance_turn 衰减 1 回合，因此剩余冷却为 3
+    CHECK(state.warren.spell_cooldowns["shadowfire_tempest"] == 3);
+    CHECK_FALSE(GameCommands::execute(GameAction::CastWarren, ctx)); // 冷却期间禁止连放
+}
+
+TEST_CASE("Batch C3: collapse_rooftop unifies rubble to walkable DestroyedRubble while sparing AzathRootNode") {
+    DarujhistanMap map(20, 16);
+    map.add_building({4, 4}, 2, 2, TileTerrain::SlateRooftop);
+    REQUIRE(map.get_cell({4, 4}, ElevationLevel::Street).blocks_movement);
+
+    map.collapse_rooftop({4, 4});
+    const auto& rubble = map.get_cell({4, 4}, ElevationLevel::Street);
+    CHECK(rubble.terrain == TileTerrain::DestroyedRubble);
+    CHECK_FALSE(rubble.blocks_movement);
+    CHECK_FALSE(rubble.blocks_sight);
+    CHECK(rubble.cover_destroyed);
+
+    // AzathRootNode 不受 collapse_rooftop 覆盖
+    auto& az = map.get_cell({5, 5}, ElevationLevel::Street);
+    az.terrain = TileTerrain::AzathRootNode;
+    az.blocks_movement = true;
+    az.blocks_sight = true;
+    map.collapse_rooftop({5, 5});
+    CHECK(map.get_cell({5, 5}, ElevationLevel::Street).terrain == TileTerrain::AzathRootNode);
+    CHECK(map.get_cell({5, 5}, ElevationLevel::Street).blocks_movement);
 }

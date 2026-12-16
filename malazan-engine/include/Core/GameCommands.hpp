@@ -292,24 +292,33 @@ public:
 
             case GameAction::CoveringFire: {
                 if (!ctx.reg.has<ActorComponent>(ctrl)) break;
+                if (ctx.state.squad.covering_fire_cooldown > 0) {
+                    ctx.add_log("[战术冷却] 快本火力掩护/幻象脱离还需冷却 " +
+                                std::to_string(ctx.state.squad.covering_fire_cooldown) + " 回合。");
+                    break;
+                }
                 std::vector<std::string> sq_logs;
                 auto& ctrl_act = ctx.reg.get<ActorComponent>(ctrl);
+                bool triggered = false;
                 if (ctrl_act.hp < ctrl_act.max_hp * 0.5f) {
-                    SquadTacticsSystem::trigger_meanas_veil(ctx.quick_ben, ctrl, ctx.reg, ctx.state, sq_logs);
+                    triggered = SquadTacticsSystem::trigger_meanas_veil(ctx.quick_ben, ctrl, ctx.reg, ctx.state, sq_logs);
                 } else {
                     Entity target_enemy = find_hostile_target(ctx, cur_sec);
                     if (target_enemy != NULL_ENTITY) {
                         auto epos = ctx.reg.get<PositionComponent>(target_enemy);
-                        SquadTacticsSystem::trigger_covering_fire(ctx.quick_ben, ctrl, epos.coord, ctx.reg, ctx.state, sq_logs);
-                        std::vector<std::string> haz_logs;
-                        HazardSystem::check_and_detonate_gas(epos.coord, epos.elevation, ctx.reg, map, ctx.state, haz_logs, epos.sector);
-                        for (const auto& hl : haz_logs) ctx.add_log(hl);
+                        triggered = SquadTacticsSystem::trigger_covering_fire(ctx.quick_ben, ctrl, epos.coord, ctx.reg, ctx.state, sq_logs);
+                        if (triggered) {
+                            ctx.state.squad.covering_fire_cooldown = 4;
+                            std::vector<std::string> haz_logs;
+                            HazardSystem::check_and_detonate_gas(epos.coord, epos.elevation, ctx.reg, map, ctx.state, haz_logs, epos.sector);
+                            for (const auto& hl : haz_logs) ctx.add_log(hl);
+                        }
                     } else {
-                        SquadTacticsSystem::trigger_meanas_veil(ctx.quick_ben, ctrl, ctx.reg, ctx.state, sq_logs);
+                        triggered = SquadTacticsSystem::trigger_meanas_veil(ctx.quick_ben, ctrl, ctx.reg, ctx.state, sq_logs);
                     }
                 }
                 for (const auto& l : sq_logs) ctx.add_log(l);
-                action_took_turn = true;
+                if (triggered) action_took_turn = true;
                 break;
             }
 
@@ -325,41 +334,51 @@ public:
                     target_sec = tp.sector;
                 }
                 std::vector<std::string> cast_logs;
-                ctx.state.audio.emit_sfx(SfxEvent::WarrenCast);
-                WarrenSystem::cast_multi_warren_spell(
-                    ctx.quick_ben, ctx.reg, ctx.state, "暗影灼热风暴",
-                    {{WarrenType::Telas, 35.0f}, {WarrenType::Rashan, 25.0f}},
-                    target_coord, &cast_logs
+                bool cast_ok = WarrenSystem::cast_spell_by_id(
+                    ctx.quick_ben, ctx.reg, ctx.state, "shadowfire_tempest",
+                    target_coord, &cast_logs, true
                 );
                 for (const auto& l : cast_logs) ctx.add_log(l);
-
-                std::vector<std::string> haz_logs;
-                HazardSystem::check_and_detonate_gas(target_coord, target_elev, ctx.reg, map, ctx.state, haz_logs, target_sec);
-                for (const auto& hl : haz_logs) ctx.add_log(hl);
-                action_took_turn = true;
+                if (cast_ok) {
+                    ctx.state.audio.emit_sfx(SfxEvent::WarrenCast);
+                    std::vector<std::string> haz_logs;
+                    HazardSystem::check_and_detonate_gas(target_coord, target_elev, ctx.reg, map, ctx.state, haz_logs, target_sec);
+                    for (const auto& hl : haz_logs) ctx.add_log(hl);
+                    action_took_turn = true;
+                }
                 break;
             }
 
             case GameAction::ThrowMoranth: {
+                constexpr int32_t MAX_THROW_RANGE = 6;
                 ElevationLevel cur_elev = ctx.reg.has<PositionComponent>(ctrl)
                     ? ctx.reg.get<PositionComponent>(ctrl).elevation : ElevationLevel::Street;
                 Vec2i bomb_target = resolve_bomb_target(ctx, cur_sec, ctrl, map);
-                std::vector<std::string> b_logs;
-                ctx.state.audio.emit_sfx(SfxEvent::Explosion);
-                BlueFireGasSystem::throw_moranth_munition(
-                    ctrl, MoranthMunitionType::Burner, bomb_target, ctx.reg, map, false, &b_logs,
-                    ctx.state.deck.active_card.moranth_blast_mult);
-                for (const auto& l : b_logs) ctx.add_log(l);
-
-                std::vector<std::string> haz_logs;
-                ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground)
-                    ? ElevationLevel::Underground : ElevationLevel::Street;
-                HazardSystem::check_and_detonate_gas(bomb_target, blast_elev, ctx.reg, map, ctx.state, haz_logs, cur_sec);
-                if (blast_elev == ElevationLevel::Street) {
-                    TacticalCombatSystem::breach_cover_in_radius(bomb_target, ElevationLevel::Street, 1, 70, map, ctx.state, cur_sec, haz_logs);
+                if (ctx.reg.has<PositionComponent>(ctrl)) {
+                    int32_t dist = ctx.reg.get<PositionComponent>(ctrl).coord.manhattan_dist(bomb_target);
+                    if (dist > MAX_THROW_RANGE) {
+                        ctx.add_log("[射程不足] 莫兰斯炼金炸药最大投掷距离为 " + std::to_string(MAX_THROW_RANGE) +
+                                    " 格（当前目标距离 " + std::to_string(dist) + " 格）！");
+                        break;
+                    }
                 }
-                for (const auto& hl : haz_logs) ctx.add_log(hl);
-                action_took_turn = true;
+                std::vector<std::string> b_logs;
+                bool thrown = BlueFireGasSystem::throw_moranth_munition(
+                    ctrl, MoranthMunitionType::Burner, bomb_target, ctx.reg, map, false, &b_logs,
+                    ctx.state.deck.active_card.moranth_blast_mult, &ctx.state);
+                for (const auto& l : b_logs) ctx.add_log(l);
+                if (thrown) {
+                    ctx.state.audio.emit_sfx(SfxEvent::Explosion);
+                    std::vector<std::string> haz_logs;
+                    ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground)
+                        ? ElevationLevel::Underground : ElevationLevel::Street;
+                    HazardSystem::check_and_detonate_gas(bomb_target, blast_elev, ctx.reg, map, ctx.state, haz_logs, cur_sec);
+                    if (blast_elev == ElevationLevel::Street) {
+                        TacticalCombatSystem::breach_cover_in_radius(bomb_target, ElevationLevel::Street, 1, 70, map, ctx.state, cur_sec, haz_logs);
+                    }
+                    for (const auto& hl : haz_logs) ctx.add_log(hl);
+                    action_took_turn = true;
+                }
                 break;
             }
 
@@ -438,6 +457,7 @@ public:
             }
 
             case GameAction::ThrowCusser: {
+                constexpr int32_t MAX_CUSSER_RANGE = 6;
                 ElevationLevel cur_elev = ctx.reg.has<PositionComponent>(ctrl)
                     ? ctx.reg.get<PositionComponent>(ctrl).elevation : ElevationLevel::Street;
                 Vec2i blast_target = {10, 6};
@@ -448,21 +468,31 @@ public:
                 } else {
                     blast_target = resolve_bomb_target(ctx, cur_sec, ctrl, map);
                 }
-                std::vector<std::string> cusser_logs;
-                BlueFireGasSystem::throw_moranth_munition(
-                    ctrl, MoranthMunitionType::Sharper, blast_target, ctx.reg, map, true, &cusser_logs,
-                    ctx.state.deck.active_card.moranth_blast_mult);
-                for (const auto& l : cusser_logs) ctx.add_log(l);
-
-                std::vector<std::string> haz_logs;
-                ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground)
-                    ? ElevationLevel::Underground : ElevationLevel::Street;
-                HazardSystem::check_and_detonate_gas(blast_target, blast_elev, ctx.reg, map, ctx.state, haz_logs, cur_sec);
-                if (blast_elev == ElevationLevel::Street) {
-                    TacticalCombatSystem::breach_cover_in_radius(blast_target, ElevationLevel::Street, 1, 80, map, ctx.state, cur_sec, haz_logs);
+                if (ctx.reg.has<PositionComponent>(ctrl)) {
+                    int32_t dist = ctx.reg.get<PositionComponent>(ctrl).coord.manhattan_dist(blast_target);
+                    if (dist > MAX_CUSSER_RANGE) {
+                        ctx.add_log("[射程不足] 莫兰斯·卡瑟巨弹最大投掷距离为 " + std::to_string(MAX_CUSSER_RANGE) +
+                                    " 格（当前目标距离 " + std::to_string(dist) + " 格）！");
+                        break;
+                    }
                 }
-                for (const auto& hl : haz_logs) ctx.add_log(hl);
-                action_took_turn = true;
+                std::vector<std::string> cusser_logs;
+                bool thrown = BlueFireGasSystem::throw_moranth_munition(
+                    ctrl, MoranthMunitionType::Sharper, blast_target, ctx.reg, map, true, &cusser_logs,
+                    ctx.state.deck.active_card.moranth_blast_mult, &ctx.state);
+                for (const auto& l : cusser_logs) ctx.add_log(l);
+                if (thrown) {
+                    ctx.state.audio.emit_sfx(SfxEvent::Explosion);
+                    std::vector<std::string> haz_logs;
+                    ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground)
+                        ? ElevationLevel::Underground : ElevationLevel::Street;
+                    HazardSystem::check_and_detonate_gas(blast_target, blast_elev, ctx.reg, map, ctx.state, haz_logs, cur_sec);
+                    if (blast_elev == ElevationLevel::Street) {
+                        TacticalCombatSystem::breach_cover_in_radius(blast_target, ElevationLevel::Street, 1, 80, map, ctx.state, cur_sec, haz_logs);
+                    }
+                    for (const auto& hl : haz_logs) ctx.add_log(hl);
+                    action_took_turn = true;
+                }
                 break;
             }
 

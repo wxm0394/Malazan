@@ -109,3 +109,89 @@ TEST_CASE("GameCommands::craft_recipe_index matches get_all_recipes() menu order
     REQUIRE(GameCommands::craft_recipe_index(1, ctx));
     CHECK(count_munition(MoranthMunitionType::Burner) > burners_before);
 }
+
+TEST_CASE("Batch C2: atomic save, RNG state roundtrip, version check, and transactional load") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    std::vector<std::string> logs;
+
+    state.turn.global_tick_count = 42;
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/ctest_c2.json", reg, world.active_map(), state, ent.kalam, logs, &world));
+
+    // 无残留 .tmp 文件
+    std::string saved_path = resolve_writable_path("assets/saves/ctest_c2.json");
+    CHECK_FALSE(std::filesystem::exists(saved_path + ".tmp"));
+
+    // 验证 RNG 状态读档完全一致
+    uint32_t next_deck_rng = state.deck.rng();
+    uint32_t next_warren_rng = state.warren.rng();
+
+    REQUIRE(SaveLoadSystem::load_game("assets/saves/ctest_c2.json", reg, world.active_map(), state, ent.kalam, logs, &world));
+    CHECK(state.deck.rng() == next_deck_rng);
+    CHECK(state.warren.rng() == next_warren_rng);
+
+    // 事务性读档：损坏的 JSON 与不支持的未来版本号都不得破坏当前存活世界
+    size_t ents_before = reg.entity_count();
+    uint64_t tick_before = state.turn.global_tick_count;
+
+    std::string bad_path = resolve_writable_path("assets/saves/ctest_corrupt.json");
+    {
+        std::ofstream bad(bad_path);
+        bad << "{ broken json !!!";
+    }
+    CHECK_FALSE(SaveLoadSystem::load_game("assets/saves/ctest_corrupt.json", reg, world.active_map(), state, ent.kalam, logs, &world));
+    CHECK(reg.entity_count() == ents_before);
+    CHECK(state.turn.global_tick_count == tick_before);
+
+    std::string future_path = resolve_writable_path("assets/saves/ctest_future.json");
+    {
+        std::ofstream fut(future_path);
+        fut << "{\"save_format_version\": 999, \"entities\": []}";
+    }
+    CHECK_FALSE(SaveLoadSystem::load_game("assets/saves/ctest_future.json", reg, world.active_map(), state, ent.kalam, logs, &world));
+    CHECK(reg.entity_count() == ents_before);
+    CHECK(state.turn.global_tick_count == tick_before);
+}
+
+TEST_CASE("Batch C4: dialogue dedup, squad reputation under Quick Ben, and [R] covering fire cooldown") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = ent.kalam, .quick_ben = ent.quick_ben, .claw = ent.claw_agent,
+        .selected_target = NULL_ENTITY, .view_elevation = ElevationLevel::Rooftop,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+
+    // 1. 重复对话不能无限刷取 HP 或声望
+    reg.get<ActorComponent>(ent.kalam).hp = 60;
+    int32_t rep0 = reg.get<FactionReputationComponent>(ent.kalam).get(Faction::PhoenixInnCircle);
+    REQUIRE(GameCommands::choose_dialogue(ent.kruppe, 0, ctx));
+    int32_t hp_after_1 = reg.get<ActorComponent>(ent.kalam).hp;
+    int32_t rep_after_1 = reg.get<FactionReputationComponent>(ent.kalam).get(Faction::PhoenixInnCircle);
+    CHECK(hp_after_1 > 60);
+    CHECK(rep_after_1 == rep0 + 15);
+
+    reg.get<ActorComponent>(ent.kalam).hp = 60;
+    REQUIRE(GameCommands::choose_dialogue(ent.kruppe, 0, ctx));
+    CHECK(reg.get<ActorComponent>(ent.kalam).hp == 60);
+    CHECK(reg.get<FactionReputationComponent>(ent.kalam).get(Faction::PhoenixInnCircle) == rep_after_1);
+
+    // 2. 切到快本后与雷克对话，声望依然正确记入卡拉姆的小队声望组件
+    GameCommands::execute(GameAction::CycleSquad, ctx);
+    REQUIRE(ctx.controlled() == ent.quick_ben);
+    int32_t tiste_before = reg.get<FactionReputationComponent>(ent.kalam).get(Faction::TisteAndii);
+    REQUIRE(GameCommands::choose_dialogue(ent.rake, 0, ctx));
+    CHECK(reg.get<FactionReputationComponent>(ent.kalam).get(Faction::TisteAndii) == tiste_before + 20);
+
+    // 3. [R] 掩护/幻象脱离具备冷却，禁止连续刷满血
+    reg.get<ActorComponent>(ent.quick_ben).hp = 30;
+    REQUIRE(GameCommands::execute(GameAction::CoveringFire, ctx));
+    CHECK(state.squad.covering_fire_cooldown == 3);
+    CHECK_FALSE(GameCommands::execute(GameAction::CoveringFire, ctx));
+}

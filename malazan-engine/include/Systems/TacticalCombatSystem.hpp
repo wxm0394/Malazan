@@ -10,6 +10,7 @@
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
+#include "Systems/CombatSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -135,7 +136,7 @@ public:
                 }
 
                 if (dot_dmg > 0) {
-                    act.take_damage(dot_dmg, dt);
+                    CombatSystem::apply_damage(NULL_ENTITY, ent, dot_dmg, dt, reg, &state, &out_logs, false, false);
                     state.tactics.total_status_ticks++;
                     out_logs.push_back("【持续状态】[" + act.name + "] 因【" +
                                        status_effect_to_string(it->type) + "】承受 " +
@@ -147,9 +148,6 @@ public:
                         VfxSystem::spawn_floating_text(state, p.sector, p.coord, p.elevation,
                                                        "-" + std::to_string(dot_dmg) + " " + status_effect_to_string(it->type),
                                                        cr, cg, cb, 1.15f);
-                    }
-                    if (!act.is_alive && act.faction != Faction::Bridgeburners) {
-                        LootSystem::roll_enemy_loot(ent, reg, state, out_logs);
                     }
                 }
 

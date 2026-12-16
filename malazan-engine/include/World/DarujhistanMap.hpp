@@ -100,7 +100,7 @@ public:
         }
     }
 
-    // 轰塌屋顶：屋顶变为虚空坠落区，街面受瓦砾掩埋
+    // 轰塌屋顶：屋顶变为虚空坠落区，街面统一化为可通行的瓦砾堆 (DestroyedRubble)
     void collapse_rooftop(Vec2i pos) {
         if (!in_bounds(pos)) return;
         auto& roof = get_cell(pos, ElevationLevel::Rooftop);
@@ -111,7 +111,20 @@ public:
         auto& street = get_cell(pos, ElevationLevel::Street);
         // 阿扎斯封印石屋不可被屋顶坍塌或卡瑟爆破覆盖
         if (street.terrain != TileTerrain::AzathRootNode) {
-            street.terrain = TileTerrain::NarrowAlley; // 瓦砾堆，减速
+            if (!street.cover_destroyed) {
+                if (street.terrain == TileTerrain::BuildingWall) {
+                    street.original_street_terrain = TileTerrain::BuildingWall;
+                }
+                if (street.has_gas_lamp) {
+                    street.original_has_gas_lamp = true;
+                }
+            }
+            street.terrain = TileTerrain::DestroyedRubble;
+            street.blocks_movement = false;
+            street.blocks_sight = false;
+            street.cover_destroyed = true;
+            street.cover_hp = 0;
+            street.has_gas_lamp = false;
         }
     }
 
@@ -128,9 +141,13 @@ public:
                         roof.terrain = roof.original_roof_terrain;
                         roof.blocks_movement = false;
                         auto& street = get_cell(pos, ElevationLevel::Street);
-                        street.terrain = TileTerrain::BuildingWall;
-                        street.blocks_movement = true;
-                        street.blocks_sight = true;
+                        if (street.terrain != TileTerrain::AzathRootNode) {
+                            street.terrain = TileTerrain::BuildingWall;
+                            street.blocks_movement = true;
+                            street.blocks_sight = true;
+                            street.cover_destroyed = false;
+                            street.cover_hp = 60;
+                        }
                     }
                 }
             }
