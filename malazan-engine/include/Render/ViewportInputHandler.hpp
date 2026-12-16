@@ -98,7 +98,7 @@ public:
             return;
         }
 
-        // 1. 活跃 NPC 对话框
+        // 1. 活跃 NPC 对话框（经 GameCommands::choose_dialogue 统一执行并推进回合）
         if (vp.active_dialogue_npc != NULL_ENTITY) {
             if (key == SDLK_ESCAPE) {
                 vp.active_dialogue_npc = NULL_ENTITY;
@@ -106,35 +106,48 @@ public:
             } else if (key == SDLK_1 || key == SDLK_KP_1 ||
                        key == SDLK_2 || key == SDLK_KP_2 ||
                        key == SDLK_3 || key == SDLK_KP_3) {
-                size_t choice_idx = (key == SDLK_1 || key == SDLK_KP_1) ? 0
-                                  : ((key == SDLK_2 || key == SDLK_KP_2) ? 1 : 2);
-                std::vector<std::string> d_logs;
-                Entity ctrl = active_controlled_actor(state, reg, kalam);
-                DialogueSystem::apply_dialogue_choice(vp.active_dialogue_npc, choice_idx, ctrl, reg, state, d_logs);
-                for (const auto& l : d_logs) vp.add_log(l);
+                int choice_idx = (key == SDLK_1 || key == SDLK_KP_1) ? 0
+                               : ((key == SDLK_2 || key == SDLK_KP_2) ? 1 : 2);
+                GameContext ctx{
+                    .reg = reg, .world = vp.world, .fallback_map = &map, .state = state,
+                    .kalam = kalam, .quick_ben = quick_ben, .claw = claw,
+                    .selected_target = vp.selected_target, .view_elevation = vp.view_elevation,
+                    .show_game_over_modal = vp.show_game_over_modal,
+                    .show_epilogue_modal = vp.show_epilogue_modal, .logs = {}
+                };
+                GameCommands::choose_dialogue(vp.active_dialogue_npc, choice_idx, ctx);
+                vp.view_elevation = ctx.view_elevation;
+                vp.show_game_over_modal = ctx.show_game_over_modal;
+                vp.show_epilogue_modal = ctx.show_epilogue_modal;
+                for (const auto& l : ctx.logs) vp.add_log(l);
                 vp.active_dialogue_npc = NULL_ENTITY;
             }
             return;
         }
 
-        // 2. 莫兰斯炼金锻造台（卡拉姆背包）
+        // 2. 莫兰斯炼金锻造台（经 GameCommands::craft_recipe_index 按 get_all_recipes() 顺序合成）
         if (vp.show_crafting_modal) {
             if (key == SDLK_ESCAPE || key == SDLK_C) {
                 vp.show_crafting_modal = false;
                 vp.add_log("[炼金工坊] 关闭了莫兰斯锻造台。");
                 return;
             }
-            std::vector<std::string> c_logs;
-            if (key == SDLK_1 || key == SDLK_KP_1) {
-                MoranthCraftingSystem::craft(kalam, MoranthRecipeType::Burner, reg, c_logs);
-            } else if (key == SDLK_2 || key == SDLK_KP_2) {
-                MoranthCraftingSystem::craft(kalam, MoranthRecipeType::Sharper, reg, c_logs);
-            } else if (key == SDLK_3 || key == SDLK_KP_3) {
-                MoranthCraftingSystem::craft(kalam, MoranthRecipeType::Cusser, reg, c_logs);
-            } else if (key == SDLK_4 || key == SDLK_KP_4) {
-                MoranthCraftingSystem::craft(kalam, MoranthRecipeType::DirectionalMine, reg, c_logs);
+            size_t recipe_idx = static_cast<size_t>(-1);
+            if (key == SDLK_1 || key == SDLK_KP_1) recipe_idx = 0;
+            else if (key == SDLK_2 || key == SDLK_KP_2) recipe_idx = 1;
+            else if (key == SDLK_3 || key == SDLK_KP_3) recipe_idx = 2;
+            else if (key == SDLK_4 || key == SDLK_KP_4) recipe_idx = 3;
+            if (recipe_idx != static_cast<size_t>(-1)) {
+                GameContext ctx{
+                    .reg = reg, .world = vp.world, .fallback_map = &map, .state = state,
+                    .kalam = kalam, .quick_ben = quick_ben, .claw = claw,
+                    .selected_target = vp.selected_target, .view_elevation = vp.view_elevation,
+                    .show_game_over_modal = vp.show_game_over_modal,
+                    .show_epilogue_modal = vp.show_epilogue_modal, .logs = {}
+                };
+                GameCommands::craft_recipe_index(recipe_idx, ctx);
+                for (const auto& l : ctx.logs) vp.add_log(l);
             }
-            for (const auto& l : c_logs) vp.add_log(l);
             return;
         }
 
@@ -184,6 +197,11 @@ public:
                 }
                 break;
             }
+
+            case SDLK_V:
+                state.audio.muted = !state.audio.muted;
+                vp.add_log(state.audio.muted ? "[音频] 已静音 (Audio: MUTED)" : "[音频] 音效与 BGM 已开启 (Audio: ON)");
+                break;
 
             case SDLK_F:
                 vp.fog_enabled = !vp.fog_enabled;
