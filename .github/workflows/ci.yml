@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/sdl3
-          key: sdl3-release-3.2.10-${{ runner.os }}
+          key: sdl3-release-3.2.10-console-${{ runner.os }}
       - name: Build & install SDL3 (cached)
         if: steps.cache-sdl3.outputs.cache-hit != 'true'
         run: |
@@ -59,14 +59,13 @@ jobs:
           cmake -S /tmp/SDL -B /tmp/SDL-build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/.local/sdl3" \
+            -DSDL_UNIX_CONSOLE_BUILD=ON \
             -DSDL_TEST_LIBRARY=OFF \
             -DSDL_TESTS=OFF \
             -DSDL_EXAMPLES=OFF
           cmake --build /tmp/SDL-build -j"$(nproc)"
           cmake --install /tmp/SDL-build
       - name: Configure CMake (Full GUI with SDL3 + -Werror)
-        env:
-          PKG_CONFIG_PATH: ${{ github.workspace }}/../.local/sdl3/lib/pkgconfig
         run: |
           export PKG_CONFIG_PATH="$HOME/.local/sdl3/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           cmake -S malazan-engine -B build-gui \
