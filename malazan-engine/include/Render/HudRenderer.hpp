@@ -77,7 +77,7 @@ public:
 
         // 附近 NPC 交互提示
         if (kalam != NULL_ENTITY) {
-            Entity nearby = InteractionSystem::find_nearby_interactable(kalam, reg, 2);
+            Entity nearby = InteractionSystem::find_nearby_interactable(kalam, reg, 2, &state);
             if (nearby != NULL_ENTITY && reg.has<ActorComponent>(nearby)) {
                 std::string talk_prompt = ">>> [E] TALK TO: " + reg.get<ActorComponent>(nearby).name;
                 FontRenderer::draw_text(renderer, talk_prompt, hud_x, y, 1.45f, {255, 220, 0, 255});

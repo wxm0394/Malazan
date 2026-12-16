@@ -116,6 +116,16 @@ public:
         if (st.current_act != StoryAct::Act3_AzathConvergence) return;
 
         if (st.boss_raest_entity != NULL_ENTITY && reg.has<ActorComponent>(st.boss_raest_entity)) {
+            // 要求玩家与暴君位于同区块且距离 <= 3 格方可引导阿扎斯封印
+            if (player != NULL_ENTITY && reg.has<PositionComponent>(player) && reg.has<PositionComponent>(st.boss_raest_entity)) {
+                const auto& p_pos = reg.get<PositionComponent>(player);
+                const auto& b_pos = reg.get<PositionComponent>(st.boss_raest_entity);
+                if (p_pos.sector != b_pos.sector || p_pos.coord.manhattan_dist(b_pos.coord) > 3) {
+                    out_logs.push_back("[阿扎斯封印] 距离过远或不在同一区块！需接近暴君雷斯特 3 格以内方可引导封印。");
+                    return;
+                }
+            }
+
             auto& boss_actor = reg.get<ActorComponent>(st.boss_raest_entity);
             auto& boss_comp = reg.get<JaghutTyrantComponent>(st.boss_raest_entity);
 
@@ -125,6 +135,25 @@ public:
             DarujhistanMap& target_map = (world && world->has_sector(SectorId::PhoenixInnQuarter))
                 ? world->get_sector(SectorId::PhoenixInnQuarter).map()
                 : map;
+
+            // 先将位于 3x3 封印区 (9..11, 5..7) 内的存活角色安全挪出至附近可通行街面，避免封进墙里
+            auto is_in_azath_box = [](Vec2i c) {
+                return c.x >= 9 && c.x <= 11 && c.y >= 5 && c.y <= 7;
+            };
+            const Vec2i safe_spots[] = {{10, 4}, {10, 8}, {11, 4}, {11, 8}, {10, 3}, {11, 3}, {10, 9}, {11, 9}};
+            for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
+                if (!act.is_alive || ent == st.boss_raest_entity) continue;
+                if (pos.sector == SectorId::PhoenixInnQuarter && pos.elevation == ElevationLevel::Street && is_in_azath_box(pos.coord)) {
+                    for (const auto& sp : safe_spots) {
+                        if (target_map.in_bounds(sp) && !target_map.get_cell(sp, ElevationLevel::Street).blocks_movement) {
+                            pos.coord = sp;
+                            out_logs.push_back("    * 阿扎斯古木破土的冲击波将 [" + act.name + "] 震退至安全街面 ("
+                                               + std::to_string(sp.x) + ", " + std::to_string(sp.y) + ")!");
+                            break;
+                        }
+                    }
+                }
+            }
 
             st.azath_sealed_tiles.clear();
             for (int dy = -1; dy <= 1; ++dy) {

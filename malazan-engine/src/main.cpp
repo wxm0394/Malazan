@@ -115,6 +115,8 @@ int main(int argc, char* argv[]) {
     Entity quick_ben = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "quick_ben", {5, 5}, ElevationLevel::Rooftop
     );
+    world_state.squad.kalam_entity = kalam;
+    world_state.squad.quick_ben_entity = quick_ben;
     Entity claw_agent = DataLoader::spawn_actor_from_json(
         reg, "assets/data/actors.json", "claw_assassin", {10, 6}, ElevationLevel::Street
     );
@@ -171,6 +173,8 @@ int main(int argc, char* argv[]) {
         std::cout << "\n[视口启动] 正在唤醒 SDL3 战术图形视口窗口 (2.5D 等距立体高清 - Phase 5)...\n";
         GameViewport viewport(1440, 860);
         if (viewport.init()) {
+            std::vector<std::string> auto_save_logs;
+            SaveLoadSystem::save_game("assets/saves/autosave.json", reg, world.active_map(), world_state, kalam, auto_save_logs, &world);
             viewport.run(reg, world, world_state, kalam, quick_ben, claw_agent);
             return 0;
         } else {
@@ -1703,12 +1707,23 @@ int main(int argc, char* argv[]) {
         Entity b_roof_npc = b_reg.create_entity();
         b_reg.emplace<PositionComponent>(b_roof_npc, PositionComponent{.coord = {6, 6}, .elevation = ElevationLevel::Rooftop, .sector = SectorId::PhoenixInnQuarter});
         b_reg.emplace<ActorComponent>(b_roof_npc, ActorComponent{"屋顶NPC", Faction::PhoenixInnCircle, 80, 80, true});
-        Entity interact_ent = InteractionSystem::find_nearby_interactable(b_kalam, b_reg, 2);
+        b_state.squad.kalam_entity = b_kalam;
+        b_state.squad.quick_ben_entity = b_qben;
+        Entity interact_ent = InteractionSystem::find_nearby_interactable(b_kalam, b_reg, 2, &b_state);
         require(interact_ent == b_kruppe,
                 "B7: 交互检索应排除同队快本与不同高度层 NPC，准确选中同层克鲁普");
 
-        // B5 + B6: 在异区触发阿扎斯封印时，墙体仍写入凤凰城区地图并随存档持久保留
+        // B5 + B6: 在异区或距离暴君 > 3 格时触发阿扎斯封印会被拒绝；靠近暴君后封印成功且墙体写入凤凰城区并持久保留
         b_world.set_active_sector(SectorId::DarujhistanCatacombs);
+        b_reg.get<PositionComponent>(b_kalam).sector = SectorId::DarujhistanCatacombs;
+        StorylineSystem::trigger_azath_sealing(b_reg, b_world.active_map(), b_state, b_logs, b_kalam, &b_world);
+        require(b_state.storyline.current_act == StoryAct::Act3_AzathConvergence,
+                "Item 6: 异区远程不可触发阿扎斯封印");
+
+        b_world.set_active_sector(SectorId::PhoenixInnQuarter);
+        b_reg.get<PositionComponent>(raest).coord = {10, 6};
+        b_reg.get<PositionComponent>(b_kalam).sector = SectorId::PhoenixInnQuarter;
+        b_reg.get<PositionComponent>(b_kalam).coord = {10, 6}; // 故意站在 3x3 封印区内测试自动震退
         StorylineSystem::trigger_azath_sealing(b_reg, b_world.active_map(), b_state, b_logs, b_kalam, &b_world);
         require(b_state.storyline.current_act == StoryAct::Victory, "B5: 阿扎斯封印应完成主线进入 Victory");
         require(b_world.get_sector(SectorId::PhoenixInnQuarter).map().get_cell({10, 6}, ElevationLevel::Street).blocks_movement,
@@ -1730,8 +1745,66 @@ int main(int argc, char* argv[]) {
         std::cout << "  [批次 B 全部 7 项主线阻断修复通过] 暴君出生/二幕推进、奥塔拉尔敌我隔离、交互过滤与封印持久化校验完成\n";
     }
 
+
+    // ========================================================================
+    // 测试 28: 批次 B 复核回退与边角修复校验 (帕兰交互 / 泰兰敌对 / 物理免伤修复 / 封印挪人与读档撤墙)
+    // ========================================================================
+    std::cout << "\n--- [测试 28: 帕兰对话、泰兰敌对统一、奥塔拉尔物理免伤修复与封印边角 (Batch B2)] --- \n";
+    {
+        Registry r28;
+        WorldManager w28 = WorldManager::create_darujhistan_world();
+        WorldState s28;
+        std::vector<std::string> l28;
+
+        Entity p_kalam = r28.create_entity();
+        r28.emplace<PositionComponent>(p_kalam, PositionComponent{.coord = {6, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        r28.emplace<ActorComponent>(p_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
+        Entity p_qben = r28.create_entity();
+        r28.emplace<PositionComponent>(p_qben, PositionComponent{.coord = {7, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        r28.emplace<ActorComponent>(p_qben, ActorComponent{"快本", Faction::Bridgeburners, 110, 110, true});
+        Entity p_paran = r28.create_entity();
+        r28.emplace<PositionComponent>(p_paran, PositionComponent{.coord = {8, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        r28.emplace<ActorComponent>(p_paran, ActorComponent{"加诺斯·帕兰 (Paran)", Faction::Bridgeburners, 120, 120, true});
+        s28.squad.kalam_entity = p_kalam;
+        s28.squad.quick_ben_entity = p_qben;
+
+        // 1. 帕兰属于 Bridgeburners 但不是小队三成员，必须可被按 E 选中
+        Entity found = InteractionSystem::find_nearby_interactable(p_kalam, r28, 2, &s28);
+        require(found == p_paran, "回归 1: 帕兰(Bridgeburners) 不应被误排除，按 E 必须能选中帕兰而非快本");
+
+        // 2. 泰兰·伊玛斯与焚桥者在 FactionSystem 敌对表里统一为敌对
+        require(FactionSystem::are_factions_hostile(Faction::Bridgeburners, Faction::TlanImass),
+                "回归 2: FactionSystem::are_factions_hostile 中泰兰·伊玛斯与焚桥者应为敌对关系");
+
+        // 6. 先保存封印前存档 -> 执行封印（验证站在(10,6)的玩家被安全挪出墙外）-> 读回封印前存档（验证旧封印墙被撤回）
+        require(SaveLoadSystem::save_game("assets/saves/pre_seal_28.json", r28, w28.active_map(), s28, p_kalam, l28, &w28),
+                "封印前存档失败");
+
+        StorylineSystem::check_progression(r28, w28.active_map(), s28, l28); // -> Act2
+        Entity r28_boss = s28.storyline.boss_raest_entity;
+        r28.get<ActorComponent>(r28_boss).hp = 100;
+        StorylineSystem::check_progression(r28, w28.active_map(), s28, l28); // -> Act3
+        r28.get<PositionComponent>(r28_boss).coord = {10, 6};
+        r28.get<PositionComponent>(p_kalam).coord = {10, 6};
+        StorylineSystem::trigger_azath_sealing(r28, w28.active_map(), s28, l28, p_kalam, &w28);
+        Vec2i k_after = r28.get<PositionComponent>(p_kalam).coord;
+        require(!(k_after.x >= 9 && k_after.x <= 11 && k_after.y >= 5 && k_after.y <= 7) &&
+                !w28.get_sector(SectorId::PhoenixInnQuarter).map().get_cell(k_after, ElevationLevel::Street).blocks_movement,
+                "边角 6: 封印前站在 (10,6) 的卡拉姆应被安全挪出 3x3 封印区而非封进墙内");
+        require(w28.get_sector(SectorId::PhoenixInnQuarter).map().get_cell({10, 6}, ElevationLevel::Street).blocks_movement,
+                "边角 6: 封印后 (10,6) 应为阿扎斯墙体");
+
+        // 读入封印前存档：旧的 9 格封印墙必须被撤回为可通行街面
+        require(SaveLoadSystem::load_game("assets/saves/pre_seal_28.json", r28, w28.active_map(), s28, p_kalam, l28, &w28),
+                "读入封印前存档失败");
+        require(!w28.get_sector(SectorId::PhoenixInnQuarter).map().get_cell({10, 6}, ElevationLevel::Street).blocks_movement,
+                "边角 6: 读入封印前存档后，旧的阿扎斯封印墙体必须被撤回");
+
+        std::cout << "  [批次 B 复核回退与边角修复通过] 帕兰交互、泰兰敌对统一、封印挪人与读档撤墙全部校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 27 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 28 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

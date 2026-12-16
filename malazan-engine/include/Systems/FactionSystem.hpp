@@ -40,7 +40,7 @@ public:
         // 泰兰·伊玛斯主要针对贾格特暴君与暗影/帝国渗透者
         if (a == Faction::TlanImass || b == Faction::TlanImass) {
             Faction other = (a == Faction::TlanImass) ? b : a;
-            return other == Faction::JaghutTyrantRaest || other == Faction::ImperialClaw;
+            return other == Faction::JaghutTyrantRaest || other == Faction::ImperialClaw || other == Faction::Bridgeburners;
         }
 
         return false;

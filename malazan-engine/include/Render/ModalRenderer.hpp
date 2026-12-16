@@ -385,9 +385,9 @@ public:
         gy += 46.0f;
         FontRenderer::draw_text(renderer, "卡拉姆在达鲁基斯坦的夜色中倒下，蓝火之城陷入未知的命运。", gx, gy, 1.2f, {235, 235, 240, 255});
         gy += 68.0f;
-        FontRenderer::draw_text(renderer, "[F9] 读取快速存档   |   [ESC] 关闭弹窗", gx, gy, 1.3f, {255, 215, 0, 255});
-        vp.ui_buttons.push_back(UiHitBox{gx, gy - 2.0f, 190.0f, 24.0f, static_cast<uint32_t>(SDLK_F9), 0});
-        vp.ui_buttons.push_back(UiHitBox{gx + 220.0f, gy - 2.0f, 170.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
+        FontRenderer::draw_text(renderer, "[F9] 读取快速存档   |   [R] 回到自动存档重开", gx, gy, 1.3f, {255, 215, 0, 255});
+        vp.ui_buttons.push_back(UiHitBox{gx, gy - 2.0f, 195.0f, 24.0f, static_cast<uint32_t>(SDLK_F9), 0});
+        vp.ui_buttons.push_back(UiHitBox{gx + 220.0f, gy - 2.0f, 230.0f, 24.0f, static_cast<uint32_t>(SDLK_R), 0});
     }
 };
 
