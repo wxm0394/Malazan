@@ -43,7 +43,7 @@ public:
         }
 
         m_window = SDL_CreateWindow(
-            "Malazan: Gardens of the Moon - Darujhistan Tactical Core (Phase 9)",
+            "Malazan: Gardens of the Moon - Darujhistan Tactical Core (Phase 15)",
             m_vp.width, m_vp.height,
             SDL_WINDOW_RESIZABLE
         );
@@ -60,7 +60,7 @@ public:
 
         FontRenderer::init_ttf();
         bool audio_ok = m_audio.init();
-        m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 9] ===");
+        m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 15] ===");
         m_vp.add_log(audio_ok ? "[音频引擎] SDL3 原生音效与动态 BGM 已启用 ([V] 静音切换)" : "[音频引擎] 静音降级模式");
         m_vp.add_log(FontRenderer::is_ttf_active()
             ? "[字体引擎] 已启用 SDL3_ttf 原生 UTF-8 中文渲染: " + FontRenderer::active_font_path()
@@ -72,6 +72,7 @@ public:
         m_vp.add_log("[J] 多视角群像编年史 | [O] 切换群像视角 | [5] 阿扎斯封印 / [8] 雷克黑剑终局");
         m_vp.add_log("[左键] 点击寻路/选目标/点选按钮与小地图 | [右键] 取消锁定 | [N] 跨区小地图开关");
         m_vp.add_log("[W,A,S,D] 移动/飞跃 | [F] 迷雾开关 | [I] 行囊 | [1~7] 技能道具 | [SPACE] 推进时间");
+        m_vp.add_log("[Y] 小队切人 | [K] 三人合击 | [H] 警戒伏击 | [T] 阵型切换 | [L] 高空狙击 | [U] 拾取 | [B] 遭遇战");
         return true;
     }
 
