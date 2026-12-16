@@ -50,18 +50,27 @@ public:
     ) {
         bool action_took_turn = false;
 
-        // 0. 若玩家已阵亡，仅允许 [F9] 读档或 [ESC] 关闭阵亡弹窗
+        // 0. 若玩家已阵亡，禁止 ESC 关闭与 F5 覆盖存档，仅允许 [F9] 读快速档或 [R] 读自动存档重开
         if (vp.show_game_over_modal) {
-            if (key == SDLK_F9) {
+            if (key == SDLK_F9 || key == SDLK_R) {
+                std::string target_save = (key == SDLK_F9) ? "assets/saves/quick_save.json" : "assets/saves/autosave.json";
                 std::vector<std::string> l_logs;
-                if (SaveLoadSystem::load_game("assets/saves/quick_save.json", reg, map, state, kalam, l_logs, vp.world)) {
-                    vp.show_game_over_modal = false;
-                    vp.view_elevation = reg.get<PositionComponent>(kalam).elevation;
-                    vp.update_fov(reg, vp.world ? vp.world->active_map() : map, kalam);
+                bool loaded = SaveLoadSystem::load_game(target_save, reg, map, state, kalam, l_logs, vp.world);
+                if (!loaded && key == SDLK_F9) {
+                    loaded = SaveLoadSystem::load_game("assets/saves/autosave.json", reg, map, state, kalam, l_logs, vp.world);
+                }
+                if (loaded) {
+                    SaveLoadSystem::resolve_key_entities(reg, quick_ben, claw);
+                    Entity controlled = active_controlled_actor(state, reg, kalam);
+                    if (kalam != NULL_ENTITY && reg.has<ActorComponent>(kalam) && reg.get<ActorComponent>(kalam).is_alive) {
+                        vp.show_game_over_modal = false;
+                    }
+                    if (controlled != NULL_ENTITY && reg.has<PositionComponent>(controlled)) {
+                        vp.view_elevation = reg.get<PositionComponent>(controlled).elevation;
+                        vp.update_fov(reg, vp.world ? vp.world->active_map() : map, controlled);
+                    }
                 }
                 for (const auto& l : l_logs) vp.add_log(l);
-            } else if (key == SDLK_ESCAPE) {
-                vp.show_game_over_modal = false;
             }
             return;
         }
@@ -148,10 +157,11 @@ public:
             }
 
             case SDLK_E: {
-                Entity nearby = InteractionSystem::find_nearby_interactable(kalam, reg, 2);
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                Entity nearby = InteractionSystem::find_nearby_interactable(controlled, reg, 2, &state);
                 if (nearby != NULL_ENTITY) {
                     vp.active_dialogue_npc = nearby;
-                    vp.current_dialogue = DialogueSystem::get_dialogue_for(nearby, kalam, reg);
+                    vp.current_dialogue = DialogueSystem::get_dialogue_for(nearby, controlled, reg);
                     vp.add_log(">>> 与 [" + vp.current_dialogue.speaker_name + "] 开启对话互动...");
                 } else {
                     vp.add_log("周边 2 格内没有可交互的同盟或市民 NPC。");
@@ -186,10 +196,14 @@ public:
                     vp.view_elevation = ElevationLevel::Street;
                     vp.add_log("[视口] 切换至【街面层 (Street)】- 鹅卵石路与巡逻");
                 }
-                vp.update_fov(reg, map, kalam);
+                vp.update_fov(reg, map, active_controlled_actor(state, reg, kalam));
                 break;
 
             case SDLK_F5: {
+                if (vp.show_game_over_modal || (kalam != NULL_ENTITY && reg.has<ActorComponent>(kalam) && !reg.get<ActorComponent>(kalam).is_alive)) {
+                    vp.add_log("[存档禁止] 玩家已阵亡，禁止覆盖快速存档！");
+                    break;
+                }
                 std::vector<std::string> s_logs;
                 SaveLoadSystem::save_game("assets/saves/quick_save.json", reg, map, state, kalam, s_logs, vp.world);
                 for (const auto& l : s_logs) vp.add_log(l);
@@ -200,11 +214,12 @@ public:
                 std::vector<std::string> l_logs;
                 if (SaveLoadSystem::load_game("assets/saves/quick_save.json", reg, map, state, kalam, l_logs, vp.world)) {
                     SaveLoadSystem::resolve_key_entities(reg, quick_ben, claw);
-                    if (kalam != NULL_ENTITY && reg.has<PositionComponent>(kalam)) {
-                        vp.view_elevation = reg.get<PositionComponent>(kalam).elevation;
+                    Entity controlled = active_controlled_actor(state, reg, kalam);
+                    if (controlled != NULL_ENTITY && reg.has<PositionComponent>(controlled)) {
+                        vp.view_elevation = reg.get<PositionComponent>(controlled).elevation;
                     }
                     DarujhistanMap& active_m = vp.world ? vp.world->active_map() : map;
-                    vp.update_fov(reg, active_m, kalam);
+                    vp.update_fov(reg, active_m, controlled);
                 }
                 for (const auto& l : l_logs) vp.add_log(l);
                 break;
@@ -212,13 +227,18 @@ public:
 
             case SDLK_P: {
                 if (vp.world) {
+                    Entity controlled = active_controlled_actor(state, reg, kalam);
                     std::vector<std::string> p_logs;
-                    std::vector<Entity> squad_companions{quick_ben};
-                    if (state.squad.fiddler_entity != NULL_ENTITY) squad_companions.push_back(state.squad.fiddler_entity);
-                    if (vp.world->try_transition(kalam, reg, p_logs, squad_companions, &state.screen_fx)) {
-                        vp.view_elevation = reg.get<PositionComponent>(kalam).elevation;
-                        vp.update_fov(reg, vp.world->active_map(), kalam);
+                    std::vector<Entity> squad_companions;
+                    for (Entity mem : {kalam, quick_ben, state.squad.fiddler_entity}) {
+                        if (mem != NULL_ENTITY && mem != controlled) squad_companions.push_back(mem);
+                    }
+                    if (vp.world->try_transition(controlled, reg, p_logs, squad_companions, &state.screen_fx)) {
+                        vp.view_elevation = reg.get<PositionComponent>(controlled).elevation;
+                        vp.update_fov(reg, vp.world->active_map(), controlled);
                         SideQuestSystem::on_sector_entered(vp.world->active_sector_id(), reg, state, kalam, p_logs);
+                        std::vector<std::string> auto_logs;
+                        SaveLoadSystem::save_game("assets/saves/autosave.json", reg, vp.world->active_map(), state, kalam, auto_logs, vp.world);
                         action_took_turn = true;
                     }
                     for (const auto& l : p_logs) vp.add_log(l);
@@ -229,15 +249,16 @@ public:
             }
 
             case SDLK_G: {
-                if (!reg.has<PositionComponent>(kalam)) break;
-                auto& p_pos = reg.get<PositionComponent>(kalam);
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (!reg.has<PositionComponent>(controlled)) break;
+                auto& p_pos = reg.get<PositionComponent>(controlled);
                 if (p_pos.elevation == ElevationLevel::Street) {
                     const auto& cell = map.get_cell(p_pos.coord, ElevationLevel::Street);
                     if (cell.terrain == TileTerrain::SewerGrateStairs) {
                         p_pos.elevation = ElevationLevel::Underground;
                         vp.view_elevation = ElevationLevel::Underground;
-                        vp.add_log(">>> 卡拉姆掀开铁栅栏，顺着生锈铁梯滑入【地下深处阴暗墓穴】！");
-                        vp.update_fov(reg, map, kalam);
+                        vp.add_log(">>> 掀开铁栅栏，顺着生锈铁梯滑入【地下深处阴暗墓穴】！");
+                        vp.update_fov(reg, map, controlled);
                         action_took_turn = true;
                     } else {
                         vp.add_log("当前街面位置没有通往地下的下水道铁格栅 (Sewer Grate)。");
@@ -247,8 +268,8 @@ public:
                     if (cell.terrain == TileTerrain::SewerGrateStairs) {
                         p_pos.elevation = ElevationLevel::Street;
                         vp.view_elevation = ElevationLevel::Street;
-                        vp.add_log(">>> 卡拉姆攀爬铁梯，推开街面铁栅栏返回【达鲁基斯坦街市】！");
-                        vp.update_fov(reg, map, kalam);
+                        vp.add_log(">>> 攀爬铁梯，推开街面铁栅栏返回【达鲁基斯坦街市】！");
+                        vp.update_fov(reg, map, controlled);
                         action_took_turn = true;
                     } else {
                         vp.add_log("当前地下墓穴位置没有向上攀爬的排水铁梯。");
@@ -279,10 +300,11 @@ public:
                 break;
 
             case SDLK_M: {
-                if (!reg.has<PositionComponent>(kalam)) break;
-                auto& p_pos = reg.get<PositionComponent>(kalam);
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (!reg.has<PositionComponent>(controlled)) break;
+                auto& p_pos = reg.get<PositionComponent>(controlled);
                 std::vector<std::string> m_logs;
-                if (SquadTacticsSystem::deploy_mine(kalam, p_pos.coord, p_pos.elevation, reg, state, m_logs)) {
+                if (SquadTacticsSystem::deploy_mine(controlled, p_pos.coord, p_pos.elevation, reg, state, m_logs)) {
                     state.audio.emit_sfx(SfxEvent::MineArm);
                 }
                 for (const auto& l : m_logs) vp.add_log(l);
@@ -384,8 +406,9 @@ public:
             }
 
             case SDLK_2: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
                 SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
-                ElevationLevel cur_elev = reg.has<PositionComponent>(kalam) ? reg.get<PositionComponent>(kalam).elevation : ElevationLevel::Street;
+                ElevationLevel cur_elev = reg.has<PositionComponent>(controlled) ? reg.get<PositionComponent>(controlled).elevation : ElevationLevel::Street;
                 Vec2i bomb_target{10, 6};
                 if (vp.selected_target != NULL_ENTITY && reg.has<PositionComponent>(vp.selected_target) &&
                     reg.get<PositionComponent>(vp.selected_target).sector == cur_sec) {
@@ -394,13 +417,13 @@ public:
                            reg.has<ActorComponent>(claw) && reg.get<ActorComponent>(claw).is_alive &&
                            reg.get<PositionComponent>(claw).sector == cur_sec) {
                     bomb_target = reg.get<PositionComponent>(claw).coord;
-                } else if (reg.has<PositionComponent>(kalam)) {
-                    Vec2i kp = reg.get<PositionComponent>(kalam).coord;
+                } else if (reg.has<PositionComponent>(controlled)) {
+                    Vec2i kp = reg.get<PositionComponent>(controlled).coord;
                     bomb_target = {std::clamp(kp.x + 2, 1, map.width() - 2), kp.y};
                 }
                 std::vector<std::string> b_logs;
                 state.audio.emit_sfx(SfxEvent::Explosion);
-                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Burner, bomb_target, reg, map, false, &b_logs, state.deck.active_card.moranth_blast_mult);
+                BlueFireGasSystem::throw_moranth_munition(controlled, MoranthMunitionType::Burner, bomb_target, reg, map, false, &b_logs, state.deck.active_card.moranth_blast_mult);
                 for (const auto& l : b_logs) vp.add_log(l);
 
                 std::vector<std::string> haz_logs;
@@ -481,8 +504,9 @@ public:
             }
 
             case SDLK_7: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
                 SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
-                ElevationLevel cur_elev = reg.has<PositionComponent>(kalam) ? reg.get<PositionComponent>(kalam).elevation : ElevationLevel::Street;
+                ElevationLevel cur_elev = reg.has<PositionComponent>(controlled) ? reg.get<PositionComponent>(controlled).elevation : ElevationLevel::Street;
                 Vec2i blast_target = {10, 6};
                 Entity boss = state.storyline.boss_raest_entity;
                 if (boss != NULL_ENTITY && reg.has<PositionComponent>(boss) &&
@@ -493,7 +517,7 @@ public:
                     blast_target = reg.get<PositionComponent>(vp.selected_target).coord;
                 }
                 std::vector<std::string> cusser_logs;
-                BlueFireGasSystem::throw_moranth_munition(kalam, MoranthMunitionType::Sharper, blast_target, reg, map, true, &cusser_logs, state.deck.active_card.moranth_blast_mult);
+                BlueFireGasSystem::throw_moranth_munition(controlled, MoranthMunitionType::Sharper, blast_target, reg, map, true, &cusser_logs, state.deck.active_card.moranth_blast_mult);
                 for (const auto& l : cusser_logs) vp.add_log(l);
 
                 std::vector<std::string> haz_logs;
@@ -589,9 +613,10 @@ public:
             }
 
             case SDLK_U: {
+                Entity controlled = active_controlled_actor(state, reg, kalam);
                 std::vector<std::string> l_logs;
-                int32_t picked = LootSystem::pickup_loot_at(kalam, reg, state, 2, &l_logs);
-                int32_t equipped = LootSystem::auto_equip_best_gear(kalam, reg, &l_logs);
+                int32_t picked = LootSystem::pickup_loot_at(controlled, reg, state, 2, &l_logs);
+                int32_t equipped = LootSystem::auto_equip_best_gear(controlled, reg, &l_logs);
                 if (picked == 0 && equipped == 0) {
                     vp.add_log("周围 2 格内暂无可拾取战利品，亦无可替换的更优装备。");
                 } else {
@@ -601,8 +626,9 @@ public:
             }
 
             case SDLK_B: {
-                if (reg.has<PositionComponent>(kalam)) {
-                    SectorId sec = reg.get<PositionComponent>(kalam).sector;
+                Entity controlled = active_controlled_actor(state, reg, kalam);
+                if (reg.has<PositionComponent>(controlled)) {
+                    SectorId sec = reg.get<PositionComponent>(controlled).sector;
                     auto* sk = SkirmishSystem::find_skirmish_for_sector(state, sec);
                     if (sk && !sk->started) {
                         std::vector<std::string> sk_logs;
@@ -820,8 +846,9 @@ public:
     ) {
         DarujhistanMap& active_m = vp.world ? vp.world->active_map() : map;
 
+        Entity controlled = active_controlled_actor(state, reg, kalam);
         std::vector<std::string> ai_logs;
-        AISystem::advance_energy_scheduled_turns(reg, active_m, state, kalam, ai_logs);
+        AISystem::advance_energy_scheduled_turns(reg, active_m, state, controlled, ai_logs);
         WarrenSystem::tick_stress_decay(reg, state, 14.0f);
         TacticalCombatSystem::tick_all_status_effects(reg, active_m, state, ai_logs);
         SkirmishSystem::advance_skirmishes(reg, state, ai_logs);

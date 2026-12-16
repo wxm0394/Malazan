@@ -556,7 +556,24 @@ public:
 
             json root = json::parse(in_file);
 
-            // 1. 清空现有世界与 ECS 注册表，确保可从空 Registry 无损重建
+            // 1. 先撤回上一局遗留的阿扎斯封印墙体，避免读入封印前存档时旧墙残留
+            if (!state.storyline.azath_sealed_tiles.empty()) {
+                DarujhistanMap& prev_az_map = (world && world->has_sector(SectorId::PhoenixInnQuarter))
+                    ? world->get_sector(SectorId::PhoenixInnQuarter).map()
+                    : map;
+                for (const auto& tp : state.storyline.azath_sealed_tiles) {
+                    if (prev_az_map.in_bounds(tp)) {
+                        auto& street = prev_az_map.get_cell(tp, ElevationLevel::Street);
+                        if (street.original_street_terrain != TileTerrain::BuildingWall) {
+                            street.terrain = street.original_street_terrain;
+                            street.blocks_movement = false;
+                            street.blocks_sight = false;
+                        }
+                    }
+                }
+            }
+
+            // 清空现有世界与 ECS 注册表，确保可从空 Registry 无损重建
             state.reset();
             reg.clear();
 

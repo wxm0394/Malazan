@@ -198,9 +198,8 @@ private:
             }
 
             bool hostile_to_player = FactionSystem::are_factions_hostile(actor.faction, player_actor.faction);
-            // 兼容已有泰兰等测试：若未发现敌对 AI 且自身并非友方阵营，仍可感知玩家
-            bool can_target_player = hostile_to_player ||
-                                     (actor.faction == Faction::TlanImass);
+            // 敌对判定统一走 FactionSystem::are_factions_hostile 单一真相来源
+            bool can_target_player = hostile_to_player;
             int32_t dist_to_player = pos.coord.manhattan_dist(player_pos.coord);
             bool can_see_player = false;
             if (can_target_player && dist_to_player <= ai_comp.sight_range) {
@@ -520,12 +519,8 @@ private:
         TacticalModifiers mod = TacticalCombatSystem::evaluate_tactical_modifiers(attacker, target, reg, map, false, &state);
         int32_t dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(atk_comp.attack_power) * mod.damage_multiplier)));
 
-        float intensity = 0.0f;
         auto& target_pos = reg.get<PositionComponent>(target);
-        if (OtataralSystem::is_suppressed_at(target_pos.coord, target_pos.elevation, reg, &intensity, atk_actor.faction, target_pos.sector)) {
-            dmg = static_cast<int32_t>(dmg * (1.0f - 0.4f * intensity));
-            out_logs.push_back("【奥塔拉尔压制!】目标的生锈死域弱化了 [" + atk_actor.name + "] 的暗影淬毒效果!");
-        }
+        // 奥塔拉尔仅压制沃伦魔法，不对普通物理斩击/穿刺提供常驻减伤
 
         // 装备护甲减伤
         if (reg.has<InventoryComponent>(target)) {
