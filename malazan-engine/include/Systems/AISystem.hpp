@@ -14,6 +14,7 @@
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
+#include "Systems/TacticalCombatSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -72,6 +73,12 @@ public:
 
             if (ai_comp.skill_cooldown > 0) {
                 ai_comp.skill_cooldown--;
+            }
+
+            if (TacticalCombatSystem::is_stunned(ai_ent, reg)) {
+                out_logs.push_back("【震荡眩晕】[" + actor.name + "] 陷入眩晕状态，本回合无法行动！");
+                energy.consume(1000);
+                continue;
             }
 
             // 0. 若是贾格特暴君 Boss，执行专属三阶段状态机与首领技能
@@ -159,7 +166,7 @@ public:
                 }
 
                 if (active_dist <= ai_comp.attack_range) {
-                    execute_ai_attack(ai_ent, active_target, player_ent, reg, state, out_logs);
+                    execute_ai_attack(ai_ent, active_target, player_ent, reg, map, state, out_logs);
                     energy.consume(1000);
                     continue;
                 }
@@ -173,6 +180,7 @@ public:
                     pos.elevation = path[1].elev;
                     out_logs.push_back("[" + actor.name + "] 施展暗影步沿巷道绕行逼近 ("
                                        + std::to_string(pos.coord.x) + "," + std::to_string(pos.coord.y) + ")");
+                    TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
                 }
                 energy.consume(1000);
 
@@ -187,6 +195,7 @@ public:
                     if (path.size() >= 2) {
                         pos.coord = path[1].pos;
                         pos.elevation = path[1].elev;
+                        TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
                     }
                     energy.consume(1000);
                 }
@@ -202,6 +211,7 @@ public:
                         if (path.size() >= 2) {
                             pos.coord = path[1].pos;
                             pos.elevation = path[1].elev;
+                            TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
                         }
                     }
                 }
@@ -265,8 +275,10 @@ private:
 
         int32_t dist = boss_pos.coord.manhattan_dist(player_pos.coord);
 
-        // 2. 按当前阶段施放首领技能
-        if (tyrant.phase == BossPhase::Phase1_FrostBastion) {
+        // 2. 按当前阶段施放首领技能（若遭奥塔拉尔禁魔则跳过沃伦首领技）
+        if (TacticalCombatSystem::is_silenced(boss_ent, reg)) {
+            out_logs.push_back("【奥塔拉尔禁魔】[" + boss_actor.name + "] 的太古冰霜沃伦遭反魔矿封锁，无法施放首领法术！");
+        } else if (tyrant.phase == BossPhase::Phase1_FrostBastion) {
             if (tyrant.is_empowered && tyrant.bulwark_cooldown == 0 && tyrant.frost_armor < 100) {
                 tyrant.frost_armor = std::min(100, tyrant.frost_armor + 15);
                 tyrant.bulwark_cooldown = 3;
@@ -325,6 +337,7 @@ private:
             boss_pos.coord = path[1].pos;
             out_logs.push_back("[" + boss_actor.name + "] 踏碎青石板大步逼近 ("
                                + std::to_string(boss_pos.coord.x) + "," + std::to_string(boss_pos.coord.y) + ")");
+            TacticalCombatSystem::check_overwatch_triggers(boss_ent, reg, map, state, out_logs);
         }
     }
 
@@ -347,6 +360,10 @@ private:
         auto& player_actor = reg.get<ActorComponent>(player_ent);
 
         if (ai_comp.skill_cooldown > 0) return false;
+        if (TacticalCombatSystem::is_silenced(ai_ent, reg) && !reg.has<OtataralComponent>(ai_ent)) {
+            out_logs.push_back("【奥塔拉尔禁魔】[" + actor.name + "] 的沃伦脉络遭反魔压制，无法施放阵营特技！");
+            return false;
+        }
 
         // 0. 帝国副官洛恩 (持有奥塔拉尔铁剑)：近距离 (<=2 格) 触发【奥塔拉尔断魔斩】
         if (actor.faction == Faction::ImperialClaw && reg.has<OtataralComponent>(ai_ent) && dist_to_player <= 2) {
@@ -416,6 +433,7 @@ private:
         Entity target,
         Entity player_ent,
         Registry& reg,
+        const DarujhistanMap& map,
         WorldState& state,
         std::vector<std::string>& out_logs
     ) {
@@ -423,7 +441,8 @@ private:
         auto& atk_comp = reg.get<AIComponent>(attacker);
         auto& vic_actor = reg.get<ActorComponent>(target);
 
-        int32_t dmg = atk_comp.attack_power;
+        TacticalModifiers mod = TacticalCombatSystem::evaluate_tactical_modifiers(attacker, target, reg, map, false);
+        int32_t dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(atk_comp.attack_power) * mod.damage_multiplier)));
 
         float intensity = 0.0f;
         auto& target_pos = reg.get<PositionComponent>(target);
@@ -457,7 +476,8 @@ private:
         }
         state.audio.emit_sfx(SfxEvent::SwordSlash);
         out_logs.push_back(">>> [" + atk_actor.name + "] 交锋重创 ["
-                           + vic_actor.name + "]！造成 " + std::to_string(dmg) + " 点伤害！");
+                           + vic_actor.name + "]！造成 " + std::to_string(dmg) + " 点伤害！" +
+                           (mod.tag_summary.empty() ? "" : (" " + mod.tag_summary)));
 
         // 阵营遭遇战或敌方倒下时掉落战场战利品
         if (target != player_ent && !vic_actor.is_alive) {

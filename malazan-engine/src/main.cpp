@@ -21,6 +21,7 @@
 #include "Systems/LootSystem.hpp"
 #include "Systems/SkirmishSystem.hpp"
 #include "Systems/VfxSystem.hpp"
+#include "Systems/TacticalCombatSystem.hpp"
 #include "Systems/InteractionSystem.hpp"
 #include "Story/DialogueSystem.hpp"
 #include "World/WorldSector.hpp"
@@ -1198,8 +1199,151 @@ int main(int argc, char* argv[]) {
         std::cout << "  [战场特效与浮字引擎通过] 蓝火爆炸/三人合击粒子、512 粒子池上限保护与浮字飘升回收校验完成\n";
     }
 
+
+
+    // ------------------------------------------------------------------------
+    // 测试 23: 战术深度扩展 — 掩体/高地/夹击、6 类异常状态、警戒伏击拦截与存档持久化 (Phase 13)
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 23: 掩体高地夹击、异常状态与警戒伏击拦截 (TacticalCombatSystem)] --- \n";
+    {
+        Registry t_reg;
+        WorldState t_state;
+        WorldManager t_world = WorldManager::create_darujhistan_world();
+        DarujhistanMap& t_map = t_world.sectors().at(SectorId::PhoenixInnQuarter)->map();
+        std::vector<std::string> t_logs;
+
+        // 找一个面向北方紧邻建筑墙/煤气灯的街面坐标测试掩体，或直接构造受掩体保护的目标位置
+        Vec2i cover_target_pos{8, 8};
+        Vec2i cover_attacker_pos{8, 5};
+        bool found_cover_spot = false;
+        for (int32_t y = 3; y < t_map.height() - 3 && !found_cover_spot; ++y) {
+            for (int32_t x = 3; x < t_map.width() - 3 && !found_cover_spot; ++x) {
+                Vec2i cand{x, y};
+                if (t_map.get_cell(cand, ElevationLevel::Street).blocks_movement) continue;
+                Vec2i north{x, y - 1};
+                const Cell& nc = t_map.get_cell(north, ElevationLevel::Street);
+                if (nc.blocks_sight || nc.terrain == TileTerrain::BuildingWall || nc.has_gas_lamp) {
+                    cover_target_pos = cand;
+                    cover_attacker_pos = {x, y - 2};
+                    found_cover_spot = true;
+                }
+            }
+        }
+        require(found_cover_spot, "凤凰客栈街区应存在可触发方向掩体的墙体/煤气灯格位");
+
+        Entity t_kalam = t_reg.create_entity();
+        t_reg.emplace<PositionComponent>(t_kalam, PositionComponent{.coord = cover_attacker_pos, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        t_reg.emplace<ActorComponent>(t_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 140, 140, true});
+        t_reg.emplace<TurnEnergyComponent>(t_kalam, TurnEnergyComponent{1000, 120});
+
+        Entity t_qben = t_reg.create_entity();
+        t_reg.emplace<PositionComponent>(t_qben, PositionComponent{.coord = {1, 1}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        t_reg.emplace<ActorComponent>(t_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
+        t_reg.emplace<TurnEnergyComponent>(t_qben, TurnEnergyComponent{1000, 110});
+
+        Entity t_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(t_reg, t_state, t_kalam, t_qben, &t_logs);
+        t_reg.get<PositionComponent>(t_fiddler).coord = {1, 2};
+
+        Entity t_enemy = t_reg.create_entity();
+        t_reg.emplace<PositionComponent>(t_enemy, PositionComponent{.coord = cover_target_pos, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
+        t_reg.emplace<ActorComponent>(t_enemy, ActorComponent{"帝国爪牙哨兵", Faction::ImperialClaw, 300, 300, true});
+        AIComponent t_ai; t_ai.state = AIBehaviorState::Combat; t_ai.sight_range = 8; t_ai.attack_range = 1; t_ai.attack_power = 24;
+        t_reg.emplace<AIComponent>(t_enemy, std::move(t_ai));
+        t_reg.emplace<TurnEnergyComponent>(t_enemy, TurnEnergyComponent{1000, 100});
+
+        // 23A. 方向掩体 (-30%) 与高地压制 (+25%)
+        auto mod_cover = TacticalCombatSystem::evaluate_tactical_modifiers(t_kalam, t_enemy, t_reg, t_map, false);
+        require(mod_cover.target_in_cover && mod_cover.damage_multiplier < 0.75f,
+                "正面隔墙/煤气灯攻击应触发方向掩体 -30% 减伤");
+
+        t_reg.get<PositionComponent>(t_kalam).elevation = ElevationLevel::Rooftop;
+        auto mod_high = TacticalCombatSystem::evaluate_tactical_modifiers(t_kalam, t_enemy, t_reg, t_map, false);
+        require(mod_high.has_high_ground && mod_high.crit_bonus_pct >= 15,
+                "屋顶攻击街面应触发高地压制 (+25% 伤害 / +15% 暴击)");
+
+        // 23B. 队友夹击围攻破掩体 (+30% 伤害并直接无视方向掩体)
+        t_reg.get<PositionComponent>(t_qben).coord = {cover_target_pos.x + 1, cover_target_pos.y};
+        t_reg.get<PositionComponent>(t_fiddler).coord = {cover_target_pos.x, cover_target_pos.y + 1};
+        auto mod_flank = TacticalCombatSystem::evaluate_tactical_modifiers(t_kalam, t_enemy, t_reg, t_map, false);
+        require(mod_flank.is_flanked && mod_flank.flanking_allies == 2 && !mod_flank.target_in_cover,
+                "2 名盟友近身夹击应达到 +30% 夹击加成并直接破除目标掩体");
+
+        int32_t struck = TacticalCombatSystem::execute_tactical_attack(
+            t_kalam, t_enemy, 40, DamageType::PhysicalPierce, t_reg, t_map, t_state, t_logs,
+            StatusEffectType::Burning, 2, 12);
+        require(struck > 55 && t_state.tactics.total_high_ground_strikes == 1 && t_state.tactics.total_flanks_executed == 1,
+                "高地+双夹击战术打击应造成显著放大伤害并记录高地/夹击统计");
+
+        // 23C. 6 类异常状态校验（灼烧/中毒/流血 DoT、严寒降攻、奥塔拉尔禁魔、震荡眩晕跳过 AI 回合）
+        TacticalCombatSystem::apply_status(t_enemy, StatusEffectType::Poisoned, 2, 8, t_reg, t_state, t_logs);
+        TacticalCombatSystem::apply_status(t_enemy, StatusEffectType::Bleeding, 2, 6, t_reg, t_state, t_logs);
+        TacticalCombatSystem::apply_status(t_enemy, StatusEffectType::Chilled, 2, 0, t_reg, t_state, t_logs);
+        TacticalCombatSystem::apply_status(t_enemy, StatusEffectType::OtataralSilenced, 2, 0, t_reg, t_state, t_logs);
+        TacticalCombatSystem::apply_status(t_enemy, StatusEffectType::Stunned, 1, 0, t_reg, t_state, t_logs);
+        require(TacticalCombatSystem::is_stunned(t_enemy, t_reg) && TacticalCombatSystem::is_silenced(t_enemy, t_reg),
+                "应正确挂载眩晕与奥塔拉尔禁魔状态");
+
+        int32_t hp_before_dot = t_reg.get<ActorComponent>(t_enemy).hp;
+        Vec2i enemy_pos_before = t_reg.get<PositionComponent>(t_enemy).coord;
+        AISystem::update_ai_turns(t_reg, t_map, t_state, t_kalam, t_logs);
+        require(t_reg.get<PositionComponent>(t_enemy).coord == enemy_pos_before,
+                "处于眩晕状态的 AI 敌军应跳过整个行动回合");
+
+        TacticalCombatSystem::tick_all_status_effects(t_reg, t_map, t_state, t_logs);
+        require(t_reg.get<ActorComponent>(t_enemy).hp == hp_before_dot - (12 + 8 + 6) &&
+                t_state.tactics.total_status_ticks >= 3 &&
+                !TacticalCombatSystem::is_stunned(t_enemy, t_reg),
+                "回合结算应精确扣除灼烧(12)+中毒(8)+流血(6)=26 点 DoT，并在 1 回合后清除眩晕");
+
+        // 23D. 警戒哨戒伏击拦截 (Overwatch) + AI 移动自动触发
+        t_reg.get<PositionComponent>(t_kalam).elevation = ElevationLevel::Street;
+        t_reg.get<PositionComponent>(t_kalam).coord = {10, 10};
+        t_reg.get<PositionComponent>(t_qben).coord = {10, 9};
+        t_reg.get<PositionComponent>(t_fiddler).coord = {9, 10};
+        t_reg.get<PositionComponent>(t_enemy).coord = {13, 10};
+
+        require(TacticalCombatSystem::enter_overwatch(t_fiddler, SquadMemberSlot::Fiddler, t_reg, t_state, t_logs),
+                "费德勒应成功进入 4 格警戒伏击姿态");
+        require(TacticalCombatSystem::enter_overwatch(t_qben, SquadMemberSlot::QuickBen, t_reg, t_state, t_logs),
+                "快本应成功进入 4 格警戒伏击姿态");
+
+        // AI 向卡拉姆逼近 1 格 -> 触发费德勒(莫兰斯眩晕爆破)与快本(沃伦火灼烧)双重警戒拦截
+        int32_t hp_before_ow = t_reg.get<ActorComponent>(t_enemy).hp;
+        AISystem::update_ai_turns(t_reg, t_map, t_state, t_kalam, t_logs);
+        require(t_state.tactics.total_overwatch_triggers >= 2 &&
+                t_reg.get<ActorComponent>(t_enemy).hp < hp_before_ow &&
+                TacticalCombatSystem::is_stunned(t_enemy, t_reg),
+                "敌军踏入警戒射程移动时应自动触发费德勒与快本双重伏击拦截并施加眩晕");
+
+        // 23E. 再次挂起警戒令并验证空 Registry 存档往返持久化
+        require(TacticalCombatSystem::enter_overwatch(t_kalam, SquadMemberSlot::Kalam, t_reg, t_state, t_logs),
+                "卡拉姆应成功挂起警戒哨戒令");
+        std::vector<std::string> s23_logs, l23_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase13_tactics.json", t_reg, t_world.active_map(), t_state, t_kalam, s23_logs, &t_world),
+                "Phase 13 存档写入失败");
+        Registry t_fresh_reg;
+        WorldState t_fresh_state;
+        WorldManager t_fresh_world = WorldManager::create_darujhistan_world();
+        Entity t_rebuilt_k = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase13_tactics.json", t_fresh_reg, t_fresh_world.active_map(), t_fresh_state, t_rebuilt_k, l23_logs, &t_fresh_world),
+                "Phase 13 读档重建失败");
+        require(t_fresh_state.tactics.active_overwatches.size() == 1 &&
+                t_fresh_state.tactics.active_overwatches[0].watcher == t_rebuilt_k &&
+                t_fresh_state.tactics.total_overwatch_triggers >= 2 &&
+                t_fresh_state.tactics.total_status_ticks >= 3,
+                "读档后应完整恢复警戒伏击令、监视者句柄及战术统计");
+        bool found_rebuilt_status = false;
+        for (auto [ent, st] : t_fresh_reg.view<StatusEffectComponent>()) {
+            (void)ent;
+            if (!st.effects.empty()) { found_rebuilt_status = true; break; }
+        }
+        require(found_rebuilt_status, "读档后实体的 StatusEffectComponent 异常状态列表应完整恢复");
+
+        std::cout << "  [深度战术系统通过] 方向掩体/高地压制/夹击破防、6 类异常状态、双人警戒拦截与空 Registry 存档往返校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 22 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 23 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

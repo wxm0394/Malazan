@@ -10,6 +10,7 @@
 #include "Components/DragnipurComponent.hpp"
 #include "Components/FactionReputationComponent.hpp"
 #include "Components/BossComponent.hpp"
+#include "Components/StatusEffectComponent.hpp"
 #include "Items/Item.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "World/WorldSector.hpp"
@@ -304,6 +305,19 @@ public:
                     ej["faction_reputation"] = {{"standing", rep_j}};
                 }
 
+                if (reg.has<StatusEffectComponent>(ent)) {
+                    const auto& st = reg.get<StatusEffectComponent>(ent);
+                    json st_arr = json::array();
+                    for (const auto& inst : st.effects) {
+                        st_arr.push_back({
+                            {"type", static_cast<uint8_t>(inst.type)},
+                            {"remaining_turns", inst.remaining_turns},
+                            {"potency", inst.potency}
+                        });
+                    }
+                    ej["status_effects"] = st_arr;
+                }
+
                 entities_arr.push_back(std::move(ej));
             }
             root["entities"] = std::move(entities_arr);
@@ -461,6 +475,25 @@ public:
                 {"combo_cooldown", state.squad.combo_cooldown},
                 {"total_combos_executed", state.squad.total_combos_executed},
                 {"follow_leader", state.squad.follow_leader}
+            };
+
+            // Phase 13: 战术警戒哨戒与状态统计持久化
+            json ow_arr = json::array();
+            for (const auto& ow : state.tactics.active_overwatches) {
+                ow_arr.push_back({
+                    {"watcher", ow.watcher},
+                    {"slot", static_cast<uint8_t>(ow.slot)},
+                    {"sector", static_cast<uint8_t>(ow.sector)},
+                    {"range", ow.range},
+                    {"shots_remaining", ow.shots_remaining}
+                });
+            }
+            root["tactics"] = {
+                {"active_overwatches", ow_arr},
+                {"total_overwatch_triggers", state.tactics.total_overwatch_triggers},
+                {"total_flanks_executed", state.tactics.total_flanks_executed},
+                {"total_high_ground_strikes", state.tactics.total_high_ground_strikes},
+                {"total_status_ticks", state.tactics.total_status_ticks}
             };
 
             std::ofstream out_file(filepath);
@@ -743,6 +776,18 @@ public:
                         }
                         reg.emplace<FactionReputationComponent>(ent, std::move(rep));
                     }
+
+                    if (ej.contains("status_effects") && ej["status_effects"].is_array()) {
+                        StatusEffectComponent st;
+                        for (const auto& sj : ej["status_effects"]) {
+                            st.effects.push_back(StatusEffectInstance{
+                                .type = static_cast<StatusEffectType>(sj.value("type", static_cast<uint8_t>(0))),
+                                .remaining_turns = sj.value("remaining_turns", 1),
+                                .potency = sj.value("potency", 8)
+                            });
+                        }
+                        reg.emplace<StatusEffectComponent>(ent, std::move(st));
+                    }
                 }
             }
 
@@ -938,6 +983,31 @@ public:
                     state.squad.quick_ben_entity = ent;
                 } else if (act.name.find("费德勒") != std::string::npos || act.name.find("Fiddler") != std::string::npos) {
                     state.squad.fiddler_entity = ent;
+                }
+            }
+
+            if (root.contains("tactics") && root["tactics"].is_object()) {
+                const auto& tj = root["tactics"];
+                state.tactics.total_overwatch_triggers = tj.value("total_overwatch_triggers", static_cast<uint32_t>(0));
+                state.tactics.total_flanks_executed = tj.value("total_flanks_executed", static_cast<uint32_t>(0));
+                state.tactics.total_high_ground_strikes = tj.value("total_high_ground_strikes", static_cast<uint32_t>(0));
+                state.tactics.total_status_ticks = tj.value("total_status_ticks", static_cast<uint32_t>(0));
+                state.tactics.active_overwatches.clear();
+                if (tj.contains("active_overwatches") && tj["active_overwatches"].is_array()) {
+                    for (const auto& owj : tj["active_overwatches"]) {
+                        auto slot = static_cast<SquadMemberSlot>(owj.value("slot", static_cast<uint8_t>(SquadMemberSlot::Kalam)));
+                        Entity watcher = owj.value("watcher", NULL_ENTITY);
+                        if (slot == SquadMemberSlot::Kalam && state.squad.kalam_entity != NULL_ENTITY) watcher = state.squad.kalam_entity;
+                        else if (slot == SquadMemberSlot::QuickBen && state.squad.quick_ben_entity != NULL_ENTITY) watcher = state.squad.quick_ben_entity;
+                        else if (slot == SquadMemberSlot::Fiddler && state.squad.fiddler_entity != NULL_ENTITY) watcher = state.squad.fiddler_entity;
+                        state.tactics.active_overwatches.push_back(OverwatchOrder{
+                            .watcher = watcher,
+                            .slot = slot,
+                            .sector = static_cast<SectorId>(owj.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter))),
+                            .range = owj.value("range", 4),
+                            .shots_remaining = owj.value("shots_remaining", 1)
+                        });
+                    }
                 }
             }
 
