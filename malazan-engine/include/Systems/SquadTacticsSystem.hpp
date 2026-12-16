@@ -111,6 +111,19 @@ public:
 
                     if (mine.elev == ElevationLevel::Rooftop) {
                         map.collapse_rooftop(mine.pos);
+                    } else if (mine.elev == ElevationLevel::Street) {
+                        const Vec2i cdirs[] = {{0,0},{1,0},{-1,0},{0,1},{0,-1}};
+                        for (const auto& d : cdirs) {
+                            bool lamp_rup = false;
+                            Vec2i pt = mine.pos + d;
+                            if (map.damage_cover_at(pt, ElevationLevel::Street, 80, &lamp_rup)) {
+                                state.tactics.total_covers_destroyed++;
+                                out_logs.push_back("    * 定向雷冲击波摧毁了 (" + std::to_string(pt.x) + "," + std::to_string(pt.y) + ") 处街面掩体！");
+                                if (lamp_rup) {
+                                    state.hazards.active_gas_clouds.push_back(GasCloud{.pos = pt, .elev = ElevationLevel::Street, .concentration = 90.0f, .is_combustible = true});
+                                }
+                            }
+                        }
                     }
                     out_logs.push_back("=================================================================");
                     break;
@@ -432,18 +445,48 @@ public:
         return state.squad.active_slot;
     }
 
-    // 编队同步：主控移动或跨区时，其余两名存活队员自动跟进至战术阵位
+    static std::string formation_to_name(SquadFormation f) {
+        switch (f) {
+            case SquadFormation::WedgeAssault:     return "楔形突击阵(+15%攻)";
+            case SquadFormation::PhalanxShield:    return "盾墙防御阵(-20%伤)";
+            case SquadFormation::RooftopOverwatch: return "高空狙击阵(+2警戒/+15%高地)";
+        }
+        return "楔形突击阵";
+    }
+
+    static SquadFormation cycle_formation(
+        Registry& reg,
+        const DarujhistanMap& map,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        state.squad.formation = static_cast<SquadFormation>((static_cast<uint8_t>(state.squad.formation) + 1) % 3);
+        sync_squad_formation(reg, map, state, true);
+        state.audio.emit_sfx(SfxEvent::UiClick);
+        out_logs.push_back("【战术阵型切换】破桥军变阵 -> " + formation_to_name(state.squad.formation));
+        return state.squad.formation;
+    }
+
+    // 编队同步：主控移动/跨区或主动变阵时，其余两名存活队员自动部署至对应阵型战术阵位
     static void sync_squad_formation(
         Registry& reg,
         const DarujhistanMap& map,
-        WorldState& state
+        WorldState& state,
+        bool force_reposition = false
     ) {
         if (!state.squad.follow_leader) return;
         Entity leader = get_active_member(state, reg);
         if (leader == NULL_ENTITY || !reg.has<PositionComponent>(leader)) return;
         const auto& lpos = reg.get<PositionComponent>(leader);
 
-        const Vec2i offsets[2] = {{-1, 0}, {1, 0}};
+        Vec2i offsets[2] = {{-1, 0}, {1, 0}};
+        if (state.squad.formation == SquadFormation::PhalanxShield) {
+            offsets[0] = {0, 1};
+            offsets[1] = {0, -1};
+        } else if (state.squad.formation == SquadFormation::RooftopOverwatch) {
+            offsets[0] = {-2, 0};
+            offsets[1] = {2, 0};
+        }
         int offset_idx = 0;
 
         for (SquadMemberSlot s : {SquadMemberSlot::Kalam, SquadMemberSlot::QuickBen, SquadMemberSlot::Fiddler}) {
@@ -453,7 +496,8 @@ public:
             if (!reg.has<PositionComponent>(m)) continue;
 
             auto& mpos = reg.get<PositionComponent>(m);
-            bool need_warp = (mpos.sector != lpos.sector) ||
+            bool need_warp = force_reposition ||
+                             (mpos.sector != lpos.sector) ||
                              (mpos.elevation != lpos.elevation) ||
                              (mpos.coord.manhattan_dist(lpos.coord) > 3);
             if (need_warp) {
@@ -462,6 +506,12 @@ public:
                     std::clamp(lpos.coord.x + off.x, 1, map.width() - 2),
                     std::clamp(lpos.coord.y + off.y, 1, map.height() - 2)
                 };
+                if (map.in_bounds(dest) && map.get_cell(dest, lpos.elevation).blocks_movement) {
+                    Vec2i fallback{std::clamp(lpos.coord.x + (off.x > 0 ? 1 : (off.x < 0 ? -1 : 0)), 1, map.width() - 2),
+                                   std::clamp(lpos.coord.y + (off.y > 0 ? 1 : (off.y < 0 ? -1 : 0)), 1, map.height() - 2)};
+                    if (!map.get_cell(fallback, lpos.elevation).blocks_movement) dest = fallback;
+                    else dest = lpos.coord;
+                }
                 mpos.sector = lpos.sector;
                 mpos.elevation = lpos.elevation;
                 mpos.coord = dest;

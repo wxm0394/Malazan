@@ -363,6 +363,8 @@ public:
                 std::vector<std::string> haz_logs;
                 HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Street, reg, map, state, haz_logs);
                 HazardSystem::check_and_detonate_gas({10, 6}, ElevationLevel::Underground, reg, map, state, haz_logs);
+                TacticalCombatSystem::breach_cover_in_radius({10, 6}, ElevationLevel::Street, 1, 70, map, state,
+                    vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter, haz_logs);
                 for (const auto& hl : haz_logs) vp.add_log(hl);
 
                 action_took_turn = true;
@@ -447,6 +449,8 @@ public:
                 std::vector<std::string> haz_logs;
                 HazardSystem::check_and_detonate_gas(blast_target, ElevationLevel::Street, reg, map, state, haz_logs);
                 HazardSystem::check_and_detonate_gas(blast_target, ElevationLevel::Underground, reg, map, state, haz_logs);
+                TacticalCombatSystem::breach_cover_in_radius(blast_target, ElevationLevel::Street, 1, 80, map, state,
+                    vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter, haz_logs);
                 for (const auto& hl : haz_logs) vp.add_log(hl);
 
                 action_took_turn = true;
@@ -502,6 +506,29 @@ public:
                     action_took_turn = true;
                 }
                 for (const auto& ol : ow_logs) vp.add_log(ol);
+                break;
+            }
+
+            case SDLK_T: {
+                std::vector<std::string> fm_logs;
+                SquadTacticsSystem::ensure_bridgeburners_squad(reg, state, kalam, quick_ben, &fm_logs);
+                SquadTacticsSystem::cycle_formation(reg, map, state, fm_logs);
+                for (const auto& fl : fm_logs) vp.add_log(fl);
+                break;
+            }
+
+            case SDLK_L: {
+                std::vector<std::string> sn_logs;
+                SquadTacticsSystem::ensure_bridgeburners_squad(reg, state, kalam, quick_ben, &sn_logs);
+                Entity active_mem = SquadTacticsSystem::get_active_member(state, reg);
+                if (active_mem == NULL_ENTITY) active_mem = kalam;
+                Entity target = (vp.selected_target != NULL_ENTITY && reg.has<ActorComponent>(vp.selected_target) &&
+                                 reg.get<ActorComponent>(vp.selected_target).is_alive)
+                                ? vp.selected_target : claw;
+                if (TacticalCombatSystem::execute_high_ground_snipe(active_mem, target, reg, map, state, sn_logs) > 0) {
+                    action_took_turn = true;
+                }
+                for (const auto& sl : sn_logs) vp.add_log(sl);
                 break;
             }
 

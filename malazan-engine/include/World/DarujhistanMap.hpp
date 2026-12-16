@@ -17,6 +17,7 @@ enum class TileTerrain : uint8_t {
     CatacombWall,     // 坚硬地下基岩
     AzathRootNode,    // 阿扎斯古木灵根节点
     SewerGrateStairs, // 街面与地下墓穴连接铁栅石阶
+    DestroyedRubble,  // 被爆破摧毁的残垣瓦砾（可通行、不再提供掩体或遮挡视野）
     GasMainPipe = UndergroundPipe // 兼容别名
 };
 
@@ -28,6 +29,10 @@ struct Cell {
     bool roof_collapsed{false};    // 屋顶是否已被炸塌崩落
     TileTerrain original_roof_terrain{TileTerrain::EmptyAir}; // 记录坍塌前屋顶地形以便读档还原
     bool is_gas_leaking{false};    // 管道或区域是否处于瓦斯泄漏状态
+    int32_t cover_hp{0};           // 可破坏掩体耐久（建筑墙=60，煤气灯掩体=25）
+    bool cover_destroyed{false};   // 掩体是否已被爆破摧毁
+    TileTerrain original_street_terrain{TileTerrain::OpenPaved}; // 摧毁前街面地形（读档还原用）
+    bool original_has_gas_lamp{false};                           // 摧毁前是否带煤气灯（读档还原用）
 };
 
 class DarujhistanMap {
@@ -76,11 +81,14 @@ public:
                 Vec2i p{x, y};
                 if (!in_bounds(p)) continue;
 
-                // 街面阻挡
+                // 街面阻挡（可被莫兰斯炸药爆破摧毁的建筑掩体）
                 auto& street_cell = get_cell(p, ElevationLevel::Street);
                 street_cell.terrain = TileTerrain::BuildingWall;
+                street_cell.original_street_terrain = TileTerrain::BuildingWall;
                 street_cell.blocks_movement = true;
                 street_cell.blocks_sight = true;
+                street_cell.cover_hp = 60;
+                street_cell.cover_destroyed = false;
 
                 // 屋顶可踏足
                 auto& roof_cell = get_cell(p, ElevationLevel::Rooftop);
@@ -120,6 +128,82 @@ public:
                         street.terrain = TileTerrain::BuildingWall;
                         street.blocks_movement = true;
                         street.blocks_sight = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // 对可破坏掩体造成爆破伤害（建筑墙/煤气灯掩体被毁后化作瓦砾，开放视野与通道）
+    bool damage_cover_at(Vec2i pos, ElevationLevel elev, int32_t dmg, bool* out_lamp_ruptured = nullptr) {
+        if (out_lamp_ruptured) *out_lamp_ruptured = false;
+        if (!in_bounds(pos) || elev != ElevationLevel::Street || dmg <= 0) return false;
+        auto& cell = get_cell(pos, ElevationLevel::Street);
+        if (cell.cover_destroyed) return false;
+        bool is_destructible = (cell.terrain == TileTerrain::BuildingWall || cell.has_gas_lamp);
+        if (!is_destructible) return false;
+
+        if (cell.cover_hp <= 0) {
+            cell.cover_hp = (cell.terrain == TileTerrain::BuildingWall) ? 60 : 25;
+        }
+        if (!cell.original_has_gas_lamp && cell.has_gas_lamp) {
+            cell.original_has_gas_lamp = true;
+        }
+        if (cell.terrain == TileTerrain::BuildingWall) {
+            cell.original_street_terrain = TileTerrain::BuildingWall;
+        }
+
+        cell.cover_hp -= dmg;
+        if (cell.cover_hp <= 0) {
+            bool had_lamp = cell.has_gas_lamp;
+            cell.cover_hp = 0;
+            cell.cover_destroyed = true;
+            cell.terrain = TileTerrain::DestroyedRubble;
+            cell.blocks_sight = false;
+            cell.blocks_movement = false;
+            cell.has_gas_lamp = false;
+            if (had_lamp) {
+                cell.is_gas_leaking = true;
+                if (out_lamp_ruptured) *out_lamp_ruptured = true;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // 读档重放已摧毁掩体
+    void force_destroy_cover(Vec2i pos) {
+        if (!in_bounds(pos)) return;
+        auto& cell = get_cell(pos, ElevationLevel::Street);
+        if (!cell.cover_destroyed) {
+            if (cell.terrain == TileTerrain::BuildingWall) cell.original_street_terrain = TileTerrain::BuildingWall;
+            if (cell.has_gas_lamp) cell.original_has_gas_lamp = true;
+        }
+        cell.cover_hp = 0;
+        cell.cover_destroyed = true;
+        cell.terrain = TileTerrain::DestroyedRubble;
+        cell.blocks_sight = false;
+        cell.blocks_movement = false;
+        cell.has_gas_lamp = false;
+    }
+
+    // 读档前还原所有被摧毁的街面掩体
+    void restore_all_destroyed_cover() {
+        for (int32_t y = 0; y < m_height; ++y) {
+            for (int32_t x = 0; x < m_width; ++x) {
+                auto& cell = get_cell({x, y}, ElevationLevel::Street);
+                if (cell.cover_destroyed) {
+                    cell.cover_destroyed = false;
+                    cell.terrain = cell.original_street_terrain;
+                    cell.has_gas_lamp = cell.original_has_gas_lamp;
+                    if (cell.terrain == TileTerrain::BuildingWall) {
+                        cell.blocks_movement = true;
+                        cell.blocks_sight = true;
+                        cell.cover_hp = 60;
+                    } else {
+                        cell.blocks_movement = false;
+                        cell.blocks_sight = false;
+                        cell.cover_hp = cell.has_gas_lamp ? 25 : 0;
                     }
                 }
             }

@@ -31,6 +31,13 @@ struct TacticalModifiers {
     std::string tag_summary;
 };
 
+struct LosResult {
+    bool clear{true};
+    bool elevated_over_obstacles{false};
+    int32_t distance{0};
+    Vec2i blocked_at{-1, -1};
+};
+
 class TacticalCombatSystem {
 public:
     static int32_t elevation_rank(ElevationLevel elev) {
@@ -182,12 +189,118 @@ public:
     }
 
     // 4. 综合战术修正评估：高地压制 + 掩体减伤 + 多人夹击破掩体 + 潜行背刺
+    // 3b. 3D 视野线检测 (Bresenham Raycast)：屋顶高空视野可越过街面建筑墙与路灯
+    [[nodiscard]] static LosResult check_line_of_sight(
+        Vec2i from,
+        ElevationLevel from_elev,
+        Vec2i to,
+        ElevationLevel to_elev,
+        const DarujhistanMap& map
+    ) {
+        LosResult res;
+        res.distance = from.manhattan_dist(to);
+        if (from == to) return res;
+
+        // 地下与地表之间仅允许在铁栅格处 1 格内互视
+        if ((from_elev == ElevationLevel::Underground) != (to_elev == ElevationLevel::Underground)) {
+            if (res.distance > 1) {
+                res.clear = false;
+                res.blocked_at = from;
+            }
+            return res;
+        }
+
+        bool rooftop_overwatch = (from_elev == ElevationLevel::Rooftop && to_elev == ElevationLevel::Street);
+
+        int32_t x0 = from.x, y0 = from.y;
+        int32_t x1 = to.x, y1 = to.y;
+        int32_t dx = std::abs(x1 - x0), sx = (x0 < x1) ? 1 : -1;
+        int32_t dy = -std::abs(y1 - y0), sy = (y0 < y1) ? 1 : -1;
+        int32_t err = dx + dy;
+
+        while (true) {
+            int32_t e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x0 += sx; }
+            if (e2 <= dx) { err += dx; y0 += sy; }
+            if (x0 == x1 && y0 == y1) break;
+
+            Vec2i cur{x0, y0};
+            if (!map.in_bounds(cur)) {
+                res.clear = false;
+                res.blocked_at = cur;
+                return res;
+            }
+            if (rooftop_overwatch) {
+                // 屋顶俯瞰街面：街面墙体不再阻挡高空弹道，但记录越障标志
+                if (map.get_cell(cur, ElevationLevel::Street).blocks_sight) {
+                    res.elevated_over_obstacles = true;
+                }
+                if (map.get_cell(cur, ElevationLevel::Rooftop).blocks_sight) {
+                    res.clear = false;
+                    res.blocked_at = cur;
+                    return res;
+                }
+            } else {
+                ElevationLevel check_elev = (from_elev == ElevationLevel::Underground)
+                    ? ElevationLevel::Underground : ElevationLevel::Street;
+                if (map.get_cell(cur, check_elev).blocks_sight) {
+                    res.clear = false;
+                    res.blocked_at = cur;
+                    return res;
+                }
+            }
+        }
+        return res;
+    }
+
+    // 3c. 可破坏掩体爆破：莫兰斯炸药/定向雷摧毁半径内街面建筑掩体与煤气灯，开放视野与通道
+    static int32_t breach_cover_in_radius(
+        Vec2i center,
+        ElevationLevel elev,
+        int32_t radius,
+        int32_t blast_dmg,
+        DarujhistanMap& map,
+        WorldState& state,
+        SectorId sector,
+        std::vector<std::string>& out_logs
+    ) {
+        if (elev != ElevationLevel::Street) return 0;
+        int32_t destroyed = 0;
+        for (int32_t dy = -radius; dy <= radius; ++dy) {
+            for (int32_t dx = -radius; dx <= radius; ++dx) {
+                if (std::abs(dx) + std::abs(dy) > radius) continue;
+                Vec2i pt{center.x + dx, center.y + dy};
+                bool lamp_ruptured = false;
+                if (map.damage_cover_at(pt, ElevationLevel::Street, blast_dmg, &lamp_ruptured)) {
+                    destroyed++;
+                    state.tactics.total_covers_destroyed++;
+                    VfxSystem::spawn_blue_fire_explosion(state, sector, pt, ElevationLevel::Street, 14);
+                    VfxSystem::spawn_floating_text(state, sector, pt, ElevationLevel::Street,
+                                                   "掩体摧毁!", 255, 190, 70, 1.35f);
+                    out_logs.push_back("【地形破坏】(" + std::to_string(pt.x) + "," + std::to_string(pt.y) +
+                                       ") 处街面掩体被爆破化为瓦砾，视野与通道已完全打开！");
+                    if (lamp_ruptured) {
+                        state.hazards.active_gas_clouds.push_back(GasCloud{
+                            .pos = pt,
+                            .elev = ElevationLevel::Street,
+                            .concentration = 90.0f,
+                            .is_combustible = true
+                        });
+                        out_logs.push_back("【煤气灯破裂】爆破震裂蓝火煤气路灯，高压易燃瓦斯涌出街面！");
+                    }
+                }
+            }
+        }
+        return destroyed;
+    }
+
     [[nodiscard]] static TacticalModifiers evaluate_tactical_modifiers(
         Entity attacker,
         Entity target,
         Registry& reg,
         const DarujhistanMap& map,
-        bool ignores_cover = false
+        bool ignores_cover = false,
+        const WorldState* state = nullptr
     ) {
         TacticalModifiers mod;
         if (attacker == NULL_ENTITY || target == NULL_ENTITY ||
@@ -252,6 +365,25 @@ public:
             mod.damage_multiplier *= reg.get<StatusEffectComponent>(attacker).get_outgoing_damage_mult();
         }
 
+        // 4f. 破桥军三人小队战术阵型加成 (Phase 14)
+        if (state != nullptr) {
+            if (aact.faction == Faction::Bridgeburners) {
+                if (state->squad.formation == SquadFormation::WedgeAssault) {
+                    mod.damage_multiplier *= 1.15f;
+                    mod.tag_summary += "[楔形突击+15%]";
+                } else if (state->squad.formation == SquadFormation::RooftopOverwatch && mod.has_high_ground) {
+                    mod.damage_multiplier *= 1.15f;
+                    mod.tag_summary += "[散兵狙击+15%]";
+                }
+            }
+            if (reg.has<ActorComponent>(target) &&
+                reg.get<ActorComponent>(target).faction == Faction::Bridgeburners &&
+                state->squad.formation == SquadFormation::PhalanxShield) {
+                mod.damage_multiplier *= 0.80f;
+                mod.tag_summary += "[盾墙减伤-20%]";
+            }
+        }
+
         return mod;
     }
 
@@ -267,7 +399,8 @@ public:
         std::vector<std::string>& out_logs,
         std::optional<StatusEffectType> inflict_status = std::nullopt,
         int32_t status_turns = 2,
-        int32_t status_potency = 10
+        int32_t status_potency = 10,
+        bool force_ignore_cover = false
     ) {
         if (attacker == NULL_ENTITY || target == NULL_ENTITY ||
             !reg.has<ActorComponent>(attacker) || !reg.has<ActorComponent>(target) ||
@@ -275,8 +408,8 @@ public:
             return 0;
         }
 
-        bool ignores_cover = (dmg_type == DamageType::MoranthExplosive);
-        TacticalModifiers mod = evaluate_tactical_modifiers(attacker, target, reg, map, ignores_cover);
+        bool ignores_cover = force_ignore_cover || (dmg_type == DamageType::MoranthExplosive);
+        TacticalModifiers mod = evaluate_tactical_modifiers(attacker, target, reg, map, ignores_cover, &state);
         if (mod.has_high_ground) state.tactics.total_high_ground_strikes++;
         if (mod.is_flanked)      state.tactics.total_flanks_executed++;
 
@@ -318,6 +451,52 @@ public:
         return dmg;
     }
 
+    // 5b. 高空狙击视野打击 (High-Ground Snipe, Hotkey L)
+    static int32_t execute_high_ground_snipe(
+        Entity sniper,
+        Entity target,
+        Registry& reg,
+        const DarujhistanMap& map,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        if (sniper == NULL_ENTITY || target == NULL_ENTITY ||
+            !reg.has<PositionComponent>(sniper) || !reg.has<PositionComponent>(target) ||
+            !reg.has<ActorComponent>(sniper) || !reg.has<ActorComponent>(target) ||
+            !reg.get<ActorComponent>(target).is_alive) {
+            return 0;
+        }
+        const auto& spos = reg.get<PositionComponent>(sniper);
+        const auto& tpos = reg.get<PositionComponent>(target);
+        if (spos.sector != tpos.sector) return 0;
+
+        int32_t max_range = (spos.elevation == ElevationLevel::Rooftop) ? 8 : 5;
+        if (state.squad.formation == SquadFormation::RooftopOverwatch) max_range += 2;
+
+        LosResult los = check_line_of_sight(spos.coord, spos.elevation, tpos.coord, tpos.elevation, map);
+        if (los.distance > max_range) {
+            out_logs.push_back("【狙击受阻】目标距离 " + std::to_string(los.distance) +
+                               " 格超出当前狙击射程 (" + std::to_string(max_range) + " 格)。");
+            return 0;
+        }
+        if (!los.clear) {
+            out_logs.push_back("【视线受阻】弹道被 (" + std::to_string(los.blocked_at.x) + "," +
+                               std::to_string(los.blocked_at.y) + ") 建筑掩体阻挡！可攀登屋顶或使用莫兰斯炸药爆破掩体。");
+            return 0;
+        }
+
+        int32_t base_dmg = (spos.elevation == ElevationLevel::Rooftop && tpos.elevation == ElevationLevel::Street) ? 54 : 38;
+        if (los.elevated_over_obstacles) {
+            out_logs.push_back("【高空狙击视野】屋顶制高点越过街面建筑掩体锁定目标，发射精准狙杀！");
+        }
+        state.tactics.total_sniper_shots++;
+        StatusEffectType st = (state.squad.active_slot == SquadMemberSlot::QuickBen)
+            ? StatusEffectType::Burning : StatusEffectType::Bleeding;
+        bool high_snipe_bypass = (spos.elevation == ElevationLevel::Rooftop && tpos.elevation == ElevationLevel::Street);
+        return execute_tactical_attack(sniper, target, base_dmg, DamageType::PhysicalPierce,
+                                       reg, map, state, out_logs, st, 2, 10, high_snipe_bypass);
+    }
+
     // 6. 警戒哨戒 / 伏击拦截姿态 (Overwatch Stance)
     static bool enter_overwatch(
         Entity watcher,
@@ -336,19 +515,21 @@ public:
         // 刷新已有哨戒或新增哨戒令
         for (auto& ow : state.tactics.active_overwatches) {
             if (ow.watcher == watcher) {
+                int32_t ow_range = (state.squad.formation == SquadFormation::RooftopOverwatch) ? 6 : 4;
                 ow.sector = pos.sector;
-                ow.range = 4;
+                ow.range = ow_range;
                 ow.shots_remaining = 1;
                 out_logs.push_back("【警戒伏击】[" + act.name + "] 维持 4 格哨戒伏击姿态，准备拦截逼近之敌！");
                 return true;
             }
         }
 
+        int32_t ow_range = (state.squad.formation == SquadFormation::RooftopOverwatch) ? 6 : 4;
         state.tactics.active_overwatches.push_back(OverwatchOrder{
             .watcher = watcher,
             .slot = slot,
             .sector = pos.sector,
-            .range = 4,
+            .range = ow_range,
             .shots_remaining = 1
         });
         VfxSystem::spawn_floating_text(state, pos.sector, pos.coord, pos.elevation,
@@ -387,7 +568,8 @@ public:
             const auto& wpos = reg.get<PositionComponent>(it->watcher);
             if (wpos.sector == mpos.sector &&
                 FactionSystem::are_factions_hostile(wact.faction, mact.faction) &&
-                wpos.coord.manhattan_dist(mpos.coord) <= it->range) {
+                wpos.coord.manhattan_dist(mpos.coord) <= it->range &&
+                check_line_of_sight(wpos.coord, wpos.elevation, mpos.coord, mpos.elevation, map).clear) {
 
                 int32_t base_dmg = 38;
                 DamageType dtype = DamageType::PhysicalPierce;

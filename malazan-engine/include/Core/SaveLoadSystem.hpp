@@ -325,13 +325,18 @@ public:
             // 3. 地图状态保存 (支持多区块坍塌屋顶 + 单地图兼容)
             if (world) {
                 json sector_roofs = json::object();
+                json sector_covers = json::object();
                 for (const auto& [sid, sec_ptr] : world->sectors()) {
                     if (!sec_ptr) continue;
-                    sector_roofs[std::to_string(static_cast<uint8_t>(sid))] = collect_collapsed_roofs(sec_ptr->map());
+                    std::string skey = std::to_string(static_cast<uint8_t>(sid));
+                    sector_roofs[skey] = collect_collapsed_roofs(sec_ptr->map());
+                    sector_covers[skey] = collect_destroyed_covers(sec_ptr->map());
                 }
                 root["sector_collapsed_roofs"] = std::move(sector_roofs);
+                root["sector_destroyed_covers"] = std::move(sector_covers);
             }
             root["map_collapsed_roofs"] = collect_collapsed_roofs(map);
+            root["map_destroyed_covers"] = collect_destroyed_covers(map);
 
             // 4. 灾害系统 (瓦斯气云)
             json gas_arr = json::array();
@@ -474,7 +479,8 @@ public:
                 {"combo_gauge", state.squad.combo_gauge},
                 {"combo_cooldown", state.squad.combo_cooldown},
                 {"total_combos_executed", state.squad.total_combos_executed},
-                {"follow_leader", state.squad.follow_leader}
+                {"follow_leader", state.squad.follow_leader},
+                {"formation", static_cast<uint8_t>(state.squad.formation)}
             };
 
             // Phase 13: 战术警戒哨戒与状态统计持久化
@@ -493,7 +499,9 @@ public:
                 {"total_overwatch_triggers", state.tactics.total_overwatch_triggers},
                 {"total_flanks_executed", state.tactics.total_flanks_executed},
                 {"total_high_ground_strikes", state.tactics.total_high_ground_strikes},
-                {"total_status_ticks", state.tactics.total_status_ticks}
+                {"total_status_ticks", state.tactics.total_status_ticks},
+                {"total_covers_destroyed", state.tactics.total_covers_destroyed},
+                {"total_sniper_shots", state.tactics.total_sniper_shots}
             };
 
             std::ofstream out_file(filepath);
@@ -817,6 +825,27 @@ public:
                 }
             }
 
+            // 4b. 恢复多区块/单地图被摧毁的可破坏掩体
+            if (world && root.contains("sector_destroyed_covers") && root["sector_destroyed_covers"].is_object()) {
+                for (auto& [sid, sec_ptr] : world->sectors()) {
+                    if (!sec_ptr) continue;
+                    sec_ptr->map().restore_all_destroyed_cover();
+                    std::string key = std::to_string(static_cast<uint8_t>(sid));
+                    if (root["sector_destroyed_covers"].contains(key)) {
+                        for (const auto& c_pt : root["sector_destroyed_covers"][key]) {
+                            sec_ptr->map().force_destroy_cover({c_pt[0].get<int32_t>(), c_pt[1].get<int32_t>()});
+                        }
+                    }
+                }
+            } else {
+                map.restore_all_destroyed_cover();
+                if (root.contains("map_destroyed_covers")) {
+                    for (const auto& c_pt : root["map_destroyed_covers"]) {
+                        map.force_destroy_cover({c_pt[0].get<int32_t>(), c_pt[1].get<int32_t>()});
+                    }
+                }
+            }
+
             // 5. 恢复瓦斯气云
             if (root.contains("gas_clouds")) {
                 state.hazards.active_gas_clouds.clear();
@@ -971,6 +1000,7 @@ public:
                 state.squad.combo_cooldown = sqj.value("combo_cooldown", 0);
                 state.squad.total_combos_executed = sqj.value("total_combos_executed", static_cast<uint32_t>(0));
                 state.squad.follow_leader = sqj.value("follow_leader", true);
+                state.squad.formation = static_cast<SquadFormation>(sqj.value("formation", static_cast<uint8_t>(SquadFormation::WedgeAssault)));
             }
 
             // 读档后自动重新绑定三人小队实体句柄 (卡拉姆 / 快本 / 费德勒)
@@ -992,6 +1022,8 @@ public:
                 state.tactics.total_flanks_executed = tj.value("total_flanks_executed", static_cast<uint32_t>(0));
                 state.tactics.total_high_ground_strikes = tj.value("total_high_ground_strikes", static_cast<uint32_t>(0));
                 state.tactics.total_status_ticks = tj.value("total_status_ticks", static_cast<uint32_t>(0));
+                state.tactics.total_covers_destroyed = tj.value("total_covers_destroyed", static_cast<uint32_t>(0));
+                state.tactics.total_sniper_shots = tj.value("total_sniper_shots", static_cast<uint32_t>(0));
                 state.tactics.active_overwatches.clear();
                 if (tj.contains("active_overwatches") && tj["active_overwatches"].is_array()) {
                     for (const auto& owj : tj["active_overwatches"]) {
@@ -1039,6 +1071,18 @@ private:
             }
         }
         return collapsed_arr;
+    }
+
+    static json collect_destroyed_covers(const DarujhistanMap& map) {
+        json arr = json::array();
+        for (int32_t y = 0; y < map.height(); ++y) {
+            for (int32_t x = 0; x < map.width(); ++x) {
+                if (map.get_cell({x, y}, ElevationLevel::Street).cover_destroyed) {
+                    arr.push_back({x, y});
+                }
+            }
+        }
+        return arr;
     }
 
     static json serialize_item(const Item& item) {

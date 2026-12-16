@@ -286,6 +286,12 @@ enum class SquadComboId : uint8_t {
     BridgeburnersConvergence = 2  // 卡拉姆 + 快本 + 费德勒：破桥军三人绝杀
 };
 
+enum class SquadFormation : uint8_t {
+    WedgeAssault = 0,     // 楔形突击阵：紧凑夹击站位，近战/夹击伤害 +15%
+    PhalanxShield = 1,    // 盾墙防御阵：背靠背护卫站位，全队受到伤害 -20%
+    RooftopOverwatch = 2  // 高空散兵狙击阵：散开警戒站位，警戒射程 +2 格且高地狙击 +15%
+};
+
 struct SquadTacticsState {
     std::vector<SapperMine> deployed_mines;
 
@@ -298,6 +304,7 @@ struct SquadTacticsState {
     int32_t combo_cooldown{0};
     uint32_t total_combos_executed{0};
     bool follow_leader{true};
+    SquadFormation formation{SquadFormation::WedgeAssault};
 };
 
 // ============================================================================
@@ -566,6 +573,8 @@ struct TacticsState {
     uint32_t total_flanks_executed{0};
     uint32_t total_high_ground_strikes{0};
     uint32_t total_status_ticks{0};
+    uint32_t total_covers_destroyed{0};
+    uint32_t total_sniper_shots{0};
 };
 
 // ============================================================================

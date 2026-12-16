@@ -1342,8 +1342,104 @@ int main(int argc, char* argv[]) {
         std::cout << "  [深度战术系统通过] 方向掩体/高地压制/夹击破防、6 类异常状态、双人警戒拦截与空 Registry 存档往返校验完成\n";
     }
 
+
+
+    // ------------------------------------------------------------------------
+    // 测试 24: 阵型与地形互动 — 可破坏掩体、3D 高空狙击视野线与三人阵型切换 (Phase 14)
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 24: 可破坏掩体、高空狙击视野线与三人阵型 (Formation & Terrain LOS)] --- \n";
+    {
+        Registry f_reg;
+        WorldState f_state;
+        WorldManager f_world = WorldManager::create_darujhistan_world();
+        DarujhistanMap& f_map = f_world.sectors().at(SectorId::PhoenixInnQuarter)->map();
+        std::vector<std::string> f_logs;
+
+        // 构造一面位于 (10,10) 的街面可破坏建筑掩体与 (11,10) 煤气灯掩体
+        f_map.add_building({10, 10}, 1, 1, TileTerrain::FlatTerrace);
+        f_map.get_cell({11, 10}, ElevationLevel::Street).has_gas_lamp = true;
+        f_map.get_cell({11, 10}, ElevationLevel::Street).cover_hp = 25;
+
+        Entity f_kalam = f_reg.create_entity();
+        f_reg.emplace<PositionComponent>(f_kalam, PositionComponent{.coord = {8, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        f_reg.emplace<ActorComponent>(f_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 140, 140, true});
+        f_reg.emplace<TurnEnergyComponent>(f_kalam, TurnEnergyComponent{1000, 120});
+
+        Entity f_qben = f_reg.create_entity();
+        f_reg.emplace<PositionComponent>(f_qben, PositionComponent{.coord = {7, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
+        f_reg.emplace<ActorComponent>(f_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
+        f_reg.emplace<TurnEnergyComponent>(f_qben, TurnEnergyComponent{1000, 110});
+
+        Entity f_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(f_reg, f_state, f_kalam, f_qben, &f_logs);
+        (void)f_fiddler;
+
+        Entity f_target = f_reg.create_entity();
+        f_reg.emplace<PositionComponent>(f_target, PositionComponent{.coord = {12, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
+        f_reg.emplace<ActorComponent>(f_target, ActorComponent{"帝国爪牙狙击手", Faction::ImperialClaw, 260, 260, true});
+        f_reg.emplace<TurnEnergyComponent>(f_target, TurnEnergyComponent{1000, 100});
+
+        // 24A. 街面视线被 (10,10) 完好建筑墙阻挡 -> 街面狙击失败
+        auto street_los = TacticalCombatSystem::check_line_of_sight({8, 10}, ElevationLevel::Street, {12, 10}, ElevationLevel::Street, f_map);
+        require(!street_los.clear && street_los.blocked_at == Vec2i{10, 10},
+                "完好建筑墙 (10,10) 应阻挡街面平视视野线");
+        require(TacticalCombatSystem::execute_high_ground_snipe(f_kalam, f_target, f_reg, f_map, f_state, f_logs) == 0,
+                "街面视线受阻时狙击应被拦截");
+
+        // 24B. 屋顶高空狙击视野线可越过街面建筑墙直接狙杀目标
+        f_reg.get<PositionComponent>(f_kalam).elevation = ElevationLevel::Rooftop;
+        auto roof_los = TacticalCombatSystem::check_line_of_sight({8, 10}, ElevationLevel::Rooftop, {12, 10}, ElevationLevel::Street, f_map);
+        require(roof_los.clear && roof_los.elevated_over_obstacles,
+                "屋顶高空视野线应越过街面建筑障碍并标记 elevated_over_obstacles");
+        int32_t snipe_dmg = TacticalCombatSystem::execute_high_ground_snipe(f_kalam, f_target, f_reg, f_map, f_state, f_logs);
+        require(snipe_dmg >= 65 && f_state.tactics.total_sniper_shots == 1,
+                "屋顶高空狙击应命中并享受高地压制与楔形突击阵加成");
+
+        // 24C. 莫兰斯爆破摧毁 (10,10) 建筑墙与 (11,10) 煤气灯 -> 化作瓦砾并打通街面视野线 + 瓦斯泄漏
+        int32_t breached = TacticalCombatSystem::breach_cover_in_radius(
+            {10, 10}, ElevationLevel::Street, 1, 75, f_map, f_state, SectorId::PhoenixInnQuarter, f_logs);
+        require(breached >= 2 && f_state.tactics.total_covers_destroyed >= 2 &&
+                f_map.get_cell({10, 10}, ElevationLevel::Street).terrain == TileTerrain::DestroyedRubble &&
+                !f_map.get_cell({10, 10}, ElevationLevel::Street).blocks_sight &&
+                !f_state.hazards.active_gas_clouds.empty(),
+                "爆破应摧毁墙体与煤气灯掩体化为瓦砾，同时引出街面易燃瓦斯云");
+        auto cleared_los = TacticalCombatSystem::check_line_of_sight({8, 10}, ElevationLevel::Street, {12, 10}, ElevationLevel::Street, f_map);
+        require(cleared_los.clear, "掩体摧毁后街面平视视野线应彻底贯通");
+
+        // 24D. 三种小队阵型切换校验（楔形突击 -> 盾墙防御 -20% 伤 -> 高空狙击阵 +2 警戒射程）
+        require(SquadTacticsSystem::cycle_formation(f_reg, f_map, f_state, f_logs) == SquadFormation::PhalanxShield,
+                "首次变阵应切至盾墙防御阵");
+        auto mod_phalanx = TacticalCombatSystem::evaluate_tactical_modifiers(f_target, f_kalam, f_reg, f_map, false, &f_state);
+        require(mod_phalanx.tag_summary.find("盾墙减伤-20%") != std::string::npos,
+                "盾墙防御阵下破桥军受击应触发 -20% 减伤修正");
+
+        require(SquadTacticsSystem::cycle_formation(f_reg, f_map, f_state, f_logs) == SquadFormation::RooftopOverwatch,
+                "二次变阵应切至高空散兵狙击阵");
+        require(TacticalCombatSystem::enter_overwatch(f_kalam, SquadMemberSlot::Kalam, f_reg, f_state, f_logs) &&
+                !f_state.tactics.active_overwatches.empty() &&
+                f_state.tactics.active_overwatches.back().range == 6,
+                "高空散兵狙击阵下警戒伏击射程应从 4 格拓展至 6 格");
+
+        // 24E. 全实体空 Registry 存读档往返验证阵型与被毁掩体瓦砾持久化
+        std::vector<std::string> s24_logs, l24_logs;
+        require(SaveLoadSystem::save_game("assets/saves/phase14_formation_los.json", f_reg, f_world.active_map(), f_state, f_kalam, s24_logs, &f_world),
+                "Phase 14 存档写入失败");
+        Registry f_fresh_reg;
+        WorldState f_fresh_state;
+        WorldManager f_fresh_world = WorldManager::create_darujhistan_world();
+        Entity f_rebuilt_k = NULL_ENTITY;
+        require(SaveLoadSystem::load_game("assets/saves/phase14_formation_los.json", f_fresh_reg, f_fresh_world.active_map(), f_fresh_state, f_rebuilt_k, l24_logs, &f_fresh_world),
+                "Phase 14 读档重建失败");
+        require(f_fresh_state.squad.formation == SquadFormation::RooftopOverwatch &&
+                f_fresh_state.tactics.total_covers_destroyed >= 2 &&
+                f_fresh_state.tactics.total_sniper_shots == 1 &&
+                f_fresh_world.sectors().at(SectorId::PhoenixInnQuarter)->map().get_cell({10, 10}, ElevationLevel::Street).cover_destroyed,
+                "读档后应完整恢复战术阵型、狙击/破掩体统计及街面瓦砾状态");
+
+        std::cout << "  [阵型与地形互动通过] 可破坏掩体与煤气灯爆破、3D 高空狙击视野线、三套小队阵型及存档往返校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 23 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 24 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;
