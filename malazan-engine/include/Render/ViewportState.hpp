@@ -14,6 +14,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Malazan {
@@ -25,6 +26,7 @@ struct ViewportState {
     ElevationLevel view_elevation{ElevationLevel::Rooftop};
     std::deque<std::string> logs;
     std::vector<VisibilityState> fog_grid;
+    std::unordered_map<uint16_t, std::vector<VisibilityState>> sector_fog_grids;
     bool fog_enabled{true};
 
     // 模态弹窗开关
@@ -65,7 +67,11 @@ struct ViewportState {
     void update_fov(Registry& reg, const DarujhistanMap& map, Entity kalam) {
         if (kalam == NULL_ENTITY || !reg.has<PositionComponent>(kalam)) return;
         auto& pos = reg.get<PositionComponent>(kalam);
-        FOVSystem::compute_fov(pos.coord, pos.elevation, 8, map, fog_grid);
+        uint16_t fog_key = static_cast<uint16_t>((static_cast<uint16_t>(pos.sector) << 4) |
+                                                 static_cast<uint16_t>(pos.elevation));
+        auto& grid = sector_fog_grids[fog_key];
+        FOVSystem::compute_fov(pos.coord, pos.elevation, 8, map, grid);
+        fog_grid = grid;
     }
 };
 

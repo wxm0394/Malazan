@@ -14,6 +14,7 @@
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
+#include "Systems/TurnSystem.hpp"
 #include "Systems/TacticalCombatSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
@@ -25,6 +26,55 @@ namespace Malazan {
 
 class AISystem {
 public:
+    // 按 ToME 能量与 speed 调度推进世界回合：高速度角色（如卡拉姆 1350）可相对低速敌人（1000）获得额外行动回合
+    static int32_t advance_energy_scheduled_turns(
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        Entity player_ent,
+        std::vector<std::string>& out_logs,
+        int32_t player_action_cost = 1000
+    ) {
+        if (player_ent == NULL_ENTITY || !reg.has<PositionComponent>(player_ent) || !reg.has<ActorComponent>(player_ent)) {
+            return 0;
+        }
+        if (!reg.has<TurnEnergyComponent>(player_ent)) {
+            update_ai_turns(reg, map, state, player_ent, out_logs);
+            return 1;
+        }
+
+        auto& p_energy = reg.get<TurnEnergyComponent>(player_ent);
+        const auto& p_actor = reg.get<ActorComponent>(player_ent);
+        const auto& p_pos = reg.get<PositionComponent>(player_ent);
+        p_energy.consume(player_action_cost);
+
+        int32_t ai_actions_taken = 0;
+        constexpr int32_t MAX_AI_ACTIONS_PER_TURN = 64;
+        for (int32_t guard = 0; guard < MAX_AI_ACTIONS_PER_TURN; ++guard) {
+            Entity ready = TurnSystem::advance_until_actor_ready(reg, state);
+            if (ready == NULL_ENTITY || ready == player_ent) {
+                break;
+            }
+            if (!reg.has<TurnEnergyComponent>(ready) || !reg.has<ActorComponent>(ready)) {
+                break;
+            }
+            auto& r_act = reg.get<ActorComponent>(ready);
+            if (!r_act.is_alive) {
+                reg.get<TurnEnergyComponent>(ready).consume(1000);
+                continue;
+            }
+            // 同阵营队友或非 AI 实体，或异区实体：消耗本时间片能量但不越区行动
+            if (!reg.has<AIComponent>(ready) || r_act.faction == p_actor.faction ||
+                !reg.has<PositionComponent>(ready) || reg.get<PositionComponent>(ready).sector != p_pos.sector) {
+                reg.get<TurnEnergyComponent>(ready).consume(1000);
+                continue;
+            }
+            execute_single_ai_turn(ready, player_ent, reg, map, state, out_logs);
+            ai_actions_taken++;
+        }
+        return ai_actions_taken;
+    }
+
     // 执行所有 AI 实体的自主战术决策回合（含 Boss 三阶段机制、敌人差异化技能与 3D A* 寻路）
     static void update_ai_turns(
         Registry& reg,
@@ -39,14 +89,6 @@ public:
 
         auto& player_pos = reg.get<PositionComponent>(player_ent);
         auto& player_actor = reg.get<ActorComponent>(player_ent);
-        bool player_stealthed = false;
-        float player_stealth_val = 0.0f;
-
-        if (reg.has<StealthComponent>(player_ent)) {
-            auto& st = reg.get<StealthComponent>(player_ent);
-            player_stealthed = st.in_stealth;
-            player_stealth_val = st.stealth_power * state.deck.active_card.stealth_mult;
-        }
 
         // 先收集当前活跃 AI 实体，避免在 Boss 三阶段裂隙生成新实体时影响迭代
         std::vector<Entity> ai_entities;
@@ -61,15 +103,48 @@ public:
         }
 
         for (Entity ai_ent : ai_entities) {
+            execute_single_ai_turn(ai_ent, player_ent, reg, map, state, out_logs);
+        }
+    }
+
+private:
+    static void execute_single_ai_turn(
+        Entity ai_ent,
+        Entity player_ent,
+        Registry& reg,
+        DarujhistanMap& map,
+        WorldState& state,
+        std::vector<std::string>& out_logs
+    ) {
+        if (player_ent == NULL_ENTITY || !reg.has<PositionComponent>(player_ent) || !reg.has<ActorComponent>(player_ent)) {
+            return;
+        }
+        auto& player_pos = reg.get<PositionComponent>(player_ent);
+        auto& player_actor = reg.get<ActorComponent>(player_ent);
+        bool player_stealthed = false;
+        float player_stealth_val = 0.0f;
+        if (reg.has<StealthComponent>(player_ent)) {
+            auto& st = reg.get<StealthComponent>(player_ent);
+            player_stealthed = st.in_stealth;
+            player_stealth_val = st.stealth_power * state.deck.active_card.stealth_mult;
+        }
+        std::vector<Entity> ai_entities;
+        for (auto [e_it, aic_it, act_it, pos_it, en_it] :
+             reg.view<AIComponent, ActorComponent, PositionComponent, TurnEnergyComponent>()) {
+            (void)aic_it; (void)en_it;
+            if (act_it.is_alive && act_it.faction != player_actor.faction && pos_it.sector == player_pos.sector) {
+                ai_entities.push_back(e_it);
+            }
+        }
             if (!reg.has<AIComponent>(ai_ent) || !reg.has<ActorComponent>(ai_ent) ||
                 !reg.has<PositionComponent>(ai_ent) || !reg.has<TurnEnergyComponent>(ai_ent)) {
-                continue;
+                return;
             }
             auto& ai_comp = reg.get<AIComponent>(ai_ent);
             auto& actor = reg.get<ActorComponent>(ai_ent);
             auto& pos = reg.get<PositionComponent>(ai_ent);
             auto& energy = reg.get<TurnEnergyComponent>(ai_ent);
-            if (!actor.is_alive) continue;
+            if (!actor.is_alive) return;
 
             if (ai_comp.skill_cooldown > 0) {
                 ai_comp.skill_cooldown--;
@@ -78,14 +153,14 @@ public:
             if (TacticalCombatSystem::is_stunned(ai_ent, reg)) {
                 out_logs.push_back("【震荡眩晕】[" + actor.name + "] 陷入眩晕状态，本回合无法行动！");
                 energy.consume(1000);
-                continue;
+                return;
             }
 
             // 0. 若是贾格特暴君 Boss，执行专属三阶段状态机与首领技能
             if (reg.has<JaghutTyrantComponent>(ai_ent)) {
                 execute_boss_raest_turn(ai_ent, player_ent, reg, map, state, out_logs);
                 energy.consume(1000);
-                continue;
+                return;
             }
 
             // 1. 多阵营目标检索（支持达鲁吉斯坦阵营遭遇战 AI 互殴）与玩家感知检定
@@ -155,20 +230,20 @@ public:
                 Entity active_target = (target_ent != NULL_ENTITY) ? target_ent : (can_target_player ? player_ent : NULL_ENTITY);
                 if (active_target == NULL_ENTITY || !reg.has<ActorComponent>(active_target) || !reg.get<ActorComponent>(active_target).is_alive) {
                     energy.consume(1000);
-                    continue;
+                    return;
                 }
                 const auto& active_target_pos = reg.get<PositionComponent>(active_target);
                 int32_t active_dist = pos.coord.manhattan_dist(active_target_pos.coord);
 
                 if (try_faction_special_skill(ai_ent, active_target, active_dist, reg, map, state, out_logs)) {
                     energy.consume(1000);
-                    continue;
+                    return;
                 }
 
                 if (active_dist <= ai_comp.attack_range) {
                     execute_ai_attack(ai_ent, active_target, player_ent, reg, map, state, out_logs);
                     energy.consume(1000);
-                    continue;
+                    return;
                 }
 
                 PathNode start{pos.coord, pos.elevation};
@@ -217,10 +292,8 @@ public:
                 }
                 energy.consume(1000);
             }
-        }
     }
 
-private:
     // ========================================================================
     // Boss 雷斯特 (Raest) 三阶段状态机与首领技能
     // ========================================================================

@@ -743,8 +743,8 @@ int main(int argc, char* argv[]) {
         require(btn.contains(900.0f, 310.0f) && !btn.contains(870.0f, 310.0f), "UI 按钮命中框判定异常");
 
         // 17C. 验证内置轻量开源中文字体与 SIL OFL 许可文件存在且魔数合法
-        const std::filesystem::path font_path = "assets/fonts/NotoSansSC-Malazan.otf";
-        const std::filesystem::path license_path = "assets/fonts/OFL.txt";
+        const std::filesystem::path font_path = resolve_asset_path("assets/fonts/NotoSansSC-Malazan.otf");
+        const std::filesystem::path license_path = resolve_asset_path("assets/fonts/OFL.txt");
         require(std::filesystem::exists(font_path), "缺少内置中文字体 assets/fonts/NotoSansSC-Malazan.otf");
         require(std::filesystem::exists(license_path), "缺少字体开源许可 assets/fonts/OFL.txt");
         auto fsize = std::filesystem::file_size(font_path);
@@ -1506,8 +1506,127 @@ int main(int argc, char* argv[]) {
         std::cout << "  [战术视觉覆盖层通过] 瓦砾地形检测、高空狙击红线/阻挡警示与阵型/警戒标记快照校验完成\n";
     }
 
+
+
+    // ------------------------------------------------------------------------
+    // 测试 26: P0 核心战斗与世界机制回归校验（能量调度、压力衰减、跨区/跨层隔离、FOV、路径解析）
+    // ------------------------------------------------------------------------
+    std::cout << "\n--- [测试 26: P0 能量速度调度、沃伦压力衰减、跨区隔离与 FOV/路径修复校验] --- \n";
+    {
+        // 26A. TurnSystem 能量/速度真实调度 + 死循环保护
+        Registry empty_reg;
+        WorldState empty_state;
+        require(TurnSystem::advance_until_actor_ready(empty_reg, empty_state) == NULL_ENTITY,
+                "空注册表调用 TurnSystem 应立即返回 NULL_ENTITY 而非死循环");
+
+        Registry spd_reg;
+        WorldState spd_state;
+        DarujhistanMap spd_map(20, 20);
+        std::vector<std::string> spd_logs;
+
+        Entity fast_kalam = spd_reg.create_entity();
+        spd_reg.emplace<PositionComponent>(fast_kalam, PositionComponent{.coord = {5, 5}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        spd_reg.emplace<ActorComponent>(fast_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
+        spd_reg.emplace<TurnEnergyComponent>(fast_kalam, TurnEnergyComponent{1000, 1500}); // 1.5x 速度
+
+        Entity slow_guard = spd_reg.create_entity();
+        spd_reg.emplace<PositionComponent>(slow_guard, PositionComponent{.coord = {15, 15}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        spd_reg.emplace<ActorComponent>(slow_guard, ActorComponent{"慢速守卫", Faction::ImperialClaw, 100, 100, true});
+        AIComponent g_ai; g_ai.state = AIBehaviorState::Patrol; g_ai.sight_range = 3;
+        spd_reg.emplace<AIComponent>(slow_guard, std::move(g_ai));
+        spd_reg.emplace<TurnEnergyComponent>(slow_guard, TurnEnergyComponent{0, 1000});
+
+        int32_t total_ai_turns = 0;
+        for (int i = 0; i < 6; ++i) {
+            total_ai_turns += AISystem::advance_energy_scheduled_turns(spd_reg, spd_map, spd_state, fast_kalam, spd_logs, 1000);
+        }
+        require(total_ai_turns < 6 && total_ai_turns >= 3,
+                "1500 速度的卡拉姆行动 6 次期间，1000 速度的敌人行动次数应严格少于 6 次（速度优势真正生效）");
+
+        // 26B. 沃伦施法压力自然衰减 + 区块/高度/友军隔离
+        Registry iso_reg;
+        WorldState iso_state;
+        DarujhistanMap iso_map(20, 20);
+        std::vector<std::string> iso_logs;
+
+        Entity qb = iso_reg.create_entity();
+        iso_reg.emplace<PositionComponent>(qb, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        iso_reg.emplace<ActorComponent>(qb, ActorComponent{"快本", Faction::Bridgeburners, 110, 110, true});
+        WarrenChannelerComponent wc;
+        wc.affinities[WarrenType::Telas] = 90.0f;
+        wc.max_safe_stress = 110.0f;
+        iso_reg.emplace<WarrenChannelerComponent>(qb, std::move(wc));
+
+        Entity ally_at_target = iso_reg.create_entity();
+        iso_reg.emplace<PositionComponent>(ally_at_target, PositionComponent{.coord = {10, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        iso_reg.emplace<ActorComponent>(ally_at_target, ActorComponent{"卡拉姆队友", Faction::Bridgeburners, 140, 140, true});
+
+        Entity enemy_other_sector = iso_reg.create_entity();
+        iso_reg.emplace<PositionComponent>(enemy_other_sector, PositionComponent{.coord = {10, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::DarujhistanCatacombs});
+        iso_reg.emplace<ActorComponent>(enemy_other_sector, ActorComponent{"古墓异区敌人", Faction::TlanImass, 200, 200, true});
+
+        Entity enemy_underground = iso_reg.create_entity();
+        iso_reg.emplace<PositionComponent>(enemy_underground, PositionComponent{.coord = {10, 8}, .elevation = ElevationLevel::Underground, .sector = SectorId::PhoenixInnQuarter});
+        iso_reg.emplace<ActorComponent>(enemy_underground, ActorComponent{"地下异层敌人", Faction::ImperialClaw, 150, 150, true});
+
+        Entity enemy_valid = iso_reg.create_entity();
+        iso_reg.emplace<PositionComponent>(enemy_valid, PositionComponent{.coord = {10, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        iso_reg.emplace<ActorComponent>(enemy_valid, ActorComponent{"同区街面敌军", Faction::ImperialClaw, 150, 150, true});
+
+        WarrenSystem::cast_multi_warren_spell(qb, iso_reg, iso_state, "测试烈焰", {{WarrenType::Telas, 40.0f}}, {10, 8}, &iso_logs);
+        require(iso_reg.get<ActorComponent>(enemy_valid).hp < 150, "同区同层敌军应被法术命中");
+        require(iso_reg.get<ActorComponent>(ally_at_target).hp == 140, "同阵营队友不应被法术误伤");
+        require(iso_reg.get<ActorComponent>(enemy_other_sector).hp == 200, "异区同坐标敌人不应被跨区法术命中");
+        require(iso_reg.get<ActorComponent>(enemy_underground).hp == 150, "地下层同坐标敌人不应被街面法术命中");
+
+        float stress_before = iso_reg.get<WarrenChannelerComponent>(qb).current_stress;
+        WarrenSystem::tick_stress_decay(iso_reg, iso_state, 14.0f);
+        require(iso_reg.get<WarrenChannelerComponent>(qb).current_stress < stress_before,
+                "回合推进后沃伦施法压力应自然衰减而非只涨不降");
+
+        // 26C. 煤气殉爆区块隔离 + 瓦斯引爆保留未点燃气云
+        Entity gas_node = iso_reg.create_entity();
+        iso_reg.emplace<BlueFireNodeComponent>(gas_node, BlueFireNodeComponent{
+            .coord = {10, 8}, .gas_pressure = 100.0f, .is_lit = true, .is_leaking = false,
+            .blast_yield = 65, .blast_radius = 2, .sector = SectorId::PhoenixInnQuarter, .elevation = ElevationLevel::Street
+        });
+        BlueFireGasSystem::detonate_gas_node(gas_node, iso_reg, iso_map, &iso_logs);
+        require(iso_reg.get<ActorComponent>(enemy_other_sector).hp == 200 &&
+                iso_reg.get<ActorComponent>(enemy_underground).hp == 150,
+                "街面煤气殉爆绝不应伤害异区或地下层实体");
+
+        HazardSystem::spawn_gas_leak(iso_state, {4, 4}, ElevationLevel::Street, 85.0f, SectorId::PhoenixInnQuarter);
+        HazardSystem::spawn_gas_leak(iso_state, {16, 16}, ElevationLevel::Street, 85.0f, SectorId::PhoenixInnQuarter);
+        HazardSystem::spawn_gas_leak(iso_state, {4, 4}, ElevationLevel::Street, 85.0f, SectorId::DarujhistanCatacombs);
+        require(HazardSystem::check_and_detonate_gas({4, 4}, ElevationLevel::Street, iso_reg, iso_map, iso_state, iso_logs, SectorId::PhoenixInnQuarter),
+                "应引爆凤凰客栈 (4,4) 的瓦斯气云");
+        require(iso_state.hazards.active_gas_clouds.size() == 2,
+                "引爆单处气云后，其余未触及的远处气云与异区气云必须被完整保留而非全部清空");
+
+        // 26D. FOV 地下墓穴墙体遮挡 + 屋顶穿透 1 格上限
+        DarujhistanMap fov_map(20, 20);
+        // 地下层 (5,5) 周边默认是 CatacombWall，先挖通 (2,4)-(10,4) 检查墙外 (5,2) 不可见
+        std::vector<VisibilityState> ug_fog;
+        FOVSystem::compute_fov({5, 4}, ElevationLevel::Underground, 8, fov_map, ug_fog);
+        require(ug_fog[1 * 20 + 5] == VisibilityState::Unexplored,
+                "地下墓穴中 CatacombWall 后方深处格子 (5,1) 应被遮挡而不可见");
+
+        fov_map.add_building({10, 4}, 4, 4, TileTerrain::SlateRooftop);
+        std::vector<VisibilityState> roof_fog;
+        FOVSystem::compute_fov({8, 5}, ElevationLevel::Rooftop, 8, fov_map, roof_fog);
+        require(roof_fog[5 * 20 + 14] == VisibilityState::Unexplored,
+                "屋顶视野遇连续建筑墙体最多穿透 1 格，不应无限看穿整排建筑后的 (14,5)");
+
+        // 26E. 资源相对路径统一解析
+        std::string resolved_actors = resolve_asset_path("assets/data/actors.json");
+        require(std::filesystem::exists(resolved_actors),
+                "resolve_asset_path 应能定位 assets/data/actors.json（兼容仓库根目录与子目录）");
+
+        std::cout << "  [P0 核心机制修复通过] 能量速度调度、沃伦压力衰减、跨区/跨层爆炸法术隔离、地下/屋顶 FOV 与资源路径校验完成\n";
+    }
+
     std::cout << "\n========================================================================\n";
-    std::cout << "  全部 25 项无头回归测试与严格断言均已通过! (PASS)\n";
+    std::cout << "  全部 26 项无头回归测试与严格断言均已通过! (PASS)\n";
     std::cout << "========================================================================\n";
     (void)guard;
     (void)tlan_warrior;

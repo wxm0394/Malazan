@@ -53,6 +53,7 @@ public:
             float cx = static_cast<float>(origin.x) + 0.5f;
             float cy = static_cast<float>(origin.y) + 0.5f;
 
+            int32_t rooftop_penetration_used = 0;
             for (int r = 1; r <= actual_radius; ++r) {
                 cx += cos_a;
                 cy += sin_a;
@@ -66,11 +67,18 @@ public:
                 size_t idx = static_cast<size_t>(gy * w + gx);
                 out_fog_grid[idx] = VisibilityState::Visible;
 
-                // 检查障碍遮挡
-                const auto& cell = map.get_cell(cur, ElevationLevel::Street);
+                // 按角色实际所在高度层检测遮挡（地下层检测 CatacombWall，地表检测 BuildingWall）
+                ElevationLevel sample_elev = (elevation == ElevationLevel::Underground)
+                    ? ElevationLevel::Underground : ElevationLevel::Street;
+                const auto& cell = map.get_cell(cur, sample_elev);
                 if (cell.blocks_sight) {
-                    // 屋顶若高于障碍物，允许视线继续穿透延伸 1 格
-                    if (elevation != ElevationLevel::Rooftop) {
+                    if (elevation == ElevationLevel::Rooftop) {
+                        rooftop_penetration_used++;
+                        // 屋顶允许向墙后延伸看穿 1 格，随后阻断（防止无限透视全图）
+                        if (rooftop_penetration_used >= 2) {
+                            break;
+                        }
+                    } else {
                         break;
                     }
                 }

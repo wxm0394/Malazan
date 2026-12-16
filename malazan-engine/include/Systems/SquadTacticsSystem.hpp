@@ -57,6 +57,10 @@ public:
             placer_name = sapper_act.name;
         }
 
+        SectorId placer_sec = SectorId::PhoenixInnQuarter;
+        if (reg.has<PositionComponent>(sapper)) {
+            placer_sec = reg.get<PositionComponent>(sapper).sector;
+        }
         state.squad.deployed_mines.push_back(SapperMine{
             .pos = pos,
             .elev = elev,
@@ -65,7 +69,8 @@ public:
             .damage = 125,
             .trigger_dist = 1,
             .placed_by = placer_faction,
-            .is_armed = true
+            .is_armed = true,
+            .sector = placer_sec
         });
 
         out_logs.push_back(">>> 【工兵布设完成】" + placer_name + " 在 (" + std::to_string(pos.x) + ", "
@@ -91,6 +96,7 @@ public:
             bool triggered = false;
             for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
                 if (!actor.is_alive) continue;
+                if (pos.sector != mine.sector) continue;
                 if (pos.elevation != mine.elev) continue;
                 if (actor.faction == mine.placed_by) continue;
 
@@ -107,7 +113,7 @@ public:
                     VfxSystem::spawn_blue_fire_explosion(state, pos.sector, mine.pos, mine.elev, 24);
                     VfxSystem::spawn_floating_text(state, pos.sector, mine.pos, mine.elev,
                                                    "-" + std::to_string(mine.damage) + " 定向雷!", 40, 230, 255, 1.5f);
-                    HazardSystem::check_and_detonate_gas(mine.pos, mine.elev, reg, map, state, out_logs);
+                    HazardSystem::check_and_detonate_gas(mine.pos, mine.elev, reg, map, state, out_logs, mine.sector);
 
                     if (mine.elev == ElevationLevel::Rooftop) {
                         map.collapse_rooftop(mine.pos);
@@ -120,7 +126,7 @@ public:
                                 state.tactics.total_covers_destroyed++;
                                 out_logs.push_back("    * 定向雷冲击波摧毁了 (" + std::to_string(pt.x) + "," + std::to_string(pt.y) + ") 处街面掩体！");
                                 if (lamp_rup) {
-                                    state.hazards.active_gas_clouds.push_back(GasCloud{.pos = pt, .elev = ElevationLevel::Street, .concentration = 90.0f, .is_combustible = true});
+                                    state.hazards.active_gas_clouds.push_back(GasCloud{.pos = pt, .elev = ElevationLevel::Street, .concentration = 90.0f, .is_combustible = true, .sector = mine.sector});
                                 }
                             }
                         }

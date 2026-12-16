@@ -4,38 +4,46 @@
 #include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
 #include "World/DarujhistanMap.hpp"
+#include <algorithm>
 #include <vector>
 #include <string>
-#include <unordered_map>
-#include <queue>
 
 namespace Malazan {
 
 class HazardSystem {
 public:
-    static void spawn_gas_leak(WorldState& state, Vec2i pos, ElevationLevel elev, float conc = 85.0f) {
+    static void spawn_gas_leak(
+        WorldState& state,
+        Vec2i pos,
+        ElevationLevel elev,
+        float conc = 85.0f,
+        SectorId sector = SectorId::PhoenixInnQuarter
+    ) {
         state.hazards.active_gas_clouds.push_back(GasCloud{
             .pos = pos,
             .elev = elev,
             .concentration = conc,
-            .is_combustible = true
+            .is_combustible = true,
+            .sector = sector
         });
     }
 
-    // 明火诱爆判定：当火之沃伦 (Telas)、莫兰斯燃烧弹或蓝火火花触及瓦斯气云时，引发全区域连环云爆
+    // 明火诱爆判定：按区块与高度层精准引爆触及的瓦斯气云，仅移除已引爆的气云
     static bool check_and_detonate_gas(
         Vec2i spark_pos,
         ElevationLevel elev,
         Registry& reg,
         DarujhistanMap& map,
         WorldState& state,
-        std::vector<std::string>& out_logs
+        std::vector<std::string>& out_logs,
+        SectorId sector = SectorId::PhoenixInnQuarter
     ) {
         auto& clouds = state.hazards.active_gas_clouds;
         std::vector<size_t> ignited_indices;
         for (size_t i = 0; i < clouds.size(); ++i) {
             auto& cloud = clouds[i];
-            if (cloud.elev == elev && cloud.pos.manhattan_dist(spark_pos) <= 2 && cloud.concentration >= 30.0f) {
+            if (cloud.sector == sector && cloud.elev == elev &&
+                cloud.pos.manhattan_dist(spark_pos) <= 2 && cloud.concentration >= 30.0f) {
                 ignited_indices.push_back(i);
             }
         }
@@ -44,7 +52,7 @@ public:
 
         out_logs.push_back("=================================================================");
         out_logs.push_back("【高压瓦斯云爆轰鸣!】空气中的悬浮蓝火煤气被明火引爆！");
-        out_logs.push_back("高压冲击波瞬间充斥整个地下墓穴与管网甬道！");
+        out_logs.push_back("高压冲击波瞬间席卷受波及区域！");
 
         for (size_t idx : ignited_indices) {
             Vec2i blast_p = clouds[idx].pos;
@@ -52,7 +60,7 @@ public:
 
             for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
                 if (!actor.is_alive) continue;
-                if (pos.elevation == elev && pos.coord.manhattan_dist(blast_p) <= 2) {
+                if (pos.sector == sector && pos.elevation == elev && pos.coord.manhattan_dist(blast_p) <= 2) {
                     actor.take_damage(65, DamageType::MoranthExplosive);
                     out_logs.push_back("    * [" + actor.name + "] 遭受瓦斯云爆冲击！承受 65 点剧烈爆震伤害！(HP: "
                                        + std::to_string(actor.hp) + ")");
@@ -60,7 +68,10 @@ public:
             }
         }
 
-        clouds.clear();
+        // 仅删除已被引爆的气云，保留其他未点燃或异区/异层气云
+        for (auto it = ignited_indices.rbegin(); it != ignited_indices.rend(); ++it) {
+            clouds.erase(clouds.begin() + static_cast<std::ptrdiff_t>(*it));
+        }
         out_logs.push_back("=================================================================");
         return true;
     }
