@@ -60,7 +60,7 @@ enum class SectorId : uint8_t {
 // 派系划分
 enum class Faction : uint8_t {
     NeutralCivilians,    // 达鲁基斯坦平民
-    Bridgeburners,       // 玛拉赞第九军团·焚桥者 (Whiskeyjack, Kalam, Quick Ben)
+    Bridgeburners,       // 焚桥者·第九小队 (Whiskeyjack, Kalam, Quick Ben)
     CityAssassinsGuild,  // 刺客公会 (Vorcan)
     ImperialClaw,        // 帝国爪牙特工 (Topper, Laseen's network)
     TisteAndii,          // 漂浮城提斯·安迪尔族 (Anomander Rake 阵营)

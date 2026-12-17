@@ -276,7 +276,7 @@ public:
                             .pull_effort = 12.0f
                         });
                         drag.trapped_souls.push_back(TrappedSoul{
-                            .name = "领主级高等恶魔·佩尔 (Demon Lord Pearl)",
+                            .name = "肯瑞拉高等恶魔领主 (Kenryll'ah Demon Lord)",
                             .former_faction = Faction::ChaosVoidDemons,
                             .combat_power = 320,
                             .pull_effort = 6.0f

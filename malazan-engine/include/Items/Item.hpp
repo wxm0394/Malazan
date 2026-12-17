@@ -122,7 +122,7 @@ public:
         return Item{
             .id = "bridgeburner_blade",
             .name = "焚桥者战壕军刀 (Bridgeburner Trench Blade)",
-            .description = "玛拉赞帝国第九军团标准配发合金宽刃刀，兼具肉搏劈砍与格挡能力，伴随第七纵队浴血数载。",
+            .description = "焚桥者第九小队标准配发合金宽刃刀，兼具肉搏劈砍与格挡能力，伴随老兵们浴血数载。",
             .category = ItemCategory::Weapon,
             .rarity = ItemRarity::Common,
             .damage = 28,
