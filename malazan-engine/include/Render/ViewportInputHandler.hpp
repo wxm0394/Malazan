@@ -35,7 +35,7 @@ public:
             case SDLK_A: case SDLK_LEFT:  return GameAction::MoveWest;
             case SDLK_D: case SDLK_RIGHT: return GameAction::MoveEast;
             case SDLK_SPACE:              return GameAction::Wait;
-            case SDLK_1:                  return GameAction::CastWarren;
+            // SDLK_1 打开沃伦法术栏弹窗（弹窗内按 1-4 对应 spells.json 全部法术）
             case SDLK_2:                  return GameAction::ThrowMoranth;
             case SDLK_3:                  return GameAction::PlungingAmbush;
             case SDLK_4:                  return GameAction::DrawTarot;
@@ -116,6 +116,27 @@ public:
             return;
         }
 
+        // 1b. 沃伦法术栏弹窗（按 spells.json 顺序选 1-4 施法）
+        if (vp.show_spell_modal) {
+            if (key == SDLK_ESCAPE) {
+                vp.show_spell_modal = false;
+                vp.add_log("[沃伦法术栏] 已关闭。");
+                return;
+            }
+            size_t spell_idx = static_cast<size_t>(-1);
+            if (key == SDLK_1 || key == SDLK_KP_1) spell_idx = 0;
+            else if (key == SDLK_2 || key == SDLK_KP_2) spell_idx = 1;
+            else if (key == SDLK_3 || key == SDLK_KP_3) spell_idx = 2;
+            else if (key == SDLK_4 || key == SDLK_KP_4) spell_idx = 3;
+            if (spell_idx != static_cast<size_t>(-1)) {
+                GameContext ctx = make_ctx(vp, reg, map, state, kalam, quick_ben, claw);
+                GameCommands::cast_spell_index(spell_idx, ctx);
+                sync_from_ctx(vp, ctx);
+                vp.show_spell_modal = false;
+            }
+            return;
+        }
+
         // 2. 莫兰斯炼金锻造台（经 GameCommands::craft_recipe_index 按 get_all_recipes() 顺序合成）
         if (vp.show_crafting_modal) {
             if (key == SDLK_ESCAPE || key == SDLK_C) {
@@ -154,6 +175,18 @@ public:
                     SDL_Event quit_ev;
                     quit_ev.type = SDL_EVENT_QUIT;
                     SDL_PushEvent(&quit_ev);
+                }
+                break;
+            }
+
+            case SDLK_1:
+            case SDLK_KP_1: {
+                vp.show_spell_modal = !vp.show_spell_modal;
+                if (vp.show_spell_modal) {
+                    vp.show_crafting_modal = false;
+                    vp.show_inventory = false;
+                    vp.show_dragnipur_wagon = false;
+                    vp.add_log("[沃伦法术栏] 按 [1]-[4] 选择快班的沃伦术式，按 [ESC] 关闭。");
                 }
                 break;
             }

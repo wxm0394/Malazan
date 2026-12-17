@@ -9,6 +9,8 @@
 #include "Systems/BlueFireGasSystem.hpp"
 #include "Systems/WarrenRiftSystem.hpp"
 #include "Systems/SkirmishSystem.hpp"
+#include "Systems/RooftopTacticsSystem.hpp"
+#include "Systems/TacticalCombatSystem.hpp"
 #include "World/WorldSector.hpp"
 #include "Core/GameBootstrap.hpp"
 #include "Core/GameCommands.hpp"
@@ -147,4 +149,117 @@ TEST_CASE("Batch C3: collapse_rooftop unifies rubble to walkable DestroyedRubble
     map.collapse_rooftop({5, 5});
     CHECK(map.get_cell({5, 5}, ElevationLevel::Street).terrain == TileTerrain::AzathRootNode);
     CHECK(map.get_cell({5, 5}, ElevationLevel::Street).blocks_movement);
+}
+
+TEST_CASE("Orange #2: all 4 spells.json entries work with damage_type, target, ally heal, and self stealth") {
+    const auto& spells = WarrenSystem::ordered_spells();
+    REQUIRE(spells.size() == 4);
+    CHECK(spells[0].id == "shadowfire_tempest");
+    CHECK(spells[0].target == SpellTargetType::Enemy);
+    CHECK(spells[0].damage_type == DamageType::WarrenFire);
+    CHECK(spells[2].id == "rashan_veil");
+    CHECK(spells[2].target == SpellTargetType::Self);
+    CHECK(spells[2].damage_type == DamageType::WarrenDarkness);
+    CHECK(spells[3].id == "denul_restoration");
+    CHECK(spells[3].target == SpellTargetType::Ally);
+    CHECK(spells[3].damage_type == DamageType::WarrenLife);
+
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    reg.get<PositionComponent>(ent.kalam).coord = {4, 4};
+    reg.get<PositionComponent>(ent.kalam).elevation = ElevationLevel::Street;
+    reg.get<PositionComponent>(ent.quick_ben).coord = {4, 5};
+    reg.get<PositionComponent>(ent.quick_ben).elevation = ElevationLevel::Street;
+    reg.get<PositionComponent>(ent.claw_agent).coord = {6, 5};
+    reg.get<PositionComponent>(ent.claw_agent).elevation = ElevationLevel::Street;
+
+    // 额外在目标邻格放一名敌人验证 wave_of_tellann 群体范围
+    Entity adj_enemy = reg.create_entity();
+    reg.emplace<PositionComponent>(adj_enemy, PositionComponent{.coord = {7, 5}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+    reg.emplace<ActorComponent>(adj_enemy, ActorComponent{"邻格爪牙", Faction::ImperialClaw, 150, 150, true});
+
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = ent.kalam, .quick_ben = ent.quick_ben, .claw = ent.claw_agent,
+        .selected_target = ent.claw_agent, .view_elevation = ElevationLevel::Street,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+
+    // 1) rashan_veil (index 2, Self): 快班获得潜行状态
+    REQUIRE(GameCommands::cast_spell_index(2, ctx));
+    REQUIRE(reg.has<StealthComponent>(ent.quick_ben));
+    CHECK(reg.get<StealthComponent>(ent.quick_ben).in_stealth);
+
+    // 2) denul_restoration (index 3, Ally): 治疗受伤队友卡拉姆（而非只治快班自己）
+    reg.get<ActorComponent>(ent.kalam).hp = 60;
+    ctx.selected_target = ent.kalam;
+    REQUIRE(GameCommands::cast_spell_index(3, ctx));
+    CHECK(reg.get<ActorComponent>(ent.kalam).hp > 60);
+
+    // 3) wave_of_tellann (index 1, Enemy AoE): 同时命中目标格与邻格敌人
+    ctx.selected_target = ent.claw_agent;
+    int32_t adj_hp_before = reg.get<ActorComponent>(adj_enemy).hp;
+    REQUIRE(GameCommands::cast_spell_index(1, ctx));
+    CHECK(reg.get<ActorComponent>(adj_enemy).hp < adj_hp_before);
+}
+
+TEST_CASE("Orange #3: melee, plunge, gas, and sapper mines all respect Raest frost_armor and hostile-only loot") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    std::vector<std::string> logs;
+
+    // 触发第二幕生成暴君雷斯特（从 actors.json raest_tyrant 生成，HP=350, frost_armor=100）
+    for (auto [e, a] : reg.view<ActorComponent>()) {
+        (void)e;
+        if (a.faction == Faction::ImperialClaw) a.is_alive = false;
+    }
+    StorylineSystem::check_progression(reg, world.active_map(), state, logs);
+    Entity boss = state.storyline.boss_raest_entity;
+    REQUIRE(boss != NULL_ENTITY);
+    CHECK(reg.get<ActorComponent>(boss).max_hp == 350);
+    auto& tyrant = reg.get<JaghutTyrantComponent>(boss);
+    tyrant.frost_armor = 300; // 给足够护甲测试全部 4 条路径均先扣护甲不绕过 HP
+    int32_t boss_hp0 = reg.get<ActorComponent>(boss).hp;
+
+    // 1) 战术近战 (TacticalCombatSystem::execute_tactical_attack)
+    reg.get<PositionComponent>(ent.kalam).coord = {11, 6};
+    reg.get<PositionComponent>(ent.kalam).elevation = ElevationLevel::Street;
+    TacticalCombatSystem::execute_tactical_attack(ent.kalam, boss, 25, DamageType::PhysicalSlash, reg, world.active_map(), state, logs);
+    CHECK(tyrant.frost_armor < 300);
+    CHECK(reg.get<ActorComponent>(boss).hp == boss_hp0);
+    int32_t armor_after_melee = tyrant.frost_armor;
+
+    // 2) 高空俯冲刺杀 (RooftopTacticsSystem::execute_plunging_ambush)
+    reg.get<PositionComponent>(ent.kalam).coord = {11, 6};
+    reg.get<PositionComponent>(ent.kalam).elevation = ElevationLevel::Rooftop;
+    REQUIRE(RooftopTacticsSystem::execute_plunging_ambush(ent.kalam, boss, reg, world.active_map(), &logs));
+    CHECK(tyrant.frost_armor < armor_after_melee);
+    CHECK(reg.get<ActorComponent>(boss).hp == boss_hp0);
+    int32_t armor_after_plunge = tyrant.frost_armor;
+
+    // 3) 瓦斯云爆 (HazardSystem)
+    HazardSystem::spawn_gas_leak(state, {11, 7}, ElevationLevel::Street, 90.0f, SectorId::PhoenixInnQuarter);
+    REQUIRE(HazardSystem::check_and_detonate_gas({11, 7}, ElevationLevel::Street, reg, world.active_map(), state, logs, SectorId::PhoenixInnQuarter));
+    CHECK(tyrant.frost_armor < armor_after_plunge);
+    CHECK(reg.get<ActorComponent>(boss).hp == boss_hp0);
+    int32_t armor_after_gas = tyrant.frost_armor;
+
+    // 4) 定向工兵地雷 (SquadTacticsSystem)
+    state.squad.deployed_mines.push_back(SapperMine{
+        .pos = {11, 7}, .elev = ElevationLevel::Street, .coord = {11, 7}, .elevation = ElevationLevel::Street,
+        .damage = 40, .trigger_dist = 1, .placed_by = Faction::Bridgeburners, .is_armed = true,
+        .sector = SectorId::PhoenixInnQuarter
+    });
+    SquadTacticsSystem::check_mine_triggers(reg, world.active_map(), state, logs);
+    CHECK(tyrant.frost_armor < armor_after_gas);
+    CHECK(reg.get<ActorComponent>(boss).hp == boss_hp0);
+
+    // 5) 友方阵营 (PhoenixInnCircle) 死亡不应掉落敌方战利品
+    size_t loot_before = state.loot.ground_drops.size();
+    CombatSystem::apply_damage(ent.kalam, ent.kruppe, 9999, DamageType::PhysicalSlash, reg, &state, &logs, false);
+    CHECK(state.loot.ground_drops.size() == loot_before);
 }

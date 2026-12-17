@@ -660,11 +660,18 @@ public:
                 return false;
             }
 
-            // 事务性读档：先备份当前实时状态，若反序列化中途抛异常则无损回滚，不破坏正在进行的游戏
+            // 事务性读档：先备份当前实时状态（含全部区块地图与单图），若反序列化中途抛异常则全量无损回滚
             Registry backup_reg = std::move(reg);
             WorldState backup_state = state;
             Entity backup_player = player;
             SectorId backup_sector = world ? world->active_sector_id() : SectorId::PhoenixInnQuarter;
+            DarujhistanMap backup_map = map;
+            std::unordered_map<SectorId, DarujhistanMap> backup_sector_maps;
+            if (world) {
+                for (auto& [sid, sec_ptr] : world->sectors()) {
+                    if (sec_ptr) backup_sector_maps.emplace(sid, sec_ptr->map());
+                }
+            }
             try {
             // 1. 先撤回上一局遗留的阿扎斯封印墙体，避免读入封印前存档时旧墙残留
             if (!state.storyline.azath_sealed_tiles.empty()) {
@@ -1248,7 +1255,15 @@ public:
                 reg = std::move(backup_reg);
                 state = std::move(backup_state);
                 player = backup_player;
-                if (world) world->set_active_sector(backup_sector);
+                map = std::move(backup_map);
+                if (world) {
+                    for (auto& [sid, sec_map] : backup_sector_maps) {
+                        if (world->has_sector(sid)) {
+                            world->get_sector(sid).map() = std::move(sec_map);
+                        }
+                    }
+                    world->set_active_sector(backup_sector);
+                }
                 throw;
             }
         } catch (const std::exception& e) {

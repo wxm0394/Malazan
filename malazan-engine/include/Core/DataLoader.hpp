@@ -46,10 +46,29 @@ inline Faction parse_faction(const std::string& str) {
     return Faction::NeutralCivilians;
 }
 
+inline DamageType parse_damage_type(const std::string& str) {
+    if (str == "PhysicalSlash") return DamageType::PhysicalSlash;
+    if (str == "PhysicalPierce") return DamageType::PhysicalPierce;
+    if (str == "MoranthExplosive") return DamageType::MoranthExplosive;
+    if (str == "WarrenDarkness") return DamageType::WarrenDarkness;
+    if (str == "ElderCold") return DamageType::ElderCold;
+    if (str == "ChaosDisruption") return DamageType::ChaosDisruption;
+    if (str == "WarrenLife") return DamageType::WarrenLife;
+    return DamageType::WarrenFire;
+}
+
+inline SpellTargetType parse_spell_target(const std::string& str) {
+    if (str == "ally") return SpellTargetType::Ally;
+    if (str == "self") return SpellTargetType::Self;
+    return SpellTargetType::Enemy;
+}
+
 struct SpellDefinition {
     std::string id;
     std::string name;
     std::string description;
+    SpellTargetType target{SpellTargetType::Enemy};
+    DamageType damage_type{DamageType::WarrenFire};
     int32_t cooldown{1};
     int32_t range{5};
     int32_t damage{0};
@@ -59,8 +78,8 @@ struct SpellDefinition {
 
 class DataLoader {
 public:
-    static std::unordered_map<std::string, SpellDefinition> load_spells(const std::string& filepath) {
-        std::unordered_map<std::string, SpellDefinition> result;
+    static std::vector<SpellDefinition> load_spells_ordered(const std::string& filepath) {
+        std::vector<SpellDefinition> result;
         std::string resolved = resolve_asset_path(filepath);
         std::ifstream file(resolved);
         if (!file.is_open()) {
@@ -75,6 +94,8 @@ public:
                 spell.id = item["id"].get<std::string>();
                 spell.name = item["name"].get<std::string>();
                 spell.description = item.value("description", "");
+                spell.target = parse_spell_target(item.value("target", "enemy"));
+                spell.damage_type = parse_damage_type(item.value("damage_type", "WarrenFire"));
                 spell.cooldown = item.value("cooldown", 1);
                 spell.range = item.value("range", 5);
                 spell.damage = item.value("damage", 0);
@@ -87,13 +108,22 @@ public:
                         spell.weave.emplace_back(wt, intensity);
                     }
                 }
-                result[spell.id] = std::move(spell);
+                result.push_back(std::move(spell));
             }
             std::cout << "[DataLoader] 成功加载 " << result.size() << " 个沃伦法术模板 (来自 " << filepath << ")\n";
         } catch (const std::exception& e) {
             std::cerr << "[DataLoader] JSON 解析失败: " << e.what() << "\n";
         }
 
+        return result;
+    }
+
+    static std::unordered_map<std::string, SpellDefinition> load_spells(const std::string& filepath) {
+        std::unordered_map<std::string, SpellDefinition> result;
+        for (auto& spell : load_spells_ordered(filepath)) {
+            std::string id = spell.id;
+            result[std::move(id)] = std::move(spell);
+        }
         return result;
     }
 

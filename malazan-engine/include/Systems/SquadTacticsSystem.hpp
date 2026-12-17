@@ -2,6 +2,7 @@
 #include "Core/ECS.hpp"
 #include "Core/Types.hpp"
 #include "Core/WorldState.hpp"
+#include "Core/DataLoader.hpp"
 #include "Components/Components.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Systems/OtataralSystem.hpp"
@@ -106,7 +107,7 @@ public:
                     out_logs.push_back("=================================================================");
                     out_logs.push_back("【轰——! 定向破片雷引爆!】[" + actor.name + "] 踩中工兵死域地雷！");
 
-                    actor.take_damage(mine.damage, DamageType::MoranthExplosive);
+                    CombatSystem::apply_damage(NULL_ENTITY, ent, mine.damage, DamageType::MoranthExplosive, reg, &state, &out_logs, false);
                     out_logs.push_back("    * 几丁质钢片撕裂血肉！承受 " + std::to_string(mine.damage)
                                        + " 点毁灭伤害！(剩余 HP: " + std::to_string(actor.hp) + ")");
 
@@ -293,8 +294,8 @@ public:
                 if (is_hostile && p1.coord.manhattan_dist(p2.coord) <= 1) {
                     int32_t dmg1 = 28;
                     int32_t dmg2 = 32;
-                    a2.take_damage(dmg1, DamageType::PhysicalSlash);
-                    a1.take_damage(dmg2, DamageType::PhysicalSlash);
+                    CombatSystem::apply_damage(e1, e2, dmg1, DamageType::PhysicalSlash, reg, nullptr, &out_logs, false);
+                    CombatSystem::apply_damage(e2, e1, dmg2, DamageType::PhysicalSlash, reg, nullptr, &out_logs, false);
 
                     out_logs.push_back(">>> 【街市阵营混战!】[" + a1.name + "] 与 ["
                                        + a2.name + "] 拔刃血战相撞！");
@@ -383,23 +384,23 @@ public:
                 spawn_sec = kp.sector;
             }
 
-            Entity fid = reg.create_entity();
-            PositionComponent fpos;
-            fpos.coord = spawn_coord;
-            fpos.elevation = spawn_elev;
-            fpos.can_climb_roofs = true;
-            fpos.sector = spawn_sec;
-            reg.emplace<PositionComponent>(fid, fpos);
-
-            ActorComponent fact;
-            fact.name = "破桥军工兵·费德勒 (Fiddler)";
-            fact.faction = Faction::Bridgeburners;
-            fact.hp = 135;
-            fact.max_hp = 135;
-            fact.is_alive = true;
-            reg.emplace<ActorComponent>(fid, std::move(fact));
-
-            reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 1150});
+            Entity fid = DataLoader::spawn_actor_from_json(
+                reg, "assets/data/actors.json", "fiddler", spawn_coord, spawn_elev
+            );
+            if (fid == NULL_ENTITY) {
+                fid = reg.create_entity();
+                reg.emplace<PositionComponent>(fid, PositionComponent{
+                    .coord = spawn_coord, .elevation = spawn_elev, .can_climb_roofs = true, .sector = spawn_sec
+                });
+                reg.emplace<ActorComponent>(fid, ActorComponent{
+                    .name = "破桥军工兵·费德勒 (Fiddler)", .faction = Faction::Bridgeburners,
+                    .hp = 135, .max_hp = 135, .is_alive = true
+                });
+                reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 1150});
+            } else {
+                reg.get<PositionComponent>(fid).sector = spawn_sec;
+                reg.get<TurnEnergyComponent>(fid).energy = 1000;
+            }
 
             InventoryComponent finv;
             finv.equip(ItemFactory::create_bridgeburner_blade());

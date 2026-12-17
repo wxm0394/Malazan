@@ -3,6 +3,7 @@
 #include "Core/Types.hpp"
 #include "Components/Components.hpp"
 #include "Components/OtataralComponent.hpp"
+#include "Systems/CombatSystem.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Components/BossComponent.hpp"
 #include <vector>
@@ -134,7 +135,7 @@ public:
             }
 
             if (reg.has<ActorComponent>(caster)) {
-                reg.get<ActorComponent>(caster).take_damage(18, DamageType::ChaosDisruption);
+                CombatSystem::apply_damage(NULL_ENTITY, caster, 18, DamageType::ChaosDisruption, reg, nullptr, &out_logs, false);
             }
 
             return true; // 成功阻断了法术

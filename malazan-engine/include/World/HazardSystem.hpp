@@ -4,6 +4,7 @@
 #include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "Systems/CombatSystem.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -63,7 +64,7 @@ public:
                 if (!actor.is_alive) continue;
                 if (pos.sector == sector && pos.elevation == elev && pos.coord.manhattan_dist(blast_p) <= 2) {
                     int32_t gas_dmg = std::max(1, static_cast<int32_t>(std::round(65.0f * state.deck.active_card.moranth_blast_mult)));
-                    actor.take_damage(gas_dmg, DamageType::MoranthExplosive);
+                    CombatSystem::apply_damage(NULL_ENTITY, ent, gas_dmg, DamageType::MoranthExplosive, reg, &state, &out_logs);
                     out_logs.push_back("    * [" + actor.name + "] 遭受瓦斯云爆冲击！承受 " + std::to_string(gas_dmg) + " 点剧烈爆震伤害！(HP: "
                                        + std::to_string(actor.hp) + ")");
                 }

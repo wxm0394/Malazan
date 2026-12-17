@@ -93,7 +93,14 @@ enum class DamageType : uint8_t {
     WarrenFire,       // Telas 火浪
     WarrenDarkness,   // Rashan 黑暗与腐蚀
     ElderCold,        // 贾格特绝对零度冻结
-    ChaosDisruption   // 空间裂解反噬
+    ChaosDisruption,  // 空间裂解反噬
+    WarrenLife        // 德努尔生命治愈
+};
+
+enum class SpellTargetType : uint8_t {
+    Enemy,
+    Ally,
+    Self
 };
 
 // 莫兰斯炼金弹药类型

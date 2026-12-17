@@ -6,6 +6,7 @@
 #include "Components/AIComponent.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "World/HazardSystem.hpp"
+#include "Systems/CombatSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include "Core/DataLoader.hpp"
 
@@ -115,14 +116,14 @@ public:
                 if (dist <= rift.danger_radius) {
                     if (rift.type == RiftType::ChaosDistortion) {
                         int32_t chaos_dmg = 20;
-                        actor.take_damage(chaos_dmg, DamageType::ChaosDisruption);
+                        CombatSystem::apply_damage(NULL_ENTITY, ent, chaos_dmg, DamageType::ChaosDisruption, reg, &state, &out_logs);
                         out_logs.push_back("    * 空间乱流撕扯了 [" + actor.name + "]！承受 20 点混沌真伤！");
                     } else if (rift.type == RiftType::TellannElderFire) {
                         if (actor.faction == Faction::TlanImass) {
                             actor.hp = std::min(actor.max_hp, actor.hp + 25);
                             out_logs.push_back("    * 提兰荒火重塑了太古骨骸战士的燧石铠甲！(+25 HP)");
                         } else {
-                            actor.take_damage(15, DamageType::WarrenFire);
+                            CombatSystem::apply_damage(NULL_ENTITY, ent, 15, DamageType::WarrenFire, reg, &state, &out_logs);
                         }
                     }
                 }

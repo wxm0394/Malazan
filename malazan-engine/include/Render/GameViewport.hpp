@@ -179,6 +179,9 @@ private:
         if (m_vp.show_inventory) {
             ModalRenderer::render_inventory_modal(m_renderer, m_vp, reg, kalam);
         }
+        if (m_vp.show_spell_modal) {
+            ModalRenderer::render_spell_modal(m_renderer, m_vp, reg, state, quick_ben);
+        }
         if (m_vp.show_crafting_modal) {
             ModalRenderer::render_crafting_modal(m_renderer, m_vp, reg, kalam);
         }

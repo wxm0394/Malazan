@@ -4,55 +4,94 @@
 #include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
 #include "Components/BossComponent.hpp"
+#include "Components/InventoryComponent.hpp"
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <random>
 #include <string>
 #include <vector>
 
 namespace Malazan {
 
+struct DamageSpec {
+    Entity attacker{NULL_ENTITY};
+    Entity target{NULL_ENTITY};
+    int32_t base_damage{0};
+    float multiplier{1.0f};
+    DamageType dmg_type{DamageType::PhysicalSlash};
+    bool apply_armor_reduction{false};
+    bool allow_oponn_crit{false};
+    bool emit_vfx{true};
+    bool is_crit{false};
+    std::string floating_suffix{};
+};
+
 struct DamageOutcome {
     int32_t raw_damage{0};
+    int32_t final_damage{0};
     int32_t frost_armor_absorbed{0};
     int32_t hp_damage{0};
+    bool is_crit{false};
     bool frost_armor_shattered{false};
     bool target_killed{false};
 };
 
-// 全引擎统一伤害与击杀结算入口（护甲吸收 -> 生命扣减 -> 阵营击杀声望 -> 战利品掉落 -> 视觉特效）
+// 全引擎统一伤害与击杀结算入口：
+// 修正倍率/护甲减伤/奥彭暴击 -> 暴君坚冰护甲吸收 -> 生命扣减 -> 阵营声望 -> 敌对掉落 -> 视觉特效
 class CombatSystem {
 public:
     static DamageOutcome apply_damage(
-        Entity attacker,
-        Entity target,
-        int32_t amount,
-        DamageType dmg_type,
+        const DamageSpec& spec,
         Registry& reg,
         WorldState* state = nullptr,
-        std::vector<std::string>* out_logs = nullptr,
-        bool emit_vfx = true,
-        bool is_crit = false
+        std::vector<std::string>* out_logs = nullptr
     ) {
         DamageOutcome out;
-        out.raw_damage = amount;
-        if (target == NULL_ENTITY || amount <= 0 || !reg.has<ActorComponent>(target)) {
+        out.raw_damage = spec.base_damage;
+        if (spec.target == NULL_ENTITY || spec.base_damage <= 0 || !reg.has<ActorComponent>(spec.target)) {
             return out;
         }
 
-        auto& target_act = reg.get<ActorComponent>(target);
+        auto& target_act = reg.get<ActorComponent>(spec.target);
         if (!target_act.is_alive) {
             return out;
         }
 
         const bool was_alive = target_act.is_alive;
-        int32_t remaining = amount;
+        int32_t dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(spec.base_damage) * spec.multiplier)));
 
-        // 1. 贾格特暴君坚冰护甲优先吸收（击破后溢出伤害不丢失，顺延到本体）
-        if (reg.has<JaghutTyrantComponent>(target)) {
-            auto& tyrant = reg.get<JaghutTyrantComponent>(target);
+        // 1. 目标装备护甲减伤（物理/战术打击启用）
+        if (spec.apply_armor_reduction && reg.has<InventoryComponent>(spec.target)) {
+            int32_t armor = reg.get<InventoryComponent>(spec.target).get_total_armor_bonus();
+            if (armor > 0) {
+                dmg = std::max(4, dmg - armor / 2);
+            }
+        }
+
+        // 2. 奥彭双子好运暴击检定
+        bool crit = spec.is_crit;
+        if (spec.allow_oponn_crit && state && state->deck.active_card.oponn_gamble_chance > 0.0f) {
+            std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+            if (dist(state->ai_rng) < state->deck.active_card.oponn_gamble_chance) {
+                dmg *= 2;
+                crit = true;
+                if (out_logs) {
+                    out_logs->push_back("【奥彭硬币反转!】攻势受命运眷顾，暴击翻倍!");
+                }
+            }
+        }
+
+        out.final_damage = dmg;
+        out.is_crit = crit;
+        int32_t remaining = dmg;
+
+        // 3. 贾格特暴君坚冰护甲优先吸收（近战、俯冲、瓦斯、地雷、裂隙、法术统一受此机制约束）
+        if (reg.has<JaghutTyrantComponent>(spec.target)) {
+            auto& tyrant = reg.get<JaghutTyrantComponent>(spec.target);
             if (tyrant.frost_armor > 0) {
                 int32_t absorbed = std::min(tyrant.frost_armor, remaining);
                 tyrant.frost_armor -= absorbed;
@@ -72,48 +111,48 @@ public:
             }
         }
 
-        // 2. 扣减本体生命值
+        // 4. 扣减本体生命值
         if (remaining > 0) {
             int32_t hp_before = target_act.hp;
-            target_act.take_damage(remaining, dmg_type);
+            target_act.take_damage(remaining, spec.dmg_type);
             out.hp_damage = std::max(0, hp_before - target_act.hp);
         }
 
-        // 3. 命中火花与扣血浮字
-        if (state && emit_vfx && reg.has<PositionComponent>(target)) {
-            const auto& pos = reg.get<PositionComponent>(target);
-            VfxSystem::spawn_hit_sparks(*state, pos.sector, pos.coord, pos.elevation, is_crit);
+        // 5. 命中火花与扣血浮字
+        if (state && spec.emit_vfx && reg.has<PositionComponent>(spec.target)) {
+            const auto& pos = reg.get<PositionComponent>(spec.target);
+            VfxSystem::spawn_hit_sparks(*state, pos.sector, pos.coord, pos.elevation, crit);
             int32_t shown = out.hp_damage + out.frost_armor_absorbed;
             if (shown > 0) {
-                uint8_t r = is_crit ? 255 : 240;
-                uint8_t g = is_crit ? 225 : 95;
-                uint8_t b = is_crit ? 70 : 80;
+                uint8_t r = crit ? 255 : 240;
+                uint8_t g = crit ? 225 : 95;
+                uint8_t b = crit ? 70 : 80;
                 if (out.frost_armor_absorbed > 0 && out.hp_damage == 0) {
                     r = 110; g = 220; b = 255;
                 }
+                std::string label = "-" + std::to_string(shown) + spec.floating_suffix + (crit ? "!" : "");
                 VfxSystem::spawn_floating_text(
                     *state, pos.sector, pos.coord, pos.elevation,
-                    "-" + std::to_string(shown) + (is_crit ? "!" : ""),
-                    r, g, b, is_crit ? 1.35f : 1.1f
+                    label, r, g, b, crit ? 1.35f : 1.1f
                 );
             }
         }
 
-        // 4. 统一击杀后置结算：阵营声望 + 战利品掉落（避免漏掉声望或掉落）
+        // 6. 统一击杀后置结算：阵营声望 + 仅敌对阵营掉落战利品
         if (was_alive && !target_act.is_alive) {
             out.target_killed = true;
             std::vector<std::string> kill_logs;
-            if (attacker != NULL_ENTITY && reg.has<ActorComponent>(attacker)) {
-                Entity rep_owner = attacker;
+            if (spec.attacker != NULL_ENTITY && reg.has<ActorComponent>(spec.attacker)) {
+                Entity rep_owner = spec.attacker;
                 if (state && state->squad.kalam_entity != NULL_ENTITY &&
                     reg.has<FactionReputationComponent>(state->squad.kalam_entity) &&
-                    reg.get<ActorComponent>(attacker).faction == Faction::Bridgeburners) {
+                    reg.get<ActorComponent>(spec.attacker).faction == Faction::Bridgeburners) {
                     rep_owner = state->squad.kalam_entity;
                 }
-                FactionSystem::on_kill(rep_owner, target, reg, kill_logs);
+                FactionSystem::on_kill(rep_owner, spec.target, reg, kill_logs);
             }
-            if (state && target_act.faction != Faction::Bridgeburners) {
-                LootSystem::roll_enemy_loot(target, reg, *state, kill_logs);
+            if (state && FactionSystem::are_factions_hostile(Faction::Bridgeburners, target_act.faction)) {
+                LootSystem::roll_enemy_loot(spec.target, reg, *state, kill_logs);
             }
             if (out_logs) {
                 for (const auto& kl : kill_logs) out_logs->push_back(kl);
@@ -121,6 +160,33 @@ public:
         }
 
         return out;
+    }
+
+    static DamageOutcome apply_damage(
+        Entity attacker,
+        Entity target,
+        int32_t amount,
+        DamageType dmg_type,
+        Registry& reg,
+        WorldState* state = nullptr,
+        std::vector<std::string>* out_logs = nullptr,
+        bool emit_vfx = true,
+        bool is_crit = false
+    ) {
+        return apply_damage(
+            DamageSpec{
+                .attacker = attacker,
+                .target = target,
+                .base_damage = amount,
+                .multiplier = 1.0f,
+                .dmg_type = dmg_type,
+                .apply_armor_reduction = false,
+                .allow_oponn_crit = false,
+                .emit_vfx = emit_vfx,
+                .is_crit = is_crit
+            },
+            reg, state, out_logs
+        );
     }
 };
 
