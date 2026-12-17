@@ -56,6 +56,80 @@ public:
         SDL_RenderFillRect(renderer, &sp1);
     }
 
+    // 1B. 渲染敌对 AI 地面可见视野扇区（置于建筑与角色之前，确保 2.5D 立体遮挡自然）
+    static void render_enemy_vision_cones(
+        SDL_Renderer* renderer,
+        const ViewportState& vp,
+        Registry& reg,
+        const DarujhistanMap& map,
+        const WorldState& state,
+        float origin_x,
+        float origin_y,
+        float pulse
+    ) {
+        if (!vp.show_enemy_intel || vp.show_title_screen) return;
+        SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+        TacticalOverlaySnapshot snap = TacticalOverlaySystem::build_overlay_snapshot(
+            reg, map, state, vp.selected_target, cur_sec);
+
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        int32_t w = map.width();
+        float breathe = 0.85f + 0.15f * std::sin(pulse * 2.6f);
+
+        for (const auto& ev : snap.enemy_vision_intents) {
+            if (vp.view_elevation == ElevationLevel::Underground && ev.elev != ElevationLevel::Underground) continue;
+            if (vp.view_elevation != ElevationLevel::Underground && ev.elev == ElevationLevel::Underground) continue;
+
+            // 遵循战争迷雾：玩家当前看不到的敌人不泄露其视野扇区
+            if (vp.fog_enabled) {
+                size_t oidx = static_cast<size_t>(ev.origin.y * w + ev.origin.x);
+                if (oidx >= vp.fog_grid.size() || vp.fog_grid[oidx] != VisibilityState::Visible) continue;
+            }
+
+            SDL_FColor fill_col{1.0f, 0.78f, 0.22f, 0.20f * breathe};
+            SDL_Color edge_col{255, 205, 65, 95};
+            if (ev.ai_state == AIBehaviorState::Suspicious) {
+                fill_col = {1.0f, 0.50f, 0.14f, 0.25f * breathe};
+                edge_col = {255, 138, 45, 120};
+            } else if (ev.ai_state == AIBehaviorState::Combat) {
+                fill_col = {0.94f, 0.18f, 0.20f, 0.23f * breathe};
+                edge_col = {255, 70, 70, 125};
+            } else if (ev.ai_state == AIBehaviorState::Flee) {
+                fill_col = {0.55f, 0.45f, 0.95f, 0.18f * breathe};
+                edge_col = {155, 130, 255, 95};
+            }
+
+            float gz = IsoPicking::elevation_to_z(ev.elev);
+            for (const Vec2i& t : ev.vision_tiles) {
+                if (vp.fog_enabled) {
+                    size_t tidx = static_cast<size_t>(t.y * w + t.x);
+                    if (tidx < vp.fog_grid.size() && vp.fog_grid[tidx] == VisibilityState::Unexplored) continue;
+                }
+                IsometricRenderer::draw_iso_tile(
+                    renderer, static_cast<float>(t.x), static_cast<float>(t.y),
+                    gz, origin_x, origin_y, fill_col
+                );
+                // 轻描菱形边线增强视野网格可读性
+                SDL_FPoint c = IsometricRenderer::world_to_screen(static_cast<float>(t.x), static_cast<float>(t.y), gz, origin_x, origin_y);
+                float hw = IsometricRenderer::TILE_W * 0.5f;
+                float hh = IsometricRenderer::TILE_H * 0.5f;
+                SDL_SetRenderDrawColor(renderer, edge_col.r, edge_col.g, edge_col.b, edge_col.a);
+                SDL_RenderLine(renderer, c.x, c.y - hh, c.x + hw, c.y);
+                SDL_RenderLine(renderer, c.x + hw, c.y, c.x, c.y + hh);
+            }
+
+            // 在敌人脚下绘制朝向引导短指针，直观体现面向
+            SDL_FPoint op = IsometricRenderer::world_to_screen(
+                static_cast<float>(ev.origin.x), static_cast<float>(ev.origin.y), gz, origin_x, origin_y);
+            SDL_FPoint fp = IsometricRenderer::world_to_screen(
+                static_cast<float>(ev.origin.x) + std::cos(ev.facing_angle) * 0.85f,
+                static_cast<float>(ev.origin.y) + std::sin(ev.facing_angle) * 0.85f,
+                gz, origin_x, origin_y);
+            SDL_SetRenderDrawColor(renderer, edge_col.r, edge_col.g, edge_col.b, 215);
+            SDL_RenderLine(renderer, op.x, op.y, fp.x, fp.y);
+        }
+    }
+
     // 2. 渲染三人小队阵型视觉标记、警戒射程菱形环与高空狙击红线
     static void render_tactical_overlays(
         SDL_Renderer* renderer,
@@ -132,6 +206,77 @@ public:
             SDL_RenderRect(renderer, &bracket);
             if (i == 0) {
                 FontRenderer::draw_text(renderer, ftag, ap.x - 18.0f, ap.y + 10.0f, 1.0f, {fcol.r, fcol.g, fcol.b, 255});
+            }
+        }
+
+        // 2B5. 敌人巡逻 / 调查 / 追击意图路径预览与方向箭头
+        if (vp.show_enemy_intel && !vp.show_title_screen) {
+            int32_t mw = map.width();
+            for (const auto& ev : snap.enemy_vision_intents) {
+                if (ev.intent_path.size() < 2) continue;
+                if (vp.view_elevation == ElevationLevel::Underground && ev.elev != ElevationLevel::Underground) continue;
+                if (vp.view_elevation != ElevationLevel::Underground && ev.elev == ElevationLevel::Underground) continue;
+                if (vp.fog_enabled) {
+                    size_t oidx = static_cast<size_t>(ev.origin.y * mw + ev.origin.x);
+                    if (oidx >= vp.fog_grid.size() || vp.fog_grid[oidx] != VisibilityState::Visible) continue;
+                }
+
+                SDL_Color pcol{255, 210, 75, static_cast<Uint8>(215.0f * glow)};
+                SDL_FColor ftri{1.0f, 0.82f, 0.30f, 0.90f};
+                if (ev.ai_state == AIBehaviorState::Suspicious) {
+                    pcol = {255, 145, 50, static_cast<Uint8>(225.0f * glow)};
+                    ftri = {1.0f, 0.56f, 0.18f, 0.92f};
+                } else if (ev.ai_state == AIBehaviorState::Combat) {
+                    pcol = {255, 72, 72, static_cast<Uint8>(235.0f * glow)};
+                    ftri = {1.0f, 0.28f, 0.28f, 0.95f};
+                } else if (ev.ai_state == AIBehaviorState::Flee) {
+                    pcol = {160, 135, 255, 200};
+                    ftri = {0.62f, 0.52f, 1.0f, 0.85f};
+                }
+
+                for (size_t pi = 0; pi + 1 < ev.intent_path.size(); ++pi) {
+                    const auto& n0 = ev.intent_path[pi];
+                    const auto& n1 = ev.intent_path[pi + 1];
+                    SDL_FPoint s0 = IsometricRenderer::world_to_screen(
+                        static_cast<float>(n0.pos.x), static_cast<float>(n0.pos.y),
+                        IsoPicking::elevation_to_z(n0.elev), origin_x, origin_y);
+                    SDL_FPoint s1 = IsometricRenderer::world_to_screen(
+                        static_cast<float>(n1.pos.x), static_cast<float>(n1.pos.y),
+                        IsoPicking::elevation_to_z(n1.elev), origin_x, origin_y);
+
+                    // 虚线分段绘制（3 段短线）
+                    SDL_SetRenderDrawColor(renderer, pcol.r, pcol.g, pcol.b, pcol.a);
+                    for (int seg = 0; seg < 3; ++seg) {
+                        float t0 = static_cast<float>(seg) * 0.33f + 0.04f;
+                        float t1 = t0 + 0.18f;
+                        SDL_RenderLine(renderer,
+                            s0.x + (s1.x - s0.x) * t0, s0.y + (s1.y - s0.y) * t0,
+                            s0.x + (s1.x - s0.x) * t1, s0.y + (s1.y - s0.y) * t1);
+                    }
+
+                    // 路径节点小菱点
+                    SDL_FRect dot{s1.x - 2.5f, s1.y - 2.5f, 5.0f, 5.0f};
+                    SDL_RenderFillRect(renderer, &dot);
+
+                    // 终点方向箭头与意图标签
+                    if (pi + 2 == ev.intent_path.size()) {
+                        float vx = s1.x - s0.x;
+                        float vy = s1.y - s0.y;
+                        float len = std::hypot(vx, vy);
+                        if (len > 1.0f) {
+                            float ux = vx / len;
+                            float uy = vy / len;
+                            float px = -uy;
+                            float py = ux;
+                            SDL_FPoint tip{s1.x + ux * 5.0f, s1.y + uy * 5.0f};
+                            SDL_FPoint b1{s1.x - ux * 6.0f + px * 4.5f, s1.y - uy * 6.0f + py * 4.5f};
+                            SDL_FPoint b2{s1.x - ux * 6.0f - px * 4.5f, s1.y - uy * 6.0f - py * 4.5f};
+                            IsometricRenderer::draw_filled_tri(renderer, tip, b1, b2, ftri);
+                        }
+                        IsometricRenderer::draw_ellipse_outline(renderer, s1.x, s1.y, 10.0f, 5.0f, pcol, 12);
+                        FontRenderer::draw_text(renderer, ev.intent_tag, s1.x - 14.0f, s1.y - 18.0f, 0.95f, {pcol.r, pcol.g, pcol.b, 255});
+                    }
+                }
             }
         }
 

@@ -4,6 +4,7 @@
 #include "Components/Components.hpp"
 #include "Render/ScreenEffects.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "World/TiledMapLoader.hpp"
 
 #include <memory>
 #include <optional>
@@ -41,12 +42,38 @@ public:
         return m_portals;
     }
 
+    [[nodiscard]] bool loaded_from_tiled() const { return m_loaded_from_tiled; }
+
+    // 尝试从标准 Tiled (.tmj) 文件加载三层地形与传送门；若文件缺失则返回 false 走内置保底布局
+    bool try_load_tiled(const std::string& tmj_rel_path) {
+        std::vector<TiledPortalDef> tportals;
+        if (!TiledMapLoader::load_tmj_into_map(tmj_rel_path, m_map, &tportals)) {
+            return false;
+        }
+        if (!tportals.empty()) {
+            m_portals.clear();
+            for (const auto& tp : tportals) {
+                m_portals.push_back(SectorPortal{
+                    .trigger_pos = tp.trigger_pos,
+                    .trigger_elev = tp.trigger_elev,
+                    .dest_sector = tp.dest_sector,
+                    .dest_pos = tp.dest_pos,
+                    .dest_elev = tp.dest_elev,
+                    .portal_name = tp.portal_name
+                });
+            }
+        }
+        m_loaded_from_tiled = true;
+        return true;
+    }
+
 private:
     SectorId m_id{SectorId::PhoenixInnQuarter};
     std::string m_name;
     std::string m_description;
     DarujhistanMap m_map;
     std::vector<SectorPortal> m_portals;
+    bool m_loaded_from_tiled{false};
 };
 
 // 多区块大世界管理器：维护达鲁基斯坦三区块拓扑、传送门检测与小队无缝切图
@@ -98,6 +125,7 @@ public:
             .dest_elev = ElevationLevel::Street,
             .portal_name = "南岸码头阶梯 · 通往蓝湖畔 (To Lake Azur)"
         });
+        phoenix->try_load_tiled("assets/maps/phoenix_inn.tmj");
         wm.register_sector(std::move(phoenix));
 
         // 2. 达鲁基斯坦远古地底墓穴 (Darujhistan Catacombs)
@@ -133,6 +161,7 @@ public:
             .dest_elev = ElevationLevel::Underground,
             .portal_name = "庄园酒窖暗门 · 潜入西蒙迪庄园 (To Estate Cellar)"
         });
+        catacombs->try_load_tiled("assets/maps/catacombs.tmj");
         wm.register_sector(std::move(catacombs));
 
         // 3. 加德罗比丘陵上古墓冢 (Gadrobi Hills Barrow)
@@ -170,6 +199,7 @@ public:
             .dest_elev = ElevationLevel::Street,
             .portal_name = "湖畔古道 · 前往蓝湖岸 (To Lake Azur)"
         });
+        barrow->try_load_tiled("assets/maps/gadrobi_hills.tmj");
         wm.register_sector(std::move(barrow));
 
         // 4. 西蒙迪贵族庄园与市政议会区 (MajestyHallEstate / Simtal Estate)
@@ -199,6 +229,7 @@ public:
             .dest_elev = ElevationLevel::Underground,
             .portal_name = "酒窖地窖密道 · 返回达鲁基斯坦古墓 (To Catacombs)"
         });
+        estate->try_load_tiled("assets/maps/simtal_estate.tmj");
         wm.register_sector(std::move(estate));
 
         // 5. 蓝湖畔·漂浮城影与阿扎斯古园 (LakeAzurShore)
@@ -227,6 +258,7 @@ public:
             .dest_elev = ElevationLevel::Street,
             .portal_name = "北岸荒野道 · 通往加德罗比丘陵 (To Gadrobi Hills)"
         });
+        lake->try_load_tiled("assets/maps/lake_azur.tmj");
         wm.register_sector(std::move(lake));
 
         wm.m_active_sector = SectorId::PhoenixInnQuarter;

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "tiles": {
+    "sheet": "assets/sprites/darujhistan_tiles.bmp",
+    "cell_w": 64,
+    "cell_h": 72,
+    "cols": 8,
+    "rows": 2,
+    "anchor_x": 32,
+    "anchor_y": 57,
+    "indices": {
+      "cobble_a": 0,
+      "cobble_b": 1,
+      "alley": 2,
+      "rubble": 3,
+      "sewer_grate": 4,
+      "catacomb_tunnel": 5,
+      "gas_pipe": 6,
+      "catacomb_wall": 7,
+      "building_slate": 8,
+      "building_terrace": 9,
+      "building_collapsed": 10,
+      "azath_monolith": 11,
+      "blue_gas_lamp": 12,
+      "portal_pillar": 13,
+      "unexplored": 14,
+      "sapper_mine": 15
+    }
+  },
+  "actors": {
+    "sheet": "assets/sprites/darujhistan_actors.bmp",
+    "cell_w": 48,
+    "cell_h": 64,
+    "cols": 6,
+    "rows": 2,
+    "anchor_x": 24,
+    "anchor_y": 55,
+    "indices": {
+      "kalam": 0,
+      "quick_ben": 1,
+      "fiddler": 2,
+      "imperial_claw": 3,
+      "raest": 4,
+      "anomander_rake": 5,
+      "kruppe": 6,
+      "crokus": 7,
+      "city_guard": 8,
+      "tlan_imass": 9,
+      "chaos_demon": 10,
+      "corpse": 11
+    }
+  }
+}

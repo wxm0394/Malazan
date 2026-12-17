@@ -29,6 +29,8 @@ struct ViewportState {
     std::vector<VisibilityState> fog_grid;
     std::unordered_map<uint16_t, std::vector<VisibilityState>> sector_fog_grids;
     bool fog_enabled{true};
+    bool use_sprite_atlas{true};
+    bool show_enemy_intel{true};
 
     // 启动标题界面、新手引导与 F1 帮助弹窗
     bool show_title_screen{true};
