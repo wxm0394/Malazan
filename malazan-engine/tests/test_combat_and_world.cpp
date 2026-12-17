@@ -605,3 +605,73 @@ TEST_CASE("Enemy visible sight cone (LOS-clipped) and patrol/suspicious intent p
     CHECK(snap_susp.enemy_vision_intents[0].intent_tag == "调查");
     CHECK(snap_susp.enemy_vision_intents[0].vision_tiles.size() >= ov_p.vision_tiles.size());
 }
+
+TEST_CASE("OpenXcom + BrogueCE: rooftop collapse fall+stun, gas diffusion, grate seepage, confined detonation vs open fire wall") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    auto& map = world.active_map();
+    std::vector<std::string> logs;
+
+    // 1. OpenXcom 屋顶塌方坠落 + 眩晕
+    Entity roof_enemy = reg.create_entity();
+    reg.emplace<PositionComponent>(roof_enemy, PositionComponent{
+        .coord = {4, 4}, .elevation = ElevationLevel::Rooftop, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<ActorComponent>(roof_enemy, ActorComponent{"屋顶爪牙", Faction::ImperialClaw, 120, 120, true, "claw_roof"});
+    int32_t fallen = HazardSystem::collapse_rooftop_with_fall(
+        {4, 4}, reg, map, &state, SectorId::PhoenixInnQuarter, &logs, ent.kalam);
+    CHECK(fallen == 1);
+    CHECK(reg.get<PositionComponent>(roof_enemy).elevation == ElevationLevel::Street);
+    CHECK(reg.get<ActorComponent>(roof_enemy).hp == 120 - 32);
+    CHECK(TacticalCombatSystem::is_stunned(roof_enemy, reg));
+
+    // 2. BrogueCE 瓦斯元胞扩散 + 下水道格栅垂直渗流 (Underground (2,4) -> Street (2,4))
+    state.hazards.active_gas_clouds.clear();
+    state.hazards.active_fires.clear();
+    REQUIRE(map.get_cell({2, 4}, ElevationLevel::Underground).terrain == TileTerrain::SewerGrateStairs);
+    HazardSystem::spawn_gas_leak(state, {2, 4}, ElevationLevel::Underground, 80.0f, SectorId::PhoenixInnQuarter);
+    HazardSystem::update_environment(reg, map, state, logs, SectorId::PhoenixInnQuarter);
+
+    bool seeped_to_street = false;
+    bool diffused_in_tunnel = false;
+    for (const auto& c : state.hazards.active_gas_clouds) {
+        if (c.pos == Vec2i{2, 4} && c.elev == ElevationLevel::Street && c.concentration >= 14.0f) {
+            seeped_to_street = true;
+        }
+        if (c.elev == ElevationLevel::Underground && c.pos != Vec2i{2, 4}) {
+            diffused_in_tunnel = true;
+        }
+    }
+    CHECK(seeped_to_street);
+    CHECK(diffused_in_tunnel);
+
+    // 3. 开阔街面稀薄瓦斯 (conc=45, 无围合) 点燃 -> 转为 3 回合蓝火火墙（不塌屋顶），每回合灼烧停留者
+    state.hazards.active_gas_clouds.clear();
+    state.hazards.active_fires.clear();
+    Entity open_victim = reg.create_entity();
+    reg.emplace<PositionComponent>(open_victim, PositionComponent{
+        .coord = {1, 14}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<ActorComponent>(open_victim, ActorComponent{"街面测试目标", Faction::ImperialClaw, 100, 100, true, "open_test"});
+    HazardSystem::spawn_gas_leak(state, {1, 14}, ElevationLevel::Street, 45.0f, SectorId::PhoenixInnQuarter);
+    REQUIRE(HazardSystem::check_and_detonate_gas({1, 14}, ElevationLevel::Street, reg, map, state, logs, SectorId::PhoenixInnQuarter));
+    CHECK(state.hazards.active_fires.size() == 1);
+    CHECK(reg.get<ActorComponent>(open_victim).hp == 100 - 18); // 仅火墙灼烧 18，非 65 爆燃
+    HazardSystem::update_environment(reg, map, state, logs, SectorId::PhoenixInnQuarter);
+    CHECK(reg.get<ActorComponent>(open_victim).hp == 100 - 36); // 下回合继续灼烧
+
+    // 4. 窄巷 NarrowAlley (10,4) 即使中等浓度 (conc=45) 点燃 -> 密闭剧烈爆燃 (65 伤)
+    state.hazards.active_gas_clouds.clear();
+    state.hazards.active_fires.clear();
+    REQUIRE(map.get_cell({10, 4}, ElevationLevel::Street).terrain == TileTerrain::NarrowAlley);
+    Entity alley_victim = reg.create_entity();
+    reg.emplace<PositionComponent>(alley_victim, PositionComponent{
+        .coord = {10, 4}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<ActorComponent>(alley_victim, ActorComponent{"窄巷爪牙", Faction::ImperialClaw, 120, 120, true, "alley_test"});
+    HazardSystem::spawn_gas_leak(state, {10, 4}, ElevationLevel::Street, 45.0f, SectorId::PhoenixInnQuarter);
+    REQUIRE(HazardSystem::check_and_detonate_gas({10, 4}, ElevationLevel::Street, reg, map, state, logs, SectorId::PhoenixInnQuarter));
+    CHECK(reg.get<ActorComponent>(alley_victim).hp == 120 - 65);
+}
