@@ -305,7 +305,7 @@ public:
             }
         }
 
-        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal ||
+        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.show_spell_modal ||
             vp.show_chronicle_modal || vp.show_epilogue_modal || vp.show_game_over_modal ||
             vp.active_dialogue_npc != NULL_ENTITY) {
             return;

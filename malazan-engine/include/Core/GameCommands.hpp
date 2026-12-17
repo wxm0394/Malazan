@@ -433,17 +433,15 @@ public:
                 Entity target = find_hostile_target(ctx, cur_sec);
                 if (target != NULL_ENTITY && ctx.reg.has<ActorComponent>(target) && ctx.reg.get<ActorComponent>(target).is_alive) {
                     std::vector<std::string> amb_logs;
-                    ctx.state.audio.emit_sfx(SfxEvent::SwordSlash);
-                    RooftopTacticsSystem::execute_plunging_ambush(ctx.kalam, target, ctx.reg, map, &amb_logs);
+                    bool amb_ok = RooftopTacticsSystem::execute_plunging_ambush(
+                        ctx.kalam, target, ctx.reg, map, &amb_logs, &ctx.state
+                    );
                     for (const auto& l : amb_logs) ctx.add_log(l);
-                    if (!ctx.reg.get<ActorComponent>(target).is_alive) {
-                        std::vector<std::string> f_logs;
-                        FactionSystem::on_kill(ctx.kalam, target, ctx.reg, f_logs);
-                        LootSystem::roll_enemy_loot(target, ctx.reg, ctx.state, f_logs);
-                        for (const auto& fl : f_logs) ctx.add_log(fl);
+                    if (amb_ok) {
+                        ctx.state.audio.emit_sfx(SfxEvent::SwordSlash);
+                        ctx.view_elevation = ctx.reg.get<PositionComponent>(ctx.kalam).elevation;
+                        action_took_turn = true;
                     }
-                    ctx.view_elevation = ctx.reg.get<PositionComponent>(ctx.kalam).elevation;
-                    action_took_turn = true;
                 } else {
                     ctx.add_log("目标已阵亡，无需再次刺杀。");
                 }

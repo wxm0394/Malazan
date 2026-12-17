@@ -61,8 +61,9 @@ public:
         }
         const SpellDefinition& def = it->second;
 
-        if (!reg.has<WarrenChannelerComponent>(caster) || !reg.has<ActorComponent>(caster)) {
-            log_msg("[施法失败] 当前施法者不具备沃伦引导能力。");
+        if (!reg.has<WarrenChannelerComponent>(caster) || !reg.has<ActorComponent>(caster) ||
+            !reg.get<ActorComponent>(caster).is_alive) {
+            log_msg("[施法失败] 施法者已阵亡或不具备沃伦引导能力。");
             return false;
         }
 
@@ -153,15 +154,26 @@ public:
                 }
             }
             if (spell_id == "rashan_veil") {
-                if (reg.has<StealthComponent>(caster)) {
-                    reg.get<StealthComponent>(caster).in_stealth = true;
-                } else {
-                    reg.emplace<StealthComponent>(caster, StealthComponent{.in_stealth = true, .stealth_power = 85.0f});
-                }
-                log_msg("    * [" + reg.get<ActorComponent>(caster).name + "] 融入拉山暗影斗篷，进入隐匿状态！");
+                SectorId csec = reg.has<PositionComponent>(caster)
+                    ? reg.get<PositionComponent>(caster).sector : SectorId::PhoenixInnQuarter;
+                auto apply_veil = [&](Entity e) {
+                    if (e == NULL_ENTITY || !reg.has<ActorComponent>(e) || !reg.get<ActorComponent>(e).is_alive) return;
+                    if (reg.has<PositionComponent>(e) && reg.get<PositionComponent>(e).sector != csec) return;
+                    if (reg.has<StealthComponent>(e)) {
+                        reg.get<StealthComponent>(e).in_stealth = true;
+                    } else {
+                        reg.emplace<StealthComponent>(e, StealthComponent{.in_stealth = true, .stealth_power = 85.0f});
+                    }
+                };
+                apply_veil(caster);
+                apply_veil(state.squad.kalam_entity);
+                apply_veil(state.squad.quick_ben_entity);
+                apply_veil(state.squad.fiddler_entity);
+                log_msg("    * 拉山暗影斗篷笼罩焚桥者小队，同区块小队成员进入隐匿状态！");
             }
             if (enforce_cooldown && def.cooldown > 0) {
                 state.warren.spell_cooldowns[spell_id] = def.cooldown;
+                state.warren.just_cast_spell_id = spell_id;
             }
         }
         return ok;
@@ -180,7 +192,8 @@ public:
         DamageType dmg_type = DamageType::WarrenFire,
         int32_t aoe_radius = 0
     ) {
-        if (!reg.has<WarrenChannelerComponent>(caster) || !reg.has<ActorComponent>(caster)) {
+        if (!reg.has<WarrenChannelerComponent>(caster) || !reg.has<ActorComponent>(caster) ||
+            !reg.get<ActorComponent>(caster).is_alive) {
             return false;
         }
 
@@ -327,7 +340,7 @@ private:
 
         for (auto [target_ent, pos, target_actor] : reg.view<PositionComponent, ActorComponent>()) {
             if (target_ent == caster || !target_actor.is_alive) continue;
-            if (target_actor.faction == caster_faction) continue; // 避免法术误伤同阵营队友
+            if (!FactionSystem::are_factions_hostile(caster_faction, target_actor.faction)) continue; // 仅命中敌对阵营，保护凤凰客栈/提斯·安迪尔/平民
             if (pos.sector != cast_sector) continue;              // 严格区块隔离
             // 地下层与地表隔离；屋顶可向街面倾泻法术，反之同层命中
             bool elev_ok = (pos.elevation == cast_elev) ||
