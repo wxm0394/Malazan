@@ -339,3 +339,112 @@ TEST_CASE("Red + Orange fixes: plunging ambush single rep, guild loot, squad ras
     CHECK_FALSE(GameCommands::cast_spell_index(0, ctx));
     CHECK_FALSE(WarrenSystem::cast_spell_by_id(ent.quick_ben, reg, state, "rashan_veil", {4, 5}, &logs, false));
 }
+
+TEST_CASE("Gameplay polish: non-hostile spell guard, stealth TTL & break, Act1 local claw, MoonSpawn baseline, corpse cleanup & actor_id") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = ent.kalam, .quick_ben = ent.quick_ben, .claw = ent.claw_agent,
+        .selected_target = NULL_ENTITY, .view_elevation = ElevationLevel::Street,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+
+    // 1. 范围法术选中非敌对目标（公会刺客，且范围无敌对）直接拒绝，不耗压力与冷却
+    Entity guild_npc = reg.create_entity();
+    reg.emplace<PositionComponent>(guild_npc, PositionComponent{
+        .coord = {15, 12}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<ActorComponent>(guild_npc, ActorComponent{"刺客公会哨兵", Faction::CityAssassinsGuild, 80, 80, true, "guild_sentinel"});
+    reg.get<PositionComponent>(ent.quick_ben).coord = {14, 12};
+    reg.get<PositionComponent>(ent.quick_ben).elevation = ElevationLevel::Street;
+    float stress_before = reg.get<WarrenChannelerComponent>(ent.quick_ben).current_stress;
+    ctx.selected_target = guild_npc;
+    CHECK_FALSE(GameCommands::cast_spell_index(1, ctx)); // wave_of_tellann
+    CHECK(reg.get<WarrenChannelerComponent>(ent.quick_ben).current_stress == doctest::Approx(stress_before));
+    CHECK(state.warren.spell_cooldowns.find("wave_of_tellann") == state.warren.spell_cooldowns.end());
+
+    // 2. 隐匿持续回合到期自动解除 + 进攻性施法破隐
+    reg.get<StealthComponent>(ent.kalam).in_stealth = false;
+    reg.get<StealthComponent>(ent.kalam).stealth_turns = 0;
+    REQUIRE(GameCommands::cast_spell_index(2, ctx)); // rashan_veil -> stealth_turns = 4 -> after advance_turn = 3
+    CHECK(reg.get<StealthComponent>(ent.kalam).in_stealth);
+    CHECK(reg.get<StealthComponent>(ent.kalam).stealth_turns == 3);
+    CHECK(reg.get<StealthComponent>(ent.quick_ben).in_stealth);
+    // 进攻性法术破隐
+    reg.get<PositionComponent>(ent.claw_agent).coord = {reg.get<PositionComponent>(ent.quick_ben).coord.x + 1, reg.get<PositionComponent>(ent.quick_ben).coord.y};
+    reg.get<PositionComponent>(ent.claw_agent).elevation = ElevationLevel::Street;
+    ctx.selected_target = ent.claw_agent;
+    REQUIRE(GameCommands::cast_spell_index(0, ctx)); // shadowfire_tempest
+    CHECK_FALSE(reg.get<StealthComponent>(ent.quick_ben).in_stealth);
+    // 再推进 2 回合（卡拉姆隐匿从 2 -> 1 -> 0 到期解除）
+    GameCommands::execute(GameAction::Wait, ctx);
+    GameCommands::execute(GameAction::Wait, ctx);
+    CHECK_FALSE(reg.get<StealthComponent>(ent.kalam).in_stealth);
+
+    // 3. just_cast_spell_id 存档往返保留
+    state.warren.spell_cooldowns.clear();
+    state.warren.spell_cooldowns["shadowfire_tempest"] = 4;
+    state.warren.just_cast_spell_id = "shadowfire_tempest";
+    std::vector<std::string> sl_logs;
+    std::string tmp_save = "assets/saves/test_polish_roundtrip.json";
+    REQUIRE(SaveLoadSystem::save_game(tmp_save, reg, world.active_map(), state, ent.kalam, sl_logs, &world));
+    Registry reg2;
+    WorldManager world2 = WorldManager::create_darujhistan_world();
+    WorldState state2;
+    Entity loaded_player = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game(tmp_save, reg2, world2.active_map(), state2, loaded_player, sl_logs, &world2));
+    CHECK(state2.warren.just_cast_spell_id == "shadowfire_tempest");
+    state2.warren.tick_cooldowns();
+    CHECK(state2.warren.spell_cooldowns["shadowfire_tempest"] == 4);
+
+    // 4. 第一幕仅看凤凰城区爪牙：其他区块仍有存活爪牙时仍可推进至第二幕
+    Registry act_reg;
+    WorldManager act_world = WorldManager::create_darujhistan_world();
+    WorldState act_state;
+    BootstrapEntities act_ent = GameBootstrap::new_game(act_reg, act_world, act_state);
+    Entity remote_claw = act_reg.create_entity();
+    act_reg.emplace<PositionComponent>(remote_claw, PositionComponent{
+        .coord = {10, 10}, .elevation = ElevationLevel::Street, .sector = SectorId::MajestyHallEstate
+    });
+    act_reg.emplace<ActorComponent>(remote_claw, ActorComponent{"庄园帝国副官", Faction::ImperialClaw, 200, 200, true, "adjunct_lorn"});
+    act_reg.get<ActorComponent>(act_ent.claw_agent).is_alive = false;
+    std::vector<std::string> st_logs;
+    StorylineSystem::check_progression(act_reg, act_world.active_map(), act_state, st_logs);
+    CHECK(act_state.storyline.current_act == StoryAct::Act2_TyrantAwakening);
+
+    // 5. 漂浮城暗影契约：接取前已有爪牙尸体时不会一接就完成，需接取后再击杀一名
+    Registry q_reg;
+    WorldManager q_world = WorldManager::create_darujhistan_world();
+    WorldState q_state;
+    BootstrapEntities q_ent = GameBootstrap::new_game(q_reg, q_world, q_state);
+    q_reg.get<ActorComponent>(q_ent.claw_agent).is_alive = false; // 接取前已死亡
+    q_reg.get<PositionComponent>(q_ent.kalam).coord = q_reg.get<PositionComponent>(q_ent.rake).coord;
+    std::vector<std::string> q_logs;
+    SideQuestSystem::update_quests(q_reg, q_state, q_ent.kalam, q_logs);
+    auto* q3 = SideQuestSystem::find_quest(q_state, SideQuestId::MoonSpawnWhisper);
+    REQUIRE(q3 != nullptr);
+    CHECK(q3->status == QuestStatus::Active);
+    CHECK(q3->baseline_count == 1);
+    // 再击杀一名新爪牙 -> 完成
+    Entity new_claw = q_reg.create_entity();
+    q_reg.emplace<PositionComponent>(new_claw, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+    q_reg.emplace<ActorComponent>(new_claw, ActorComponent{"新帝国爪牙", Faction::ImperialClaw, 0, 80, false, "claw_assassin"});
+    SideQuestSystem::update_quests(q_reg, q_state, q_ent.kalam, q_logs);
+    CHECK(q3->status == QuestStatus::Completed);
+
+    // 6. 过期普通敌军尸体通过 destroy_entity 清理，且受保护关键角色不被销毁
+    q_reg.get<ActorComponent>(new_claw).death_turn = 1;
+    size_t cleaned = CombatSystem::cleanup_expired_corpses(q_reg, q_state, 10, nullptr, 8);
+    CHECK(cleaned >= 1);
+    CHECK_FALSE(q_reg.is_alive(new_claw));
+    CHECK(q_reg.is_alive(q_ent.kalam));
+    CHECK(q_state.storyline.destroyed_claw_demon_corpses >= 1);
+
+    // 7. actor_id 解耦显示译名：修改克鲁普 name 后仍可打开克鲁普对话
+    q_reg.get<ActorComponent>(q_ent.kruppe).name = "无名圆润贤者 (Renamed)";
+    auto dlg = DialogueSystem::get_dialogue_for(q_ent.kruppe, q_ent.kalam, q_reg);
+    CHECK(dlg.speaker_title.find("凤凰客栈") != std::string::npos);
+}

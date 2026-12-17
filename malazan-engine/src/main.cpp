@@ -451,7 +451,7 @@ int main(int argc, char* argv[]) {
             q_reg, "assets/data/actors.json", "kalam_mekhar", {6, 6}, ElevationLevel::Street
         );
         Entity q_rake = q_reg.create_entity();
-        q_reg.emplace<ActorComponent>(q_rake, ActorComponent{"阿诺曼德·雷克", Faction::TisteAndii, 500, 500, true});
+        q_reg.emplace<ActorComponent>(q_rake, ActorComponent{"阿诺曼德·雷克", Faction::TisteAndii, 500, 500, true, "anomander_rake"});
         q_reg.emplace<PositionComponent>(q_rake, PositionComponent{{7, 6}, ElevationLevel::Street, false, 0, SectorId::PhoenixInnQuarter});
 
         Entity q_claw = DataLoader::spawn_actor_from_json(
@@ -501,7 +501,7 @@ int main(int argc, char* argv[]) {
         for (auto [ent, rel] : q_reg.view<FinnestRelicComponent>()) { (void)ent; (void)rel; relic_cnt++; }
         for (auto [ent, act] : q_reg.view<ActorComponent>()) {
             (void)ent;
-            if (act.name.find("丘陵暗影斥候") != std::string::npos) scout_cnt++;
+            if (act.actor_id == "hill_shadow_scout") scout_cnt++;
         }
         require(relic_cnt == 1 && scout_cnt == 1, "丘陵墓冢应动态生成 1 枚精力果遗物与 1 名暗影斥候伏兵");
 
@@ -554,7 +554,7 @@ int main(int argc, char* argv[]) {
         std::vector<std::string> boss_logs;
         ai_state.storyline.current_act = StoryAct::Act2_TyrantAwakening;
         Entity boss = ai_reg.create_entity();
-        ai_reg.emplace<ActorComponent>(boss, ActorComponent{"贾格特暴君·雷斯特 (Raest)", Faction::JaghutTyrantRaest, 450, 450, true});
+        ai_reg.emplace<ActorComponent>(boss, ActorComponent{"贾格特暴君·雷斯特 (Raest)", Faction::JaghutTyrantRaest, 450, 450, true, "raest_tyrant"});
         ai_reg.emplace<PositionComponent>(boss, PositionComponent{{10, 12}, ElevationLevel::Street, false, 0, SectorId::PhoenixInnQuarter});
         ai_reg.emplace<TurnEnergyComponent>(boss, TurnEnergyComponent{1000, 1100});
         ai_reg.emplace<AIComponent>(boss, AIComponent{AIBehaviorState::Combat, {10, 10}, 10, 12, 2, 35, 100.0f, {}, 0, 0});
@@ -737,14 +737,14 @@ int main(int argc, char* argv[]) {
             n_reg, "assets/data/actors.json", "kalam_mekhar", {6, 6}, ElevationLevel::Street
         );
         Entity n_kruppe = n_reg.create_entity();
-        n_reg.emplace<ActorComponent>(n_kruppe, ActorComponent{"克鲁普 (Kruppe)", Faction::PhoenixInnCircle, 100, 100, true});
+        n_reg.emplace<ActorComponent>(n_kruppe, ActorComponent{"克鲁普 (Kruppe)", Faction::PhoenixInnCircle, 100, 100, true, "kruppe"});
         Entity n_crokus = n_reg.create_entity();
-        n_reg.emplace<ActorComponent>(n_crokus, ActorComponent{"克罗库斯 (Crokus)", Faction::PhoenixInnCircle, 100, 100, true});
+        n_reg.emplace<ActorComponent>(n_crokus, ActorComponent{"克罗库斯 (Crokus)", Faction::PhoenixInnCircle, 100, 100, true, "crokus"});
         Entity n_rake = n_reg.create_entity();
-        n_reg.emplace<ActorComponent>(n_rake, ActorComponent{"阿诺曼德·雷克 (Anomander Rake)", Faction::TisteAndii, 500, 500, true});
+        n_reg.emplace<ActorComponent>(n_rake, ActorComponent{"阿诺曼德·雷克 (Anomander Rake)", Faction::TisteAndii, 500, 500, true, "anomander_rake"});
         n_reg.emplace<DragnipurComponent>(n_rake, DragnipurComponent{});
         Entity n_vorcan = n_reg.create_entity();
-        n_reg.emplace<ActorComponent>(n_vorcan, ActorComponent{"沃尔坎 (Vorcan)", Faction::CityAssassinsGuild, 200, 200, true});
+        n_reg.emplace<ActorComponent>(n_vorcan, ActorComponent{"沃尔坎 (Vorcan)", Faction::CityAssassinsGuild, 200, 200, true, "vorcan"});
 
         std::vector<std::string> n_logs;
         NarrativeSystem::seed_opening_chronicle(n_state, n_logs);
@@ -790,7 +790,7 @@ int main(int argc, char* argv[]) {
         n_state.storyline.current_act = StoryAct::Act2_TyrantAwakening;
         Entity n_boss = n_reg.create_entity();
         n_state.storyline.boss_raest_entity = n_boss;
-        n_reg.emplace<ActorComponent>(n_boss, ActorComponent{"贾格特暴君·雷斯特 (Raest)", Faction::JaghutTyrantRaest, 120, 350, true});
+        n_reg.emplace<ActorComponent>(n_boss, ActorComponent{"贾格特暴君·雷斯特 (Raest)", Faction::JaghutTyrantRaest, 120, 350, true, "raest_tyrant"});
         n_reg.emplace<JaghutTyrantComponent>(n_boss, JaghutTyrantComponent{.is_empowered = false, .frost_armor = 0});
         require(NarrativeSystem::trigger_dragnipur_execution(n_reg, n_state, n_kalam, n_logs),
                 "雷克立约且暴君破甲后应成功触发德拉格尼普尔斩杀终局");
@@ -852,8 +852,8 @@ int main(int argc, char* argv[]) {
 
         Entity baruk_ent = NULL_ENTITY, lorn_ent = NULL_ENTITY;
         for (auto [ent, act] : c_reg.view<ActorComponent>()) {
-            if (act.name.find("巴鲁克") != std::string::npos) baruk_ent = ent;
-            if (act.name.find("洛恩") != std::string::npos) lorn_ent = ent;
+            if (act.actor_id == "baruk") baruk_ent = ent;
+            if (act.actor_id == "adjunct_lorn") lorn_ent = ent;
         }
         require(baruk_ent != NULL_ENTITY && lorn_ent != NULL_ENTITY && c_reg.has<OtataralComponent>(lorn_ent),
                 "西蒙迪庄园应生成巴鲁克与持奥塔拉尔反魔组件的副官洛恩");
@@ -885,10 +885,10 @@ int main(int argc, char* argv[]) {
 
         Entity paran_ent = NULL_ENTITY, rallick_ent = NULL_ENTITY, apsalar_ent = NULL_ENTITY, hound_ent = NULL_ENTITY;
         for (auto [ent, act] : c_reg.view<ActorComponent>()) {
-            if (act.name.find("帕兰") != std::string::npos) paran_ent = ent;
-            if (act.name.find("拉利克") != std::string::npos) rallick_ent = ent;
-            if (act.name.find("阿普萨拉") != std::string::npos) apsalar_ent = ent;
-            if (act.name.find("暗影猎犬") != std::string::npos) hound_ent = ent;
+            if (act.actor_id == "ganos_paran") paran_ent = ent;
+            if (act.actor_id == "rallick_nom") rallick_ent = ent;
+            if (act.actor_id == "apsalar") apsalar_ent = ent;
+            if (act.actor_id == "shadow_hound") hound_ent = ent;
         }
         require(paran_ent != NULL_ENTITY && rallick_ent != NULL_ENTITY && apsalar_ent != NULL_ENTITY && hound_ent != NULL_ENTITY,
                 "蓝湖畔应生成帕兰、拉利克、阿普萨拉与暗影猎犬 4 位原著角色/生物");
@@ -935,7 +935,7 @@ int main(int argc, char* argv[]) {
 
         Entity p10_kalam = p10_reg.create_entity();
         p10_reg.emplace<PositionComponent>(p10_kalam, PositionComponent{.coord = {9, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
-        p10_reg.emplace<ActorComponent>(p10_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
+        p10_reg.emplace<ActorComponent>(p10_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true, "kalam_mekhar"});
         p10_reg.emplace<TurnEnergyComponent>(p10_kalam, TurnEnergyComponent{1000, 1100});
         InventoryComponent init_inv;
         init_inv.equip(ItemFactory::create_bridgeburner_blade());
@@ -944,12 +944,12 @@ int main(int argc, char* argv[]) {
         // 20A. 词条强化、Boss/副官/猎犬战利品掉落、拾取与四槽位自动换装
         Entity dummy_lorn = p10_reg.create_entity();
         p10_reg.emplace<PositionComponent>(dummy_lorn, PositionComponent{.coord = {9, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
-        p10_reg.emplace<ActorComponent>(dummy_lorn, ActorComponent{"帝国副官·洛恩", Faction::ImperialClaw, 0, 180, false});
+        p10_reg.emplace<ActorComponent>(dummy_lorn, ActorComponent{"帝国副官·洛恩", Faction::ImperialClaw, 0, 180, false, "adjunct_lorn"});
         p10_reg.emplace<OtataralComponent>(dummy_lorn, OtataralComponent{.radius = 2.5f, .deaden_intensity = 0.85f, .is_active = true});
 
         Entity dummy_raest = p10_reg.create_entity();
         p10_reg.emplace<PositionComponent>(dummy_raest, PositionComponent{.coord = {10, 10}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::PhoenixInnQuarter});
-        p10_reg.emplace<ActorComponent>(dummy_raest, ActorComponent{"贾格特暴君·雷斯特", Faction::JaghutTyrantRaest, 0, 320, false});
+        p10_reg.emplace<ActorComponent>(dummy_raest, ActorComponent{"贾格特暴君·雷斯特", Faction::JaghutTyrantRaest, 0, 320, false, "raest_tyrant"});
         p10_reg.emplace<JaghutTyrantComponent>(dummy_raest, JaghutTyrantComponent{});
 
         Entity dummy_guild = p10_reg.create_entity();
@@ -1040,7 +1040,7 @@ int main(int argc, char* argv[]) {
 
         Entity s_kalam = sq_reg.create_entity();
         sq_reg.emplace<PositionComponent>(s_kalam, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
-        sq_reg.emplace<ActorComponent>(s_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 120, 140, true});
+        sq_reg.emplace<ActorComponent>(s_kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 120, 140, true, "kalam_mekhar"});
         sq_reg.emplace<TurnEnergyComponent>(s_kalam, TurnEnergyComponent{1000, 1200});
         InventoryComponent k_inv;
         k_inv.equip(ItemFactory::create_otataral_dagger());
@@ -1049,7 +1049,7 @@ int main(int argc, char* argv[]) {
 
         Entity s_qben = sq_reg.create_entity();
         sq_reg.emplace<PositionComponent>(s_qben, PositionComponent{.coord = {7, 8}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .sector = SectorId::PhoenixInnQuarter});
-        sq_reg.emplace<ActorComponent>(s_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true});
+        sq_reg.emplace<ActorComponent>(s_qben, ActorComponent{"快本 (Quick Ben)", Faction::Bridgeburners, 110, 110, true, "quick_ben"});
         sq_reg.emplace<TurnEnergyComponent>(s_qben, TurnEnergyComponent{1000, 1100});
 
         // 21A. 集结三人小队（自动部署费德勒与莫兰斯装备）
@@ -1721,13 +1721,13 @@ int main(int argc, char* argv[]) {
 
         Entity p_kalam = r28.create_entity();
         r28.emplace<PositionComponent>(p_kalam, PositionComponent{.coord = {6, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
-        r28.emplace<ActorComponent>(p_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true});
+        r28.emplace<ActorComponent>(p_kalam, ActorComponent{"卡拉姆", Faction::Bridgeburners, 140, 140, true, "kalam_mekhar"});
         Entity p_qben = r28.create_entity();
         r28.emplace<PositionComponent>(p_qben, PositionComponent{.coord = {7, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
-        r28.emplace<ActorComponent>(p_qben, ActorComponent{"快本", Faction::Bridgeburners, 110, 110, true});
+        r28.emplace<ActorComponent>(p_qben, ActorComponent{"快本", Faction::Bridgeburners, 110, 110, true, "quick_ben"});
         Entity p_paran = r28.create_entity();
         r28.emplace<PositionComponent>(p_paran, PositionComponent{.coord = {8, 6}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
-        r28.emplace<ActorComponent>(p_paran, ActorComponent{"加诺斯·帕兰 (Paran)", Faction::Bridgeburners, 120, 120, true});
+        r28.emplace<ActorComponent>(p_paran, ActorComponent{"加诺斯·帕兰 (Paran)", Faction::Bridgeburners, 120, 120, true, "ganos_paran"});
         s28.squad.kalam_entity = p_kalam;
         s28.squad.quick_ben_entity = p_qben;
 

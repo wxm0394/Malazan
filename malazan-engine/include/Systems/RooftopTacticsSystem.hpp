@@ -113,6 +113,10 @@ public:
         OtataralSystem::apply_otataral_melee_bonus(attacker_ent, victim_ent, final_damage, reg, ota_logs);
         for (const auto& ol : ota_logs) log_msg("  " + ol);
 
+        if (reg.has<StealthComponent>(attacker_ent) && reg.get<StealthComponent>(attacker_ent).in_stealth) {
+            reg.get<StealthComponent>(attacker_ent).in_stealth = false;
+            reg.get<StealthComponent>(attacker_ent).stealth_turns = 0;
+        }
         CombatSystem::apply_damage(attacker_ent, victim_ent, final_damage, DamageType::PhysicalSlash, reg, state, out_logs, state != nullptr, true);
 
         // 攻击者落至街面

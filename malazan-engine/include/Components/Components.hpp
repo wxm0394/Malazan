@@ -13,6 +13,28 @@ struct ActorComponent {
     int32_t hp{100};
     int32_t max_hp{100};
     bool is_alive{true};
+    std::string actor_id{}; // 规范化角色/模板 ID，供剧情、对话、掉落与渲染解耦译名
+    int32_t death_turn{-1}; // 阵亡时的全局回合数（用于延迟尸体清理）
+
+    // 仅用于兼容旧存档缺少 actor_id 字段时的回退推断
+    static std::string infer_actor_id(const std::string& display_name) {
+        if (display_name.find("Kalam") != std::string::npos || display_name.find("卡拉姆") != std::string::npos) return "kalam_mekhar";
+        if (display_name.find("Quick") != std::string::npos || display_name.find("快班") != std::string::npos || display_name.find("快本") != std::string::npos) return "quick_ben";
+        if (display_name.find("Fiddler") != std::string::npos || display_name.find("费德勒") != std::string::npos) return "fiddler";
+        if (display_name.find("Kruppe") != std::string::npos || display_name.find("克鲁普") != std::string::npos) return "kruppe";
+        if (display_name.find("Crokus") != std::string::npos || display_name.find("克罗库斯") != std::string::npos) return "crokus";
+        if (display_name.find("Rake") != std::string::npos || display_name.find("雷克") != std::string::npos) return "anomander_rake";
+        if (display_name.find("Vorcan") != std::string::npos || display_name.find("沃尔坎") != std::string::npos) return "vorcan";
+        if (display_name.find("Baruk") != std::string::npos || display_name.find("巴鲁克") != std::string::npos) return "baruk";
+        if (display_name.find("Lorn") != std::string::npos || display_name.find("洛恩") != std::string::npos) return "adjunct_lorn";
+        if (display_name.find("Paran") != std::string::npos || display_name.find("帕兰") != std::string::npos) return "ganos_paran";
+        if (display_name.find("Rallick") != std::string::npos || display_name.find("拉利克") != std::string::npos) return "rallick_nom";
+        if (display_name.find("Apsalar") != std::string::npos || display_name.find("阿普萨拉") != std::string::npos) return "apsalar";
+        if (display_name.find("Hound") != std::string::npos || display_name.find("暗影猎犬") != std::string::npos) return "shadow_hound";
+        if (display_name.find("Raest") != std::string::npos || display_name.find("雷斯特") != std::string::npos) return "raest_tyrant";
+        if (display_name.find("丘陵暗影斥候") != std::string::npos) return "hill_shadow_scout";
+        return "";
+    }
 
     void take_damage(int32_t amount, DamageType type) {
         (void)type;
@@ -60,6 +82,7 @@ struct StealthComponent {
     bool in_stealth{false};
     float stealth_power{60.0f}; // 隐匿值，对抗敌方侦测
     float noise_radius{0.0f};   // 产生的声波扩散范围（格数）
+    int32_t stealth_turns{0};   // 剩余隐匿回合数（>0 时每回合递减，归零解除）
 };
 
 // 达鲁基斯坦环境：蓝火煤气管网节点

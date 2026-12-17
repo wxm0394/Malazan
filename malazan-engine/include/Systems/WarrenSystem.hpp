@@ -133,6 +133,30 @@ public:
         }
 
         int32_t aoe_radius = (spell_id == "wave_of_tellann") ? 1 : 0;
+        if (def.target == SpellTargetType::Enemy && target_ent != NULL_ENTITY &&
+            reg.has<ActorComponent>(target_ent) && reg.get<ActorComponent>(target_ent).is_alive) {
+            const auto& target_act = reg.get<ActorComponent>(target_ent);
+            Faction caster_fac = reg.get<ActorComponent>(caster).faction;
+            bool any_hostile = FactionSystem::are_factions_hostile(caster_fac, target_act.faction);
+            if (!any_hostile && aoe_radius > 0 && reg.has<PositionComponent>(caster)) {
+                SectorId csec = reg.get<PositionComponent>(caster).sector;
+                for (auto [e, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
+                    (void)e;
+                    if (!act.is_alive || pos.sector != csec) continue;
+                    if (pos.coord.manhattan_dist(resolved_coord) <= aoe_radius &&
+                        FactionSystem::are_factions_hostile(caster_fac, act.faction)) {
+                        any_hostile = true;
+                        break;
+                    }
+                }
+            }
+            if (!any_hostile) {
+                log_msg("[目标非敌对] 【" + def.name + "】对非敌对目标 [" + target_act.name +
+                        "] 无效，已取消施法（不消耗压力与冷却）。");
+                return false;
+            }
+        }
+
         bool ok = cast_multi_warren_spell(
             caster, reg, state, def.name, weave, resolved_coord, out_logs,
             def.damage, def.damage_type, aoe_radius
@@ -153,6 +177,11 @@ public:
                     chan.current_stress = std::max(0.0f, chan.current_stress - 10.0f);
                 }
             }
+            if (def.damage > 0 && reg.has<StealthComponent>(caster) && reg.get<StealthComponent>(caster).in_stealth) {
+                reg.get<StealthComponent>(caster).in_stealth = false;
+                reg.get<StealthComponent>(caster).stealth_turns = 0;
+                log_msg("    * 进攻性沃伦施法扰动暗影，施法者隐匿状态已解除！");
+            }
             if (spell_id == "rashan_veil") {
                 SectorId csec = reg.has<PositionComponent>(caster)
                     ? reg.get<PositionComponent>(caster).sector : SectorId::PhoenixInnQuarter;
@@ -160,16 +189,20 @@ public:
                     if (e == NULL_ENTITY || !reg.has<ActorComponent>(e) || !reg.get<ActorComponent>(e).is_alive) return;
                     if (reg.has<PositionComponent>(e) && reg.get<PositionComponent>(e).sector != csec) return;
                     if (reg.has<StealthComponent>(e)) {
-                        reg.get<StealthComponent>(e).in_stealth = true;
+                        auto& st = reg.get<StealthComponent>(e);
+                        st.in_stealth = true;
+                        st.stealth_turns = 4;
                     } else {
-                        reg.emplace<StealthComponent>(e, StealthComponent{.in_stealth = true, .stealth_power = 85.0f});
+                        reg.emplace<StealthComponent>(e, StealthComponent{
+                            .in_stealth = true, .stealth_power = 85.0f, .stealth_turns = 4
+                        });
                     }
                 };
                 apply_veil(caster);
                 apply_veil(state.squad.kalam_entity);
                 apply_veil(state.squad.quick_ben_entity);
                 apply_veil(state.squad.fiddler_entity);
-                log_msg("    * 拉山暗影斗篷笼罩焚桥者小队，同区块小队成员进入隐匿状态！");
+                log_msg("    * 拉山暗影斗篷笼罩焚桥者小队，同区块小队成员进入隐匿状态（持续 3 回合）！");
             }
             if (enforce_cooldown && def.cooldown > 0) {
                 state.warren.spell_cooldowns[spell_id] = def.cooldown;

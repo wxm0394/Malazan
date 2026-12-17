@@ -90,8 +90,7 @@ public:
         out_quick_ben = NULL_ENTITY;
         out_claw = NULL_ENTITY;
         for (auto [ent, actor] : reg.view<ActorComponent>()) {
-            if (out_quick_ben == NULL_ENTITY &&
-                (actor.name.find("Quick Ben") != std::string::npos || actor.name.find("快班") != std::string::npos)) {
+            if (out_quick_ben == NULL_ENTITY && actor.actor_id == "quick_ben") {
                 out_quick_ben = ent;
             }
             if (out_claw == NULL_ENTITY && actor.faction == Faction::ImperialClaw) {
@@ -132,7 +131,8 @@ public:
                 {"claws_eliminated", state.storyline.claws_eliminated},
                 {"claws_required", state.storyline.claws_required},
                 {"boss_raest_entity", state.storyline.boss_raest_entity},
-                {"azath_sealed_tiles", azath_arr}
+                {"azath_sealed_tiles", azath_arr},
+                {"destroyed_claw_demon_corpses", state.storyline.destroyed_claw_demon_corpses}
             };
             root["azath_alertness"] = state.warren.azath_house_alertness;
             root["active_tarot_card"] = {
@@ -164,7 +164,9 @@ public:
                         {"faction", static_cast<uint8_t>(a.faction)},
                         {"hp", a.hp},
                         {"max_hp", a.max_hp},
-                        {"is_alive", a.is_alive}
+                        {"is_alive", a.is_alive},
+                        {"actor_id", a.actor_id},
+                        {"death_turn", a.death_turn}
                     };
                 }
 
@@ -207,7 +209,8 @@ public:
                     ej["stealth"] = {
                         {"in_stealth", st.in_stealth},
                         {"stealth_power", st.stealth_power},
-                        {"noise_radius", st.noise_radius}
+                        {"noise_radius", st.noise_radius},
+                        {"stealth_turns", st.stealth_turns}
                     };
                 }
 
@@ -441,7 +444,8 @@ public:
                     {"target_sector", static_cast<uint8_t>(q.target_sector)},
                     {"status", static_cast<uint8_t>(q.status)},
                     {"progress", q.progress},
-                    {"required", q.required}
+                    {"required", q.required},
+                    {"baseline_count", q.baseline_count}
                 });
             }
             root["side_quests"] = {
@@ -559,6 +563,7 @@ public:
                 scd_obj[sid] = cd;
             }
             root["warren_spell_cooldowns"] = scd_obj;
+            root["warren_just_cast_spell_id"] = state.warren.just_cast_spell_id;
 
             json claimed_arr = json::array();
             for (const auto& key : state.narrative.claimed_dialogue_rewards) {
@@ -703,6 +708,7 @@ public:
                 state.storyline.claws_eliminated = st.value("claws_eliminated", 0);
                 state.storyline.claws_required = st.value("claws_required", 1);
                 state.storyline.boss_raest_entity = st.value("boss_raest_entity", NULL_ENTITY);
+                state.storyline.destroyed_claw_demon_corpses = st.value("destroyed_claw_demon_corpses", static_cast<uint32_t>(0));
                 state.storyline.azath_sealed_tiles.clear();
                 if (st.contains("azath_sealed_tiles") && st["azath_sealed_tiles"].is_array()) {
                     DarujhistanMap& az_map = (world && world->has_sector(SectorId::PhoenixInnQuarter))
@@ -760,12 +766,19 @@ public:
 
                     if (ej.contains("actor")) {
                         const auto& a = ej["actor"];
+                        std::string loaded_name = a.value("name", std::string{"Unnamed"});
+                        std::string loaded_id = a.value("actor_id", std::string{});
+                        if (loaded_id.empty()) {
+                            loaded_id = ActorComponent::infer_actor_id(loaded_name);
+                        }
                         reg.emplace<ActorComponent>(ent, ActorComponent{
-                            .name = a.value("name", "Unnamed"),
+                            .name = std::move(loaded_name),
                             .faction = static_cast<Faction>(a.value("faction", static_cast<uint8_t>(Faction::NeutralCivilians))),
                             .hp = a.value("hp", 100),
                             .max_hp = a.value("max_hp", 100),
-                            .is_alive = a.value("is_alive", true)
+                            .is_alive = a.value("is_alive", true),
+                            .actor_id = std::move(loaded_id),
+                            .death_turn = a.value("death_turn", -1)
                         });
                     }
 
@@ -807,7 +820,8 @@ public:
                         reg.emplace<StealthComponent>(ent, StealthComponent{
                             .in_stealth = st.value("in_stealth", false),
                             .stealth_power = st.value("stealth_power", 60.0f),
-                            .noise_radius = st.value("noise_radius", 0.0f)
+                            .noise_radius = st.value("noise_radius", 0.0f),
+                            .stealth_turns = st.value("stealth_turns", 0)
                         });
                     }
 
@@ -1097,7 +1111,8 @@ public:
                             .target_sector = static_cast<SectorId>(qj.value("target_sector", static_cast<uint8_t>(0))),
                             .status = static_cast<QuestStatus>(qj.value("status", static_cast<uint8_t>(0))),
                             .progress = qj.value("progress", 0),
-                            .required = qj.value("required", 1)
+                            .required = qj.value("required", 1),
+                            .baseline_count = qj.value("baseline_count", 0)
                         });
                     }
                 }
@@ -1187,9 +1202,9 @@ public:
             state.squad.fiddler_entity = NULL_ENTITY;
             for (auto [ent, act] : reg.view<ActorComponent>()) {
                 if (act.faction != Faction::Bridgeburners) continue;
-                if (act.name.find("快本") != std::string::npos || act.name.find("快班") != std::string::npos || act.name.find("Quick") != std::string::npos) {
+                if (act.actor_id == "quick_ben") {
                     state.squad.quick_ben_entity = ent;
-                } else if (act.name.find("费德勒") != std::string::npos || act.name.find("Fiddler") != std::string::npos) {
+                } else if (act.actor_id == "fiddler") {
                     state.squad.fiddler_entity = ent;
                 }
             }
@@ -1228,6 +1243,7 @@ public:
                     if (cd > 0) state.warren.spell_cooldowns[it.key()] = cd;
                 }
             }
+            state.warren.just_cast_spell_id = root.value("warren_just_cast_spell_id", std::string{});
             if (root.contains("claimed_dialogue_rewards") && root["claimed_dialogue_rewards"].is_array()) {
                 state.narrative.claimed_dialogue_rewards.clear();
                 for (const auto& k : root["claimed_dialogue_rewards"]) {

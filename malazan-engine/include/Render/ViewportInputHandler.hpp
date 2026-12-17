@@ -403,6 +403,7 @@ public:
                         reg, map, state, atk_logs, StatusEffectType::Bleeding, 2, 8);
                     if (reg.has<StealthComponent>(controlled) && reg.get<StealthComponent>(controlled).in_stealth) {
                         reg.get<StealthComponent>(controlled).in_stealth = false;
+                        reg.get<StealthComponent>(controlled).stealth_turns = 0;
                     }
                     ScreenEffects::add_trauma(state.screen_fx, 0.35f);
                     state.audio.emit_sfx(SfxEvent::SwordSlash);

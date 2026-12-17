@@ -382,10 +382,10 @@ private:
         float& scale
     ) {
         if (actor.faction == Faction::Bridgeburners) {
-            if (actor.name.find("Kalam") != std::string::npos || actor.name.find("卡拉姆") != std::string::npos) {
+            if (actor.actor_id == "kalam_mekhar") {
                 color = {0.15f, 0.70f, 0.25f, 1.0f};
                 glyph = 'K';
-            } else if (actor.name.find("Fiddler") != std::string::npos || actor.name.find("费德勒") != std::string::npos) {
+            } else if (actor.actor_id == "fiddler") {
                 color = {0.92f, 0.62f, 0.22f, 1.0f};
                 glyph = 'F';
             } else {
@@ -400,7 +400,7 @@ private:
             glyph = 'R';
             scale = 1.6f;
         } else if (actor.faction == Faction::PhoenixInnCircle) {
-            if (actor.name.find("Kruppe") != std::string::npos || actor.name.find("克鲁普") != std::string::npos) {
+            if (actor.actor_id == "kruppe") {
                 color = {0.95f, 0.75f, 0.20f, 1.0f};
                 glyph = 'P';
                 scale = 1.25f;

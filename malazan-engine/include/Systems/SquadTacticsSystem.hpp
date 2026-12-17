@@ -237,10 +237,12 @@ public:
             auto& stealth = reg.get<StealthComponent>(kalam);
             stealth.in_stealth = true;
             stealth.stealth_power = std::max(stealth.stealth_power, 85.0f);
+            stealth.stealth_turns = 4;
         } else {
             reg.emplace<StealthComponent>(kalam, StealthComponent{
                 .in_stealth = true,
-                .stealth_power = 85.0f
+                .stealth_power = 85.0f,
+                .stealth_turns = 4
             });
         }
         ScreenEffects::trigger_distortion_wave(state.screen_fx, 0.6f);
@@ -364,8 +366,7 @@ public:
         if (state.squad.fiddler_entity == NULL_ENTITY || !reg.has<ActorComponent>(state.squad.fiddler_entity)) {
             state.squad.fiddler_entity = NULL_ENTITY;
             for (auto [ent, act] : reg.view<ActorComponent>()) {
-                if (act.faction == Faction::Bridgeburners &&
-                    (act.name.find("费德勒") != std::string::npos || act.name.find("Fiddler") != std::string::npos)) {
+                if (act.faction == Faction::Bridgeburners && act.actor_id == "fiddler") {
                     state.squad.fiddler_entity = ent;
                     break;
                 }
@@ -394,7 +395,7 @@ public:
                 });
                 reg.emplace<ActorComponent>(fid, ActorComponent{
                     .name = "破桥军工兵·费德勒 (Fiddler)", .faction = Faction::Bridgeburners,
-                    .hp = 135, .max_hp = 135, .is_alive = true
+                    .hp = 135, .max_hp = 135, .is_alive = true, .actor_id = "fiddler"
                 });
                 reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 1150});
             } else {

@@ -106,7 +106,7 @@ public:
             return spawned;
         }
 
-        if (actor.name.find("洛恩") != std::string::npos ||
+        if (actor.actor_id == "adjunct_lorn" ||
             (actor.faction == Faction::ImperialClaw && reg.has<OtataralComponent>(victim))) {
             Item sword = ItemFactory::create_adjunct_otataral_sword();
             apply_affix(sword, ItemAffix::OtataralTempered);
@@ -114,7 +114,7 @@ public:
             return spawned;
         }
 
-        if (actor.faction == Faction::ShadowThrone || actor.name.find("暗影猎犬") != std::string::npos) {
+        if (actor.faction == Faction::ShadowThrone || actor.actor_id == "shadow_hound") {
             Item fang = ItemFactory::create_hound_shadow_fang();
             apply_affix(fang, ItemAffix::TisteNightforged);
             push_drop(std::move(fang));

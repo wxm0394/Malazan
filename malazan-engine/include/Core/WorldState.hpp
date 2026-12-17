@@ -27,6 +27,7 @@ struct StorylineState {
     int32_t claws_required{1};
     Entity boss_raest_entity{NULL_ENTITY};
     std::vector<Vec2i> azath_sealed_tiles;
+    uint32_t destroyed_claw_demon_corpses{0}; // 已清理的爪牙/虚空恶魔尸体累计计数
 };
 
 // ============================================================================
@@ -54,6 +55,7 @@ struct SideQuestRecord {
     QuestStatus status{QuestStatus::Locked};
     int32_t progress{0};
     int32_t required{1};
+    int32_t baseline_count{0}; // 接取任务时的历史击杀基线，避免接取瞬间误完成
 };
 
 struct SideQuestState {

@@ -34,7 +34,7 @@ public:
         auto& actor = reg.get<ActorComponent>(npc);
 
         // 克鲁普 (Kruppe) 哲学与大梦之境对话
-        if (actor.name.find("Kruppe") != std::string::npos || actor.name.find("克鲁普") != std::string::npos) {
+        if (actor.actor_id == "kruppe") {
             return DialogueNode{
                 .speaker_name = "克鲁普 (Kruppe)",
                 .speaker_title = "凤凰客栈常客 · 大梦编织者 · 甜点鉴赏大师",
@@ -51,7 +51,7 @@ public:
         }
 
         // 克罗库斯 (Crokus) 飞贼屋顶对话
-        if (actor.name.find("Crokus") != std::string::npos || actor.name.find("克罗库斯") != std::string::npos) {
+        if (actor.actor_id == "crokus") {
             return DialogueNode{
                 .speaker_name = "克罗库斯·幼手 (Crokus)",
                 .speaker_title = "达鲁基斯坦本地飞贼 · 奥彭硬币持有者",
@@ -68,7 +68,7 @@ public:
         }
 
         // 阿诺曼德·雷克 (Anomander Rake) 提斯·安迪尔黑夜霸主
-        if (actor.name.find("Rake") != std::string::npos || actor.name.find("雷克") != std::string::npos) {
+        if (actor.actor_id == "anomander_rake") {
             return DialogueNode{
                 .speaker_name = "阿诺曼德·雷克 (Anomander Rake)",
                 .speaker_title = "黑夜之子 · 漂浮城之主 · 德拉格尼普尔挥舞者",
@@ -85,7 +85,7 @@ public:
         }
 
         // 沃尔坎 (Vorcan) 刺客公会会长
-        if (actor.name.find("Vorcan") != std::string::npos || actor.name.find("沃尔坎") != std::string::npos) {
+        if (actor.actor_id == "vorcan") {
             return DialogueNode{
                 .speaker_name = "沃尔坎 (Vorcan)",
                 .speaker_title = "达鲁基斯坦刺客公会会长 · 影之女大公",
@@ -102,7 +102,7 @@ public:
         }
 
         // 巴鲁克 (Baruk) 高阶炼金术师
-        if (actor.name.find("Baruk") != std::string::npos || actor.name.find("巴鲁克") != std::string::npos) {
+        if (actor.actor_id == "baruk") {
             return DialogueNode{
                 .speaker_name = "巴鲁克 (Baruk)",
                 .speaker_title = "达鲁基斯坦高阶炼金师 · 议会秘密守护者",
@@ -119,7 +119,7 @@ public:
         }
 
         // 加诺斯·帕兰 (Ganoes Paran) 焚桥者上尉
-        if (actor.name.find("Paran") != std::string::npos || actor.name.find("帕兰") != std::string::npos) {
+        if (actor.actor_id == "ganos_paran") {
             return DialogueNode{
                 .speaker_name = "加诺斯·帕兰 (Ganoes Paran)",
                 .speaker_title = "焚桥者上尉 · 奥彭之刃持有者",
@@ -136,7 +136,7 @@ public:
         }
 
         // 拉利克·诺姆 (Rallick Nom) 刺客公会杀手
-        if (actor.name.find("Rallick") != std::string::npos || actor.name.find("拉利克") != std::string::npos) {
+        if (actor.actor_id == "rallick_nom") {
             return DialogueNode{
                 .speaker_name = "拉利克·诺姆 (Rallick Nom)",
                 .speaker_title = "达鲁基斯坦顶尖刺客 · 奥塔拉尔沙粉持有者",
@@ -153,7 +153,7 @@ public:
         }
 
         // 阿普萨拉 / 遗憾 (Apsalar / Sorry)
-        if (actor.name.find("Apsalar") != std::string::npos || actor.name.find("阿普萨拉") != std::string::npos) {
+        if (actor.actor_id == "apsalar") {
             return DialogueNode{
                 .speaker_name = "阿普萨拉 (Apsalar / Sorry)",
                 .speaker_title = "摆脱暗影之绳的前附身少女 · 致命舞刃",
@@ -207,7 +207,7 @@ public:
             ? state.squad.kalam_entity
             : player;
 
-        if (npc_actor.name.find("Kruppe") != std::string::npos || npc_actor.name.find("克鲁普") != std::string::npos) {
+        if (npc_actor.actor_id == "kruppe") {
             if (choice_idx == 0) {
                 player_actor.hp = std::min(player_actor.max_hp, player_actor.hp + 30);
                 state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 15.0f);
@@ -234,7 +234,7 @@ public:
                     out_logs
                 );
             }
-        } else if (npc_actor.name.find("Crokus") != std::string::npos || npc_actor.name.find("克罗库斯") != std::string::npos) {
+        } else if (npc_actor.actor_id == "crokus") {
             if (choice_idx == 0) {
                 if (reg.has<PositionComponent>(player)) {
                     reg.get<PositionComponent>(player).rooftop_jump_range += 1;
@@ -258,7 +258,7 @@ public:
                 }
                 out_logs.push_back(">>> 【凤凰客栈声望 +15】克罗库斯郑重点头，表示会照看好阿普萨拉与客栈众人。");
             }
-        } else if (npc_actor.name.find("Rake") != std::string::npos || npc_actor.name.find("雷克") != std::string::npos) {
+        } else if (npc_actor.actor_id == "anomander_rake") {
             if (choice_idx == 0) {
                 state.narrative.rake_pact_sealed = true;
                 if (reg.has<FactionReputationComponent>(rep_holder)) {
@@ -266,6 +266,7 @@ public:
                 }
                 if (auto* q = SideQuestSystem::find_quest(state, SideQuestId::MoonSpawnWhisper); q && q->status == QuestStatus::Locked) {
                     q->status = QuestStatus::Active;
+                    q->baseline_count = SideQuestSystem::count_slain_claws_and_demons(reg, state);
                 }
                 out_logs.push_back(">>> 【漂浮城立约】阿诺曼德·雷克应允在雷斯特冰甲破碎后介入！（解锁正史/黑剑分歧终局）");
                 NarrativeSystem::record_event(
@@ -282,7 +283,7 @@ public:
                     out_logs
                 );
             }
-        } else if (npc_actor.name.find("Vorcan") != std::string::npos || npc_actor.name.find("沃尔坎") != std::string::npos) {
+        } else if (npc_actor.actor_id == "vorcan") {
             if (choice_idx == 0) {
                 state.narrative.vorcan_guild_truce = true;
                 if (reg.has<FactionReputationComponent>(rep_holder)) {
@@ -303,11 +304,11 @@ public:
                     reg.get<FactionReputationComponent>(rep_holder).modify(Faction::CityAssassinsGuild, 20);
                 }
                 if (reg.has<StealthComponent>(player)) {
-                    reg.get<StealthComponent>(player).in_stealth = true;
+                    { auto& st = reg.get<StealthComponent>(player); st.in_stealth = true; st.stealth_turns = 3; }
                 }
                 out_logs.push_back(">>> 【屋顶停火默契】刺客公会撤离东区斜瓦警戒，卡拉姆重归隐蔽，公会声望 +20。");
             }
-        } else if (npc_actor.name.find("Baruk") != std::string::npos || npc_actor.name.find("巴鲁克") != std::string::npos) {
+        } else if (npc_actor.actor_id == "baruk") {
             if (choice_idx == 0) {
                 state.narrative.baruk_council_intel = true;
                 state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 12.0f);
@@ -325,7 +326,7 @@ public:
                 state.narrative.baruk_council_intel = true;
                 out_logs.push_back(">>> 【战术情报】巴鲁克提醒：副官洛恩的奥塔拉尔铁剑会压制沃伦法术，宜用物理斩击或莫兰斯弹药破敌！");
             }
-        } else if (npc_actor.name.find("Paran") != std::string::npos || npc_actor.name.find("帕兰") != std::string::npos) {
+        } else if (npc_actor.actor_id == "ganos_paran") {
             if (choice_idx == 0) {
                 state.narrative.paran_finnest_alliance = true;
                 state.narrative.lorn_finnest_planted = true;
@@ -342,11 +343,11 @@ public:
                 state.narrative.lorn_finnest_planted = true;
                 out_logs.push_back(">>> 【战局推演】帕兰指出：先去加德罗比丘陵扰乱精力果共鸣，即可大幅削弱雷斯特护甲。");
             }
-        } else if (npc_actor.name.find("Rallick") != std::string::npos || npc_actor.name.find("拉利克") != std::string::npos) {
+        } else if (npc_actor.actor_id == "rallick_nom") {
             if (choice_idx == 0) {
                 state.rifts.local_planar_stress = std::max(0.0f, state.rifts.local_planar_stress - 20.0f);
                 if (reg.has<StealthComponent>(player)) {
-                    reg.get<StealthComponent>(player).in_stealth = true;
+                    { auto& st = reg.get<StealthComponent>(player); st.in_stealth = true; st.stealth_turns = 3; }
                 }
                 out_logs.push_back(">>> 【奥塔拉尔沙粉】拉利克·诺姆分赠反魔沙粉，局部空间应力 -20，卡拉姆隐入暗影！");
                 NarrativeSystem::record_event(
@@ -360,13 +361,13 @@ public:
                 }
                 out_logs.push_back(">>> 【公会暗流】拉利克冷笑一声，透露沃尔坎已在西蒙迪庄园设下致命伏笔。");
             }
-        } else if (npc_actor.name.find("Apsalar") != std::string::npos || npc_actor.name.find("阿普萨拉") != std::string::npos) {
+        } else if (npc_actor.actor_id == "apsalar") {
             if (choice_idx == 0) {
                 if (reg.has<TurnEnergyComponent>(player)) {
                     reg.get<TurnEnergyComponent>(player).speed += 100;
                 }
                 if (reg.has<StealthComponent>(player)) {
-                    reg.get<StealthComponent>(player).in_stealth = true;
+                    { auto& st = reg.get<StealthComponent>(player); st.in_stealth = true; st.stealth_turns = 3; }
                 }
                 out_logs.push_back(">>> 【暗影步法】阿普萨拉指点无声步法！卡拉姆行动速度 +100，重入隐匿！");
                 NarrativeSystem::record_event(

@@ -141,6 +141,9 @@ public:
         // 6. 统一击杀后置结算：阵营声望 + 仅敌对阵营掉落战利品
         if (was_alive && !target_act.is_alive) {
             out.target_killed = true;
+            if (state) {
+                target_act.death_turn = static_cast<int32_t>(state->turn.global_tick_count);
+            }
             std::vector<std::string> kill_logs;
             if (spec.attacker != NULL_ENTITY && reg.has<ActorComponent>(spec.attacker)) {
                 Entity rep_owner = spec.attacker;
@@ -192,6 +195,54 @@ public:
             },
             reg, state, out_logs
         );
+    }
+
+    // 定期清理过期普通敌军尸体并释放 ECS 实体槽位（保留小队、Boss 与剧情关键角色）
+    static size_t cleanup_expired_corpses(
+        Registry& reg,
+        WorldState& state,
+        int32_t current_turn,
+        Entity* selected_target = nullptr,
+        int32_t corpse_ttl_turns = 8
+    ) {
+        auto is_protected = [&](Entity ent, const ActorComponent& act) -> bool {
+            if (ent == state.squad.kalam_entity ||
+                ent == state.squad.quick_ben_entity ||
+                ent == state.squad.fiddler_entity ||
+                ent == state.storyline.boss_raest_entity) {
+                return true;
+            }
+            if (reg.has<JaghutTyrantComponent>(ent)) return true;
+            const std::string& id = act.actor_id;
+            return id == "kalam_mekhar" || id == "quick_ben" || id == "fiddler" ||
+                   id == "kruppe" || id == "crokus" || id == "anomander_rake" ||
+                   id == "vorcan" || id == "baruk" || id == "adjunct_lorn" ||
+                   id == "ganos_paran" || id == "rallick_nom" || id == "apsalar" ||
+                   id == "shadow_hound" || id == "raest_tyrant";
+        };
+
+        std::vector<std::pair<Entity, Faction>> to_destroy;
+        for (auto [ent, act] : reg.view<ActorComponent>()) {
+            if (act.is_alive || is_protected(ent, act)) continue;
+            if (act.death_turn < 0) {
+                act.death_turn = current_turn;
+                continue;
+            }
+            if (current_turn - act.death_turn >= corpse_ttl_turns) {
+                to_destroy.emplace_back(ent, act.faction);
+            }
+        }
+
+        for (const auto& [ent, fac] : to_destroy) {
+            if (fac == Faction::ImperialClaw || fac == Faction::ChaosVoidDemons) {
+                state.storyline.destroyed_claw_demon_corpses++;
+            }
+            if (selected_target && *selected_target == ent) {
+                *selected_target = NULL_ENTITY;
+            }
+            reg.destroy_entity(ent);
+        }
+        return to_destroy.size();
     }
 };
 
