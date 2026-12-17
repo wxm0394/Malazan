@@ -97,6 +97,34 @@ public:
         return result;
     }
 
+    static const std::unordered_map<std::string, json>& load_actor_templates_cached(const std::string& filepath) {
+        static std::unordered_map<std::string, std::unordered_map<std::string, json>> cache;
+        std::string resolved = resolve_asset_path(filepath);
+        auto it = cache.find(resolved);
+        if (it != cache.end()) {
+            return it->second;
+        }
+        auto& table = cache[resolved];
+        std::ifstream file(resolved);
+        if (!file.is_open()) {
+            std::cerr << "[DataLoader] 无法打开角色模板文件: " << filepath << "\n";
+            return table;
+        }
+        try {
+            json data = json::parse(file);
+            if (data.contains("actor_templates") && data["actor_templates"].is_array()) {
+                for (const auto& t : data["actor_templates"]) {
+                    if (t.contains("id") && t["id"].is_string()) {
+                        table[t["id"].get<std::string>()] = t;
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[DataLoader] 角色模板 JSON 解析失败: " << e.what() << "\n";
+        }
+        return table;
+    }
+
     static Entity spawn_actor_from_json(
         Registry& reg, 
         const std::string& filepath, 
@@ -104,17 +132,15 @@ public:
         Vec2i spawn_pos,
         ElevationLevel elev
     ) {
-        std::string resolved = resolve_asset_path(filepath);
-        std::ifstream file(resolved);
-        if (!file.is_open()) {
-            std::cerr << "[DataLoader] 无法打开角色模板文件: " << filepath << "\n";
+        const auto& templates = load_actor_templates_cached(filepath);
+        auto tit = templates.find(template_id);
+        if (tit == templates.end()) {
             return NULL_ENTITY;
         }
 
         try {
-            json data = json::parse(file);
-            for (const auto& t : data["actor_templates"]) {
-                if (t["id"].get<std::string>() == template_id) {
+            const json& t = tit->second;
+            {
                     Entity ent = reg.create_entity();
 
                     // ActorComponent
@@ -225,8 +251,7 @@ public:
                         reg.emplace<DragnipurComponent>(ent, std::move(drag));
                     }
 
-                    return ent;
-                }
+                return ent;
             }
         } catch (const std::exception& e) {
             std::cerr << "[DataLoader] 加载角色模板失败: " << e.what() << "\n";

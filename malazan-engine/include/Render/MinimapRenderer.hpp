@@ -152,7 +152,7 @@ public:
                     }
                 }
 
-                SDL_FRect tile_r{gx0 + x * cell_w, gy0 + y * cell_h, cell_w - 0.5f, cell_h - 0.5f};
+                SDL_FRect tile_r{gx0 + static_cast<float>(x) * cell_w, gy0 + static_cast<float>(y) * cell_h, cell_w - 0.5f, cell_h - 0.5f};
                 SDL_SetRenderDrawColor(renderer, r, g, b, 255);
                 SDL_RenderFillRect(renderer, &tile_r);
             }
@@ -162,7 +162,7 @@ public:
         if (portals_ptr) {
             Uint8 glow = static_cast<Uint8>(190 + 60 * std::sin(pulse * 2.5f));
             for (const auto& pt : *portals_ptr) {
-                SDL_FRect pr{gx0 + pt.trigger_pos.x * cell_w - 1.0f, gy0 + pt.trigger_pos.y * cell_h - 1.0f,
+                SDL_FRect pr{gx0 + static_cast<float>(pt.trigger_pos.x) * cell_w - 1.0f, gy0 + static_cast<float>(pt.trigger_pos.y) * cell_h - 1.0f,
                              cell_w + 2.0f, cell_h + 2.0f};
                 SDL_SetRenderDrawColor(renderer, 255, glow, 30, 255);
                 SDL_RenderFillRect(renderer, &pr);
@@ -171,7 +171,7 @@ public:
 
         // 3. 绘制活跃跨区支线目标点（琥珀脉冲框）
         auto draw_quest_ping = [&](Vec2i qpos) {
-            SDL_FRect qr{gx0 + qpos.x * cell_w - 2.0f, gy0 + qpos.y * cell_h - 2.0f,
+            SDL_FRect qr{gx0 + static_cast<float>(qpos.x) * cell_w - 2.0f, gy0 + static_cast<float>(qpos.y) * cell_h - 2.0f,
                          cell_w + 4.0f, cell_h + 4.0f};
             SDL_SetRenderDrawColor(renderer, 255, 200, 40, 255);
             SDL_RenderRect(renderer, &qr);
@@ -194,7 +194,7 @@ public:
         if (view_sec == active_sec && !vp.active_mouse_path.empty()) {
             SDL_SetRenderDrawColor(renderer, 0, 230, 255, 220);
             for (const auto& node : vp.active_mouse_path) {
-                SDL_FRect nr{gx0 + node.pos.x * cell_w + 2.0f, gy0 + node.pos.y * cell_h + 2.0f,
+                SDL_FRect nr{gx0 + static_cast<float>(node.pos.x) * cell_w + 2.0f, gy0 + static_cast<float>(node.pos.y) * cell_h + 2.0f,
                              std::max(2.0f, cell_w - 4.0f), std::max(2.0f, cell_h - 4.0f)};
                 SDL_RenderFillRect(renderer, &nr);
             }
@@ -203,8 +203,8 @@ public:
         // 5. 绘制该区块内的活跃实体（玩家/友军/NPC/敌人/Boss）
         for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
             if (!actor.is_alive || pos.sector != view_sec) continue;
-            float ex = gx0 + pos.coord.x * cell_w;
-            float ey = gy0 + pos.coord.y * cell_h;
+            float ex = gx0 + static_cast<float>(pos.coord.x) * cell_w;
+            float ey = gy0 + static_cast<float>(pos.coord.y) * cell_h;
 
             if (ent == player_kalam) {
                 SDL_FRect pr{ex - 1.0f, ey - 1.0f, cell_w + 2.0f, cell_h + 2.0f};

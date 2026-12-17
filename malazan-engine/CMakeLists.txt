@@ -11,7 +11,7 @@ option(MALAZAN_BUILD_TESTS "Build doctest CTest suite" ON)
 if(MSVC)
     add_compile_options(/W4 /permissive-)
 else()
-    add_compile_options(-Wall -Wextra -Wpedantic -O2)
+    add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -O2)
 endif()
 
 file(GLOB_RECURSE SOURCES "src/*.cpp")
@@ -52,7 +52,8 @@ if(MALAZAN_BUILD_TESTS)
         tests/test_story_and_saveload.cpp
         tests/test_e2e_playthrough.cpp
     )
-    target_include_directories(malazan_tests PRIVATE include third_party)
+    target_include_directories(malazan_tests PRIVATE include)
+    target_include_directories(malazan_tests SYSTEM PRIVATE third_party)
     target_compile_definitions(malazan_tests PRIVATE MALAZAN_HEADLESS_ONLY MALAZAN_ENGINE_VERSION="${PROJECT_VERSION}")
 
     add_test(NAME core_systems COMMAND malazan_tests -sf=*test_core_systems.cpp)

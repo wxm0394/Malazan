@@ -46,7 +46,7 @@ public:
         // 2. 360 度圆周光线投射 (Raycasting FOV)
         constexpr int NUM_RAYS = 180;
         for (int i = 0; i < NUM_RAYS; ++i) {
-            float angle = (i * 2.0f * 3.14159265f) / NUM_RAYS;
+            float angle = (static_cast<float>(i) * 2.0f * 3.14159265f) / static_cast<float>(NUM_RAYS);
             float cos_a = std::cos(angle);
             float sin_a = std::sin(angle);
 

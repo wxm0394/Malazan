@@ -133,7 +133,7 @@ public:
             uint8_t row = glyph[r];
             for (int col = 0; col < 8; ++col) {
                 if ((row >> (7 - col)) & 1) {
-                    SDL_FRect pixel_rect{x + col * scale, y + r * scale, scale, scale};
+                    SDL_FRect pixel_rect{x + static_cast<float>(col) * scale, y + static_cast<float>(r) * scale, scale, scale};
                     SDL_RenderFillRect(renderer, &pixel_rect);
                 }
             }

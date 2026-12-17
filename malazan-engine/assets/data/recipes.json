@@ -1,0 +1,57 @@
+{
+  "recipes": [
+    {
+      "type": "Sharper",
+      "recipe_id": "craft_sharper",
+      "name": "莫兰斯·破片弹 (Sharper)",
+      "output_name": "莫兰斯·破片弹 (Sharper)",
+      "output_item_id": "moranth_sharper",
+      "description": "几丁质破片杀伤弹，适合大范围削弱敌方轻装单位。",
+      "ingredients": [
+        { "material_id": "moranth_chitin_casing", "item_name": "莫兰斯几丁质外壳", "quantity": 1 },
+        { "material_id": "sulfur_crystal", "item_name": "天然硫磺结晶", "quantity": 1 },
+        { "material_id": "alchemical_fuse", "item_name": "炼金速燃引信", "quantity": 1 }
+      ]
+    },
+    {
+      "type": "Burner",
+      "recipe_id": "craft_burner",
+      "name": "莫兰斯·燃烧弹 (Burner)",
+      "output_name": "莫兰斯·燃烧弹 (Burner)",
+      "output_item_id": "moranth_burner",
+      "description": "高热蓝火聚能引燃弹，可诱爆地底与街区瓦斯气云。",
+      "ingredients": [
+        { "material_id": "moranth_chitin_casing", "item_name": "莫兰斯几丁质外壳", "quantity": 1 },
+        { "material_id": "blue_fire_residue", "item_name": "达鲁基斯坦蓝火残渣", "quantity": 1 },
+        { "material_id": "alchemical_fuse", "item_name": "炼金速燃引信", "quantity": 1 }
+      ]
+    },
+    {
+      "type": "Cusser",
+      "recipe_id": "craft_cusser",
+      "name": "莫兰斯·卡瑟攻城巨弹 (Cusser)",
+      "output_name": "莫兰斯·卡瑟攻城巨弹 (Cusser)",
+      "output_item_id": "moranth_cusser",
+      "description": "毁灭性攻城重型炸弹，直接轰塌整座石砌建筑并引发连环地震。",
+      "ingredients": [
+        { "material_id": "moranth_chitin_casing", "item_name": "莫兰斯几丁质外壳", "quantity": 2 },
+        { "material_id": "blue_fire_residue", "item_name": "达鲁基斯坦蓝火残渣", "quantity": 2 },
+        { "material_id": "sulfur_crystal", "item_name": "天然硫磺结晶", "quantity": 2 },
+        { "material_id": "alchemical_fuse", "item_name": "炼金速燃引信", "quantity": 1 }
+      ]
+    },
+    {
+      "type": "DirectionalMine",
+      "recipe_id": "craft_mine",
+      "name": "破桥军莫兰斯定向地雷 (Directional Mine)",
+      "output_name": "破桥军莫兰斯定向地雷 (Directional Mine)",
+      "output_item_id": "moranth_directional_mine",
+      "description": "工兵预设伏击防线，任何敌对目标踩入扇形死域立即引爆。",
+      "ingredients": [
+        { "material_id": "moranth_chitin_casing", "item_name": "莫兰斯几丁质外壳", "quantity": 1 },
+        { "material_id": "sulfur_crystal", "item_name": "天然硫磺结晶", "quantity": 1 },
+        { "material_id": "blue_fire_residue", "item_name": "达鲁基斯坦蓝火残渣", "quantity": 1 }
+      ]
+    }
+  ]
+}

@@ -300,7 +300,7 @@ public:
                 std::vector<std::string> sq_logs;
                 auto& ctrl_act = ctx.reg.get<ActorComponent>(ctrl);
                 bool triggered = false;
-                if (ctrl_act.hp < ctrl_act.max_hp * 0.5f) {
+                if (ctrl_act.hp * 2 < ctrl_act.max_hp) {
                     triggered = SquadTacticsSystem::trigger_meanas_veil(ctx.quick_ben, ctrl, ctx.reg, ctx.state, sq_logs);
                 } else {
                     Entity target_enemy = find_hostile_target(ctx, cur_sec);

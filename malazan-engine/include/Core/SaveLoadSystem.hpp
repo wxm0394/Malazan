@@ -31,6 +31,20 @@ namespace Malazan {
 
 using json = nlohmann::json;
 
+inline void to_json(json& j, const Entity& e) {
+    j = json{{"index", e.index}, {"gen", e.generation}};
+}
+
+inline void from_json(const json& j, Entity& e) {
+    if (j.is_object()) {
+        e = Entity{j.value("index", Entity::INVALID_INDEX), j.value("gen", 0u)};
+    } else if (j.is_number_unsigned() || j.is_number_integer()) {
+        e = Entity::from_legacy_id(j.get<uint32_t>());
+    } else {
+        e = NULL_ENTITY;
+    }
+}
+
 #ifndef MALAZAN_ENGINE_VERSION
 #define MALAZAN_ENGINE_VERSION "0.6.0"
 #endif
@@ -135,6 +149,7 @@ public:
             root["active_sector"] = static_cast<uint8_t>(world ? world->active_sector_id() : SectorId::PhoenixInnQuarter);
             root["player_entity"] = player;
             root["next_entity_id"] = reg.next_entity_id();
+            root["entity_generations"] = reg.generations();
 
             // 2. 全实体级完整序列化（覆盖所有 NPC、队友、敌人、Boss、蓝火节点与全部 15 种 ECS 组件）
             json entities_arr = json::array();
@@ -945,7 +960,14 @@ public:
             }
 
             if (root.contains("next_entity_id")) {
-                reg.set_next_entity_id(root["next_entity_id"].get<Entity>());
+                if (root["next_entity_id"].is_object()) {
+                    reg.set_next_entity_id(root["next_entity_id"].value("index", 1u));
+                } else {
+                    reg.set_next_entity_id(root["next_entity_id"].get<uint32_t>());
+                }
+            }
+            if (root.contains("entity_generations") && root["entity_generations"].is_array()) {
+                reg.restore_generations(root["entity_generations"].get<std::vector<uint32_t>>());
             }
             player = root.value("player_entity", NULL_ENTITY);
 

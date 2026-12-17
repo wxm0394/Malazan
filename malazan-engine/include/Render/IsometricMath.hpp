@@ -321,7 +321,7 @@ public:
         std::vector<SDL_Vertex> verts;
         verts.push_back({ground, center_col, {0,0}});
         for (int i = 0; i <= SEGMENTS; ++i) {
-            float angle = (i * 2.0f * 3.14159f) / SEGMENTS + (pulse * 2.5f); // 动态旋流
+            float angle = (static_cast<float>(i) * 2.0f * 3.14159f) / static_cast<float>(SEGMENTS) + (pulse * 2.5f); // 动态旋流
             float px = ground.x + std::cos(angle) * r_screen;
             float py = ground.y + std::sin(angle) * (r_screen * 0.5f);
             verts.push_back({{px, py}, edge_col, {0,0}});
@@ -379,7 +379,7 @@ public:
         std::vector<SDL_Vertex> verts;
         verts.push_back({ground, center_col, {0,0}});
         for (int i = 0; i <= SEGMENTS; ++i) {
-            float angle = (i * 2.0f * 3.14159f) / SEGMENTS;
+            float angle = (static_cast<float>(i) * 2.0f * 3.14159f) / static_cast<float>(SEGMENTS);
             float px = ground.x + std::cos(angle) * r_screen;
             float py = ground.y + std::sin(angle) * (r_screen * 0.5f);
             verts.push_back({{px, py}, edge_col, {0,0}});
@@ -458,7 +458,7 @@ public:
         std::vector<SDL_Vertex> light_verts;
         light_verts.push_back({ground, glow_center, {0,0}});
         for (int i = 0; i <= SEGMENTS; ++i) {
-            float angle = (i * 2.0f * 3.14159f) / SEGMENTS;
+            float angle = (static_cast<float>(i) * 2.0f * 3.14159f) / static_cast<float>(SEGMENTS);
             float px = ground.x + std::cos(angle) * glow_radius;
             float py = ground.y + std::sin(angle) * (glow_radius * 0.5f); // 2:1 椭圆压扁
             light_verts.push_back({{px, py}, glow_edge, {0,0}});
@@ -507,7 +507,7 @@ public:
         std::vector<SDL_Vertex> verts;
         verts.push_back({ground, center_col, {0,0}});
         for (int i = 0; i <= SEGMENTS; ++i) {
-            float angle = (i * 2.0f * 3.14159f) / SEGMENTS;
+            float angle = (static_cast<float>(i) * 2.0f * 3.14159f) / static_cast<float>(SEGMENTS);
             float px = ground.x + std::cos(angle) * r_screen;
             float py = ground.y + std::sin(angle) * (r_screen * 0.5f); // 2:1 椭圆
             verts.push_back({{px, py}, edge_col, {0,0}});
@@ -524,8 +524,8 @@ public:
         // 赭红铁锈外圈光芒
         SDL_SetRenderDrawColor(renderer, 210, 80, 30, 160);
         for (int i = 0; i < SEGMENTS; ++i) {
-            float a1 = (i * 2.0f * 3.14159f) / SEGMENTS;
-            float a2 = ((i + 1) * 2.0f * 3.14159f) / SEGMENTS;
+            float a1 = (static_cast<float>(i) * 2.0f * 3.14159f) / static_cast<float>(SEGMENTS);
+            float a2 = (static_cast<float>(i + 1) * 2.0f * 3.14159f) / static_cast<float>(SEGMENTS);
             SDL_RenderLine(renderer, 
                            ground.x + std::cos(a1) * r_screen, ground.y + std::sin(a1) * (r_screen * 0.5f),
                            ground.x + std::cos(a2) * r_screen, ground.y + std::sin(a2) * (r_screen * 0.5f));
