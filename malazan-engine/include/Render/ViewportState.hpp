@@ -10,6 +10,7 @@
 #include "Story/DialogueSystem.hpp"
 #include "Render/IsoPicking.hpp"
 
+#include <algorithm>
 #include <deque>
 #include <iostream>
 #include <optional>
@@ -28,6 +29,14 @@ struct ViewportState {
     std::vector<VisibilityState> fog_grid;
     std::unordered_map<uint16_t, std::vector<VisibilityState>> sector_fog_grids;
     bool fog_enabled{true};
+
+    // 启动标题界面、新手引导与 F1 帮助弹窗
+    bool show_title_screen{true};
+    bool show_help_modal{false};
+    bool show_tutorial{true};
+    int tutorial_step{0}; // 0:移动/选格, 1:首击/法术, 2:NPC对话, 3:传送门/帮助, >=4:完成
+    std::string title_notice;
+    bool request_quit{false};
 
     // 模态弹窗开关
     bool show_inventory{false};
@@ -57,6 +66,39 @@ struct ViewportState {
 
     // 可选大世界区块管理器指针
     WorldManager* world{nullptr};
+
+    // 响应式布局计算：根据当前窗口尺寸动态分割左侧等距地图区与右侧 HUD 面板
+    [[nodiscard]] float map_panel_width() const {
+        float w = static_cast<float>(std::max(width, 640));
+        float hud_panel = std::clamp(w * 0.375f, 380.0f, 540.0f);
+        return std::max(320.0f, w - hud_panel);
+    }
+
+    [[nodiscard]] float hud_x() const {
+        return map_panel_width() + 14.0f;
+    }
+
+    [[nodiscard]] float hud_width() const {
+        float w = static_cast<float>(std::max(width, 640));
+        return std::max(240.0f, w - hud_x() - 14.0f);
+    }
+
+    [[nodiscard]] float iso_origin_x() const {
+        return map_panel_width() * 0.50f;
+    }
+
+    [[nodiscard]] float iso_origin_y() const {
+        return std::clamp(static_cast<float>(height) * 0.135f, 82.0f, 126.0f);
+    }
+
+    void advance_tutorial(int next_step) {
+        if (show_tutorial && tutorial_step < next_step) {
+            tutorial_step = next_step;
+            if (tutorial_step >= 4) {
+                show_tutorial = false;
+            }
+        }
+    }
 
     void add_log(const std::string& msg) {
         std::cout << msg << "\n";

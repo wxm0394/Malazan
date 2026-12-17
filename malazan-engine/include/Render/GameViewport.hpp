@@ -58,6 +58,8 @@ public:
             return false;
         }
 
+        sync_window_size();
+
         FontRenderer::init_ttf();
         bool audio_ok = m_audio.init();
         m_vp.add_log("=== 达鲁基斯坦 (Darujhistan) 战术视口已启动 [Phase 15] ===");
@@ -65,14 +67,11 @@ public:
         m_vp.add_log(FontRenderer::is_ttf_active()
             ? "[字体引擎] 已启用 SDL3_ttf 原生 UTF-8 中文渲染: " + FontRenderer::active_font_path()
             : "[字体引擎] 当前使用内置 8x8 点阵字库（安装 libsdl3-ttf-dev 可开启窗口原生中文渲染）");
+        m_vp.add_log("[F1] 打开完整操作指南与机制说明 | [F2] 开关左上角 4 步新手引导");
         m_vp.add_log("[P] 穿过附近金色传送门实现多区块无缝切图 (凤凰客栈 / 古墓 / 丘陵 / 西蒙迪庄园 / 蓝湖畔)");
-        m_vp.add_log("[TAB] 循环切换 街面 / 屋顶 / 地下墓穴 立体层级视口");
-        m_vp.add_log("[G] 上下穿行下水道铁格栅梯 | [C] 莫兰斯炼金工坊 | [M] 工兵布雷 | [R] 小队协同");
+        m_vp.add_log("[TAB] 循环切换 街面 / 屋顶 / 地下墓穴 立体层级视口 | [G] 上下穿行下水道铁格栅梯");
         m_vp.add_log("[F5] 全实体快速存档 | [F9] 全实体快速读档 | [E] NPC 对话 | [8/X] 德拉格尼普尔");
-        m_vp.add_log("[J] 多视角群像编年史 | [O] 切换群像视角 | [5] 阿扎斯封印 / [8] 雷克黑剑终局");
-        m_vp.add_log("[左键] 点击寻路/选目标/点选按钮与小地图 | [右键] 取消锁定 | [N] 跨区小地图开关");
-        m_vp.add_log("[W,A,S,D] 移动/飞跃 | [F] 迷雾开关 | [I] 行囊 | [1~7] 技能道具 | [SPACE] 推进时间");
-        m_vp.add_log("[Y] 小队切人 | [K] 三人合击 | [H] 警戒伏击 | [T] 阵型切换 | [L] 高空狙击 | [U] 拾取 | [B] 遭遇战");
+        m_vp.add_log("[左键] 点击寻路/选目标/点选按钮与小地图 | [右键] 取消锁定 | [W,A,S,D] 移动/飞跃");
         return true;
     }
 
@@ -90,7 +89,11 @@ public:
         if (reg.has<PositionComponent>(player_kalam)) {
             m_vp.view_elevation = reg.get<PositionComponent>(player_kalam).elevation;
         }
-        if (state.narrative.chronicle.empty()) { std::vector<std::string> ologs; NarrativeSystem::seed_opening_chronicle(state, ologs); for (const auto& ol : ologs) m_vp.add_log(ol); }
+        if (state.narrative.chronicle.empty()) {
+            std::vector<std::string> ologs;
+            NarrativeSystem::seed_opening_chronicle(state, ologs);
+            for (const auto& ol : ologs) m_vp.add_log(ol);
+        }
         m_vp.update_fov(reg, m_vp.world->active_map(), player_kalam);
 
         while (running) {
@@ -98,6 +101,9 @@ public:
             while (SDL_PollEvent(&event)) {
                 if (event.type == SDL_EVENT_QUIT) {
                     running = false;
+                } else if (event.type == SDL_EVENT_WINDOW_RESIZED ||
+                           event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+                    sync_window_size();
                 } else if (event.type == SDL_EVENT_KEY_DOWN) {
                     ViewportInputHandler::handle_key(
                         event.key.key, m_vp, reg, m_vp.world->active_map(), state,
@@ -114,6 +120,10 @@ public:
                         player_kalam, quick_ben, claw_agent
                     );
                 }
+            }
+            if (m_vp.request_quit) {
+                running = false;
+                break;
             }
             render(reg, m_vp.world->active_map(), state, player_kalam, quick_ben, claw_agent, pulse_timer);
             SDL_Delay(16);
@@ -134,6 +144,9 @@ public:
             while (SDL_PollEvent(&event)) {
                 if (event.type == SDL_EVENT_QUIT) {
                     running = false;
+                } else if (event.type == SDL_EVENT_WINDOW_RESIZED ||
+                           event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+                    sync_window_size();
                 } else if (event.type == SDL_EVENT_KEY_DOWN) {
                     ViewportInputHandler::handle_key(
                         event.key.key, m_vp, reg, map, state,
@@ -151,12 +164,26 @@ public:
                     );
                 }
             }
+            if (m_vp.request_quit) {
+                running = false;
+                break;
+            }
             render(reg, map, state, player_kalam, quick_ben, claw_agent, pulse_timer);
             SDL_Delay(16);
         }
     }
 
 private:
+    void sync_window_size() {
+        if (!m_window) return;
+        int w = 0;
+        int h = 0;
+        if (SDL_GetWindowSize(m_window, &w, &h) && w > 0 && h > 0) {
+            m_vp.width = w;
+            m_vp.height = h;
+        }
+    }
+
     void render(Registry& reg, DarujhistanMap& map, WorldState& state,
                 Entity kalam, Entity quick_ben, Entity claw, float pulse) {
         SDL_SetRenderDrawColor(m_renderer, 10, 13, 18, 255);
@@ -164,7 +191,7 @@ private:
 
         IsoWorldRenderer::render_iso_world(m_renderer, m_vp, reg, map, state, pulse);
 
-        if (state.screen_fx.blood_flash > 0.01f) {
+        if (!m_vp.show_title_screen && state.screen_fx.blood_flash > 0.01f) {
             SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(m_renderer, 180, 20, 20,
                                    static_cast<Uint8>(std::clamp(state.screen_fx.blood_flash * 150.0f, 0.0f, 150.0f)));
@@ -173,32 +200,42 @@ private:
         }
 
         m_vp.ui_buttons.clear();
-        MinimapRenderer::render_minimap(m_renderer, m_vp, reg, map, state, kalam, pulse);
-        HudRenderer::render_hud(m_renderer, m_vp, reg, state, kalam, quick_ben, claw);
+        if (m_vp.show_title_screen) {
+            ModalRenderer::render_title_screen(m_renderer, m_vp, pulse);
+            if (m_vp.show_help_modal) {
+                ModalRenderer::render_help_modal(m_renderer, m_vp);
+            }
+        } else {
+            MinimapRenderer::render_minimap(m_renderer, m_vp, reg, map, state, kalam, pulse);
+            HudRenderer::render_hud(m_renderer, m_vp, reg, state, kalam, quick_ben, claw);
 
-        if (m_vp.show_inventory) {
-            ModalRenderer::render_inventory_modal(m_renderer, m_vp, reg, kalam);
-        }
-        if (m_vp.show_spell_modal) {
-            ModalRenderer::render_spell_modal(m_renderer, m_vp, reg, state, quick_ben);
-        }
-        if (m_vp.show_crafting_modal) {
-            ModalRenderer::render_crafting_modal(m_renderer, m_vp, reg, kalam);
-        }
-        if (m_vp.active_dialogue_npc != NULL_ENTITY) {
-            ModalRenderer::render_dialogue_modal(m_renderer, m_vp);
-        }
-        if (m_vp.show_dragnipur_wagon) {
-            ModalRenderer::render_dragnipur_modal(m_renderer, m_vp, reg);
-        }
-        if (m_vp.show_chronicle_modal) {
-            ModalRenderer::render_chronicle_modal(m_renderer, m_vp, state);
-        }
-        if (m_vp.show_epilogue_modal) {
-            ModalRenderer::render_epilogue_modal(m_renderer, m_vp, state);
-        }
-        if (m_vp.show_game_over_modal) {
-            ModalRenderer::render_game_over_modal(m_renderer, m_vp);
+            if (m_vp.show_inventory) {
+                ModalRenderer::render_inventory_modal(m_renderer, m_vp, reg, kalam);
+            }
+            if (m_vp.show_spell_modal) {
+                ModalRenderer::render_spell_modal(m_renderer, m_vp, reg, state, quick_ben);
+            }
+            if (m_vp.show_crafting_modal) {
+                ModalRenderer::render_crafting_modal(m_renderer, m_vp, reg, kalam);
+            }
+            if (m_vp.active_dialogue_npc != NULL_ENTITY) {
+                ModalRenderer::render_dialogue_modal(m_renderer, m_vp);
+            }
+            if (m_vp.show_dragnipur_wagon) {
+                ModalRenderer::render_dragnipur_modal(m_renderer, m_vp, reg);
+            }
+            if (m_vp.show_chronicle_modal) {
+                ModalRenderer::render_chronicle_modal(m_renderer, m_vp, state);
+            }
+            if (m_vp.show_epilogue_modal) {
+                ModalRenderer::render_epilogue_modal(m_renderer, m_vp, state);
+            }
+            if (m_vp.show_game_over_modal) {
+                ModalRenderer::render_game_over_modal(m_renderer, m_vp);
+            }
+            if (m_vp.show_help_modal) {
+                ModalRenderer::render_help_modal(m_renderer, m_vp);
+            }
         }
 
         m_audio.update(state.audio);

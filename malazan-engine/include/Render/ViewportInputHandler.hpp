@@ -3,6 +3,7 @@
 #include "Core/ECS.hpp"
 #include "Core/Types.hpp"
 #include "Core/WorldState.hpp"
+#include "Core/AssetPaths.hpp"
 #include "Core/SaveLoadSystem.hpp"
 #include "Core/GameCommands.hpp"
 #include "Components/Components.hpp"
@@ -19,6 +20,7 @@
 #include "Render/IsoPicking.hpp"
 #include "Render/ScreenEffects.hpp"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -70,6 +72,47 @@ public:
         Entity& quick_ben,
         Entity& claw
     ) {
+        // -2. [F1] 帮助弹窗（可在标题界面或游戏中打开）
+        if (vp.show_help_modal) {
+            if (key == SDLK_ESCAPE || key == SDLK_F1) {
+                vp.show_help_modal = false;
+                state.audio.emit_sfx(SfxEvent::UiClick);
+            }
+            return;
+        }
+
+        // -1. 启动标题界面
+        if (vp.show_title_screen) {
+            if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_1 || key == SDLK_KP_1 || key == SDLK_SPACE) {
+                vp.show_title_screen = false;
+                vp.title_notice.clear();
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                vp.add_log("=== 潜入开始！按 [F1] 可随时查看操作指南，左上角提供 4 步新手引导 ===");
+            } else if (key == SDLK_2 || key == SDLK_KP_2) {
+                bool has_quick = std::filesystem::exists(resolve_writable_path("assets/saves/quick_save.json"));
+                bool has_auto = std::filesystem::exists(resolve_writable_path("assets/saves/autosave.json"));
+                if (has_quick || has_auto) {
+                    run_command(has_quick ? GameAction::QuickLoad : GameAction::ReloadAutosave,
+                                vp, reg, map, state, kalam, quick_ben, claw);
+                    vp.show_title_screen = false;
+                    vp.show_tutorial = false;
+                    vp.title_notice.clear();
+                } else {
+                    vp.title_notice = "未检测到已有存档，请先按 [Enter] 开始新战役并在游戏中按 [F5] 存档。";
+                }
+                state.audio.emit_sfx(SfxEvent::UiClick);
+            } else if (key == SDLK_3 || key == SDLK_KP_3 || key == SDLK_F1) {
+                vp.show_help_modal = true;
+                state.audio.emit_sfx(SfxEvent::UiClick);
+            } else if (key == SDLK_4 || key == SDLK_KP_4 || key == SDLK_ESCAPE) {
+                vp.request_quit = true;
+                SDL_Event quit_ev{};
+                quit_ev.type = SDL_EVENT_QUIT;
+                SDL_PushEvent(&quit_ev);
+            }
+            return;
+        }
+
         // 0. 阵亡弹窗：统一经 GameCommands 执行 QuickLoad / ReloadAutosave，不允许 ESC 绕过
         if (vp.show_game_over_modal) {
             if (key == SDLK_F9 || key == SDLK_R) {
@@ -112,6 +155,7 @@ public:
                 GameCommands::choose_dialogue(vp.active_dialogue_npc, choice_idx, ctx);
                 sync_from_ctx(vp, ctx);
                 vp.active_dialogue_npc = NULL_ENTITY;
+                vp.advance_tutorial(3);
             }
             return;
         }
@@ -133,6 +177,7 @@ public:
                 GameCommands::cast_spell_index(spell_idx, ctx);
                 sync_from_ctx(vp, ctx);
                 vp.show_spell_modal = false;
+                vp.advance_tutorial(2);
             }
             return;
         }
@@ -161,6 +206,16 @@ public:
         GameAction mapped = map_key_to_action(key);
         if (mapped != GameAction::None) {
             run_command(mapped, vp, reg, map, state, kalam, quick_ben, claw);
+            if (mapped == GameAction::MoveNorth || mapped == GameAction::MoveSouth ||
+                mapped == GameAction::MoveWest || mapped == GameAction::MoveEast ||
+                mapped == GameAction::ToggleElevation) {
+                vp.advance_tutorial(1);
+            } else if (mapped == GameAction::PlungingAmbush || mapped == GameAction::ThrowMoranth ||
+                       mapped == GameAction::SquadCombo || mapped == GameAction::HighGroundSnipe) {
+                vp.advance_tutorial(2);
+            } else if (mapped == GameAction::PortalTravel) {
+                vp.advance_tutorial(4);
+            }
             return;
         }
 
@@ -198,6 +253,7 @@ public:
                     vp.active_dialogue_npc = nearby;
                     vp.current_dialogue = DialogueSystem::get_dialogue_for(nearby, ctrl, reg);
                     vp.add_log(">>> 与 [" + vp.current_dialogue.speaker_name + "] 开启对话互动...");
+                    vp.advance_tutorial(3);
                 } else {
                     vp.add_log("周边 2 格内没有可交互的同盟或市民 NPC。");
                 }
@@ -265,18 +321,34 @@ public:
                 vp.add_log(vp.show_minimap ? "【小地图】跨区块战术小地图已开启。" : "【小地图】跨区块战术小地图已隐藏。");
                 break;
 
+            case SDLK_F1:
+                vp.show_help_modal = !vp.show_help_modal;
+                vp.advance_tutorial(4);
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                break;
+
+            case SDLK_F2:
+                vp.show_tutorial = !vp.show_tutorial;
+                if (vp.show_tutorial && vp.tutorial_step >= 4) {
+                    vp.tutorial_step = 0;
+                }
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                vp.add_log(vp.show_tutorial ? "[新手引导] 已开启左上角 4 步交互式引导。" : "[新手引导] 已关闭新手引导横幅（按 [F2] 可随时重开）。");
+                break;
+
             default:
                 break;
         }
     }
 
     static void handle_mouse_motion(float mx, float my, ViewportState& vp, const DarujhistanMap& map) {
-        if (mx >= 875.0f || (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height))) {
+        if (vp.show_title_screen || vp.show_help_modal ||
+            mx >= vp.map_panel_width() || (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height))) {
             vp.hovered_tile.reset();
             return;
         }
         float z = IsoPicking::elevation_to_z(vp.view_elevation);
-        Vec2i tile = IsoPicking::screen_to_world(mx, my, z);
+        Vec2i tile = IsoPicking::screen_to_world(mx, my, z, vp.iso_origin_x(), vp.iso_origin_y());
         if (map.in_bounds(tile)) {
             vp.hovered_tile = tile;
         } else {
@@ -305,7 +377,8 @@ public:
             }
         }
 
-        if (vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.show_spell_modal ||
+        if (vp.show_title_screen || vp.show_help_modal ||
+            vp.show_inventory || vp.show_dragnipur_wagon || vp.show_crafting_modal || vp.show_spell_modal ||
             vp.show_chronicle_modal || vp.show_epilogue_modal || vp.show_game_over_modal ||
             vp.active_dialogue_npc != NULL_ENTITY) {
             return;
@@ -353,9 +426,9 @@ public:
         }
 
         // 4. 左键等距地图点击
-        if (button == SDL_BUTTON_LEFT && mx < 875.0f) {
+        if (button == SDL_BUTTON_LEFT && mx < vp.map_panel_width()) {
             float z = IsoPicking::elevation_to_z(vp.view_elevation);
-            Vec2i tile = IsoPicking::screen_to_world(mx, my, z);
+            Vec2i tile = IsoPicking::screen_to_world(mx, my, z, vp.iso_origin_x(), vp.iso_origin_y());
             if (map.in_bounds(tile)) {
                 handle_world_tile_click(tile, vp, reg, map, state, kalam, quick_ben, claw);
             }
@@ -409,6 +482,7 @@ public:
                     state.audio.emit_sfx(SfxEvent::SwordSlash);
                     for (const auto& al : atk_logs) vp.add_log(al);
                     vp.active_mouse_path.clear();
+                    vp.advance_tutorial(2);
                     advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw);
                     return;
                 }
@@ -433,6 +507,7 @@ public:
             vp.add_log("【鼠标寻路】移动至 (" + std::to_string(k_pos.coord.x) + "," +
                        std::to_string(k_pos.coord.y) + ")，剩余 " +
                        std::to_string(vp.active_mouse_path.size() - 1) + " 步。");
+            vp.advance_tutorial(1);
             advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw);
         } else {
             vp.active_mouse_path.clear();
