@@ -9,9 +9,13 @@
 #include "Systems/WarrenSystem.hpp"
 #include "Story/NarrativeSystem.hpp"
 #include "Render/Font8x8.hpp"
+#include "Core/AssetPaths.hpp"
+#include "Core/SaveLoadSystem.hpp"
 #include "Render/ViewportState.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <string>
 
 namespace Malazan {
@@ -436,6 +440,193 @@ public:
         FontRenderer::draw_text(renderer, "[F9] 读取快速存档   |   [R] 回到自动存档重开", gx, gy, 1.3f, {255, 215, 0, 255});
         vp.ui_buttons.push_back(UiHitBox{gx, gy - 2.0f, 195.0f, 24.0f, static_cast<uint32_t>(SDLK_F9), 0});
         vp.ui_buttons.push_back(UiHitBox{gx + 220.0f, gy - 2.0f, 230.0f, 24.0f, static_cast<uint32_t>(SDLK_R), 0});
+    }
+
+    static void render_title_screen(SDL_Renderer* renderer, ViewportState& vp, float pulse) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        // 半透明深蓝夜幕遮罩（隐约透出底层动态蓝火达鲁基斯坦 2.5D 屋脊）
+        SDL_FRect full_bg{0.0f, 0.0f, static_cast<float>(vp.width), static_cast<float>(vp.height)};
+        SDL_SetRenderDrawColor(renderer, 6, 10, 18, 196);
+        SDL_RenderFillRect(renderer, &full_bg);
+
+        float box_w = std::clamp(static_cast<float>(vp.width) - 80.0f, 480.0f, 680.0f);
+        float box_h = std::clamp(static_cast<float>(vp.height) - 80.0f, 430.0f, 520.0f);
+        float bx = (static_cast<float>(vp.width) - box_w) * 0.5f;
+        float by = (static_cast<float>(vp.height) - box_h) * 0.5f;
+
+        SDL_FRect card{bx, by, box_w, box_h};
+        SDL_SetRenderDrawColor(renderer, 12, 18, 30, 244);
+        SDL_RenderFillRect(renderer, &card);
+
+        // 双层蓝火与鎏金外框
+        uint8_t glow_b = static_cast<uint8_t>(std::clamp(190.0f + 55.0f * std::sin(pulse * 2.4f), 0.0f, 255.0f));
+        SDL_SetRenderDrawColor(renderer, 218, 172, 52, 255);
+        SDL_RenderRect(renderer, &card);
+        SDL_FRect inner{bx + 6.0f, by + 6.0f, box_w - 12.0f, box_h - 12.0f};
+        SDL_SetRenderDrawColor(renderer, 0, glow_b, 255, 165);
+        SDL_RenderRect(renderer, &inner);
+
+        float cx = bx + 36.0f;
+        float cy = by + 34.0f;
+        FontRenderer::draw_text(renderer, "MALAZAN: GARDENS OF THE MOON", cx, cy, 2.15f, {245, 212, 118, 255});
+        cy += 36.0f;
+        FontRenderer::draw_text(renderer, "《玛拉赞陨落之书：月之花园》· 达鲁基斯坦战术核心", cx, cy, 1.45f, {0, 229, 255, 255});
+        cy += 28.0f;
+        FontRenderer::draw_text(renderer, "蓝火之夜，焚桥者第九小队潜入青石屋脊，暗影、爪牙与古神正在苏醒。", cx, cy, 1.2f, {195, 210, 228, 255});
+        cy += 38.0f;
+
+        bool has_quick = std::filesystem::exists(resolve_writable_path("assets/saves/quick_save.json"));
+        bool has_auto = std::filesystem::exists(resolve_writable_path("assets/saves/autosave.json"));
+        bool has_any_save = has_quick || has_auto;
+
+        struct MenuBtn {
+            std::string label;
+            std::string sub;
+            SDL_Keycode key;
+            SDL_Color accent;
+            bool enabled;
+        };
+        const MenuBtn items[4] = {
+            {"[Enter / 1]  开始新战役 · 潜入达鲁基斯坦", "从第一幕《凤凰客栈的阴影》开始，附带 4 步交互式新手引导", SDLK_RETURN, {0, 229, 255, 255}, true},
+            {has_any_save ? "[2]  继续上次存档  [已检测到存档]" : "[2]  继续上次存档  [暂无存档]",
+             has_quick ? "读取 quick_save.json 恢复战局" : (has_auto ? "读取 autosave.json 恢复战局" : "尚未生成快速存档或自动存档"),
+             SDLK_2, has_any_save ? SDL_Color{120, 240, 150, 255} : SDL_Color{130, 140, 155, 255}, has_any_save},
+            {"[3 / F1]  操作指南与机制说明", "查看完整键位分组、屋脊立体层级、沃伦法术与小队战术", SDLK_F1, {255, 215, 90, 255}, true},
+            {"[Esc / 4]  退出游戏", "返回桌面", SDLK_4, {235, 110, 110, 255}, true}
+        };
+
+        float btn_w = box_w - 72.0f;
+        float btn_h = 56.0f;
+        for (int i = 0; i < 4; ++i) {
+            SDL_FRect br{cx, cy, btn_w, btn_h};
+            SDL_SetRenderDrawColor(renderer, items[i].enabled ? 22 : 16, items[i].enabled ? 32 : 20, items[i].enabled ? 50 : 28, 238);
+            SDL_RenderFillRect(renderer, &br);
+            SDL_SetRenderDrawColor(renderer, items[i].accent.r, items[i].accent.g, items[i].accent.b, items[i].enabled ? 220 : 100);
+            SDL_RenderRect(renderer, &br);
+
+            FontRenderer::draw_text(renderer, items[i].label, cx + 16.0f, cy + 10.0f, 1.45f, items[i].accent);
+            FontRenderer::draw_text(renderer, items[i].sub, cx + 16.0f, cy + 33.0f, 1.1f, {175, 190, 210, 255});
+            vp.ui_buttons.push_back(UiHitBox{br.x, br.y, br.w, br.h, static_cast<uint32_t>(items[i].key), i});
+            cy += btn_h + 12.0f;
+        }
+
+        if (!vp.title_notice.empty()) {
+            FontRenderer::draw_text(renderer, vp.title_notice, cx, cy + 4.0f, 1.2f, {255, 145, 95, 255});
+        }
+
+        FontRenderer::draw_text(renderer, "鼠标左键点击或按对应快捷键选择  |  游戏中随时按 [F1] 打开操作帮助",
+                                cx, by + box_h - 30.0f, 1.15f, {155, 175, 200, 255});
+    }
+
+    static void render_help_modal(SDL_Renderer* renderer, ViewportState& vp) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_FRect dim{0.0f, 0.0f, static_cast<float>(vp.width), static_cast<float>(vp.height)};
+        SDL_SetRenderDrawColor(renderer, 5, 8, 14, 175);
+        SDL_RenderFillRect(renderer, &dim);
+
+        float box_w = std::clamp(static_cast<float>(vp.width) - 64.0f, 560.0f, 820.0f);
+        float box_h = std::clamp(static_cast<float>(vp.height) - 64.0f, 460.0f, 590.0f);
+        float bx = (static_cast<float>(vp.width) - box_w) * 0.5f;
+        float by = (static_cast<float>(vp.height) - box_h) * 0.5f;
+
+        SDL_FRect box{bx, by, box_w, box_h};
+        SDL_SetRenderDrawColor(renderer, 14, 20, 32, 250);
+        SDL_RenderFillRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, 0, 215, 255, 255);
+        SDL_RenderRect(renderer, &box);
+
+        float pad = 26.0f;
+        float lx = bx + pad;
+        float rx = bx + box_w * 0.50f + 8.0f;
+        float y = by + 22.0f;
+
+        FontRenderer::draw_text(renderer, "=== 达鲁基斯坦操作指南与核心机制 ([F1] / [ESC] 关闭) ===", lx, y, 1.6f, {255, 218, 95, 255});
+        y += 34.0f;
+
+        // 左栏：移动与视角 + 小队与战术
+        float ly = y;
+        FontRenderer::draw_text(renderer, "[移动、立体层级与探索]", lx, ly, 1.35f, {0, 229, 255, 255});
+        ly += 22.0f;
+        const char* move_lines[] = {
+            "[W/A/S/D] 或 [方向键] : 移动 / 跨屋顶飞跃",
+            "[左键点击] : A* 自动寻路 / 近战 / 点选目标或 NPC",
+            "[右键点击] : 取消目标锁定与寻路路径",
+            "[TAB] : 切换 屋顶 / 街面 / 地下墓穴 立体视角",
+            "[G] : 沿下水道铁格栅梯上下穿行",
+            "[P] : 站在金色光柱旁穿梭五大区块",
+            "[F] : 战争迷雾开关   |   [N] : 跨区小地图开关",
+            "[SPACE] : 原地警戒并推进一回合"
+        };
+        for (const char* line : move_lines) {
+            FontRenderer::draw_text(renderer, line, lx + 4.0f, ly, 1.15f, {225, 232, 240, 255});
+            ly += 19.0f;
+        }
+
+        ly += 14.0f;
+        FontRenderer::draw_text(renderer, "[焚桥者小队协同战术]", lx, ly, 1.35f, {120, 240, 155, 255});
+        ly += 22.0f;
+        const char* squad_lines[] = {
+            "[Y] : 在卡拉姆 / 快本 / 提琴手间切换主控",
+            "[K] : 消耗 100 合击槽发动三人合击终结技",
+            "[H] : 进入警戒伏击姿态（敌入射程自动截击）",
+            "[T] : 切换阵型（楔形突击 / 交叉掩护 / 暗影潜行）",
+            "[L] : 屋顶高空狙击（居高临下高爆击）",
+            "[R] : 提琴手与快本协同压制掩护",
+            "[U] : 拾取地面战利品  |  [B] : 触发当前区块遭遇战"
+        };
+        for (const char* line : squad_lines) {
+            FontRenderer::draw_text(renderer, line, lx + 4.0f, ly, 1.15f, {225, 232, 240, 255});
+            ly += 19.0f;
+        }
+
+        // 右栏：法术军火 + 叙事与系统
+        float ry = y;
+        FontRenderer::draw_text(renderer, "[沃伦法术、暗杀与莫兰斯军火]", rx, ry, 1.35f, {210, 155, 255, 255});
+        ry += 22.0f;
+        const char* combat_lines[] = {
+            "[1] : 打开快本沃伦法术栏（按 1~4 选择术式）",
+            "[2] : 投掷莫兰斯炙焰爆弹（可引爆地下瓦斯）",
+            "[3] : 屋顶飞扑暗杀（对街面敌人造成高额暴击）",
+            "[4] : 抽取龙之塔罗牌（改写全图战局修正）",
+            "[5] : 阿扎斯之屋封印仪式（终结古神威胁）",
+            "[6] : 饮用德努尔治疗药剂  |  [7] : 莫兰斯爆破筒",
+            "[8 / X] : 德拉格尼普尔黑剑处决 / 观摩大车",
+            "[I] : 装备行囊  |  [C] : 莫兰斯炼金  |  [M] : 布雷"
+        };
+        for (const char* line : combat_lines) {
+            FontRenderer::draw_text(renderer, line, rx + 4.0f, ry, 1.15f, {225, 232, 240, 255});
+            ry += 19.0f;
+        }
+
+        ry += 14.0f;
+        FontRenderer::draw_text(renderer, "[叙事、存档与系统快捷键]", rx, ry, 1.35f, {255, 200, 145, 255});
+        ry += 22.0f;
+        const char* sys_lines[] = {
+            "[E] : 与 2 格内同盟 / 市民 NPC 交谈",
+            "[J] : 打开多视角群像编年史（1~4 切视角）",
+            "[O] : 快速循环切换当前叙事视角",
+            "[F5] : 全实体快速存档  |  [F9] : 读取快速存档",
+            "[V] : 音效与动态 BGM 静音切换",
+            "[F2] : 开启 / 关闭左上角 4 步新手引导",
+            "[F1] : 打开或关闭本帮助面板"
+        };
+        for (const char* line : sys_lines) {
+            FontRenderer::draw_text(renderer, line, rx + 4.0f, ry, 1.15f, {225, 232, 240, 255});
+            ry += 19.0f;
+        }
+
+        // 底部关闭按钮
+        float foot_y = by + box_h - 42.0f;
+        SDL_FRect close_r{bx + box_w - 176.0f, foot_y, 150.0f, 28.0f};
+        SDL_SetRenderDrawColor(renderer, 30, 46, 68, 240);
+        SDL_RenderFillRect(renderer, &close_r);
+        SDL_SetRenderDrawColor(renderer, 0, 215, 255, 255);
+        SDL_RenderRect(renderer, &close_r);
+        FontRenderer::draw_text(renderer, "[ESC] 关闭帮助", close_r.x + 18.0f, close_r.y + 6.0f, 1.2f, {255, 225, 110, 255});
+        vp.ui_buttons.push_back(UiHitBox{close_r.x, close_r.y, close_r.w, close_r.h, static_cast<uint32_t>(SDLK_ESCAPE), 0});
+
+        FontRenderer::draw_text(renderer, "提示：卡拉姆开局自带 3 回合隐匿，发动攻击或施法会现形；注意与帝国爪牙的距离。",
+                                lx, foot_y + 6.0f, 1.15f, {165, 195, 225, 255});
     }
 };
 

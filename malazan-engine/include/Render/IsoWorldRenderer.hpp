@@ -5,8 +5,10 @@
 #include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
 #include "Components/AIComponent.hpp"
+#include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "Systems/OtataralSystem.hpp"
+#include "Systems/SquadTacticsSystem.hpp"
 #include "Render/Font8x8.hpp"
 #include "Render/IsometricMath.hpp"
 #include "Render/ScreenEffects.hpp"
@@ -31,11 +33,17 @@ public:
         WorldState& state,
         float pulse
     ) {
+        // 锁定左侧等距地图剪裁区，防止传送门、地砖、粒子溢出到右侧 HUD 面板
+        int clip_w = vp.show_title_screen ? vp.width : static_cast<int>(vp.map_panel_width());
+        SDL_Rect map_clip{0, 0, std::max(1, clip_w), std::max(1, vp.height)};
+        SDL_SetRenderClipRect(renderer, &map_clip);
+
         auto [shake_x, shake_y] = ScreenEffects::get_shake_offset(state.screen_fx, pulse);
-        float origin_x = 440.0f + shake_x;
-        float origin_y = 120.0f + shake_y;
+        float origin_x = (vp.show_title_screen ? (static_cast<float>(vp.width) * 0.50f) : vp.iso_origin_x()) + shake_x;
+        float origin_y = vp.iso_origin_y() + shake_y;
         int32_t w = map.width();
         int32_t h = map.height();
+        Entity active_squad_ent = SquadTacticsSystem::get_active_member(state, reg);
 
         // A. 基础地面与地下层渲染
         if (vp.view_elevation == ElevationLevel::Underground) {
@@ -164,7 +172,7 @@ public:
             }
         }
 
-        // C. 深度排序绘制：3D 建筑、路灯、地雷、沃伦裂隙、实体角色
+        // C. 深度排序绘制：3D 建筑、路灯、地雷、沃伦裂隙、2.5D 角色立绘
         for (int32_t y = 0; y < h; ++y) {
             for (int32_t x = 0; x < w; ++x) {
                 Vec2i p{x, y};
@@ -212,7 +220,7 @@ public:
                 for (const auto& rift : state.rifts.active_rifts) {
                     if (rift.coord == p && rift.elevation == vp.view_elevation && rift.is_open) {
                         IsometricRenderer::draw_iso_warren_rift(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                               gz_effect, origin_x, origin_y, static_cast<int>(rift.type), pulse);
+                                                               gz_effect, origin_x, origin_y, static_cast<uint8_t>(rift.type), pulse);
                     }
                 }
 
@@ -243,26 +251,53 @@ public:
                         continue;
                     }
 
-                    SDL_FColor color{1, 1, 1, 1};
+                    SDL_FColor color{1.0f, 1.0f, 1.0f, 1.0f};
                     char glyph = '?';
                     float scale = 1.0f;
-                    classify_actor_visual(actor, color, glyph, scale);
+                    CharacterArchetype archetype = CharacterArchetype::Generic;
+                    classify_actor_visual(actor, color, glyph, scale, archetype);
 
-                    IsometricRenderer::draw_iso_character_token(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                               gz, origin_x, origin_y, color, glyph, scale);
+                    bool is_stealthed = reg.has<StealthComponent>(ent) && reg.get<StealthComponent>(ent).in_stealth;
+                    bool is_active_squad = (ent == active_squad_ent);
+                    int32_t frost_armor = 0;
+                    if (reg.has<JaghutTyrantComponent>(ent)) {
+                        frost_armor = reg.get<JaghutTyrantComponent>(ent).frost_armor;
+                    }
 
+                    IsometricRenderer::draw_iso_character_figure(
+                        renderer, static_cast<float>(x), static_cast<float>(y),
+                        gz, origin_x, origin_y, color, glyph, archetype, scale,
+                        pulse, is_stealthed, is_active_squad, frost_armor > 0
+                    );
+
+                    // 悬浮血条（按阵营区分颜色，雷斯特附加寒冰护甲条）
                     SDL_FPoint head = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y),
                                                                         gz, origin_x, origin_y);
-                    float bar_y = head.y - (32.0f * scale);
-                    float bar_w = 26.0f * scale;
+                    float bar_y = head.y - (37.0f * scale);
+                    float bar_w = 28.0f * scale;
                     SDL_FRect hp_bg{head.x - bar_w * 0.5f, bar_y, bar_w, 4.0f};
-                    SDL_SetRenderDrawColor(renderer, 30, 30, 30, 200);
+                    SDL_SetRenderDrawColor(renderer, 18, 22, 28, 215);
                     SDL_RenderFillRect(renderer, &hp_bg);
 
                     float hp_pct = std::clamp(static_cast<float>(actor.hp) / static_cast<float>(std::max(1, actor.max_hp)), 0.0f, 1.0f);
                     SDL_FRect hp_fg{head.x - bar_w * 0.5f, bar_y, bar_w * hp_pct, 4.0f};
-                    SDL_SetRenderDrawColor(renderer, 50, 220, 90, 255);
+                    if (actor.faction == Faction::Bridgeburners) {
+                        SDL_SetRenderDrawColor(renderer, 65, 228, 110, 255);
+                    } else if (actor.faction == Faction::ImperialClaw ||
+                               actor.faction == Faction::JaghutTyrantRaest ||
+                               actor.faction == Faction::ChaosVoidDemons) {
+                        SDL_SetRenderDrawColor(renderer, 238, 68, 68, 255);
+                    } else {
+                        SDL_SetRenderDrawColor(renderer, 235, 195, 75, 255);
+                    }
                     SDL_RenderFillRect(renderer, &hp_fg);
+
+                    if (frost_armor > 0) {
+                        float f_pct = std::clamp(static_cast<float>(frost_armor) / 150.0f, 0.0f, 1.0f);
+                        SDL_FRect f_fg{head.x - bar_w * 0.5f, bar_y - 3.0f, bar_w * f_pct, 2.5f};
+                        SDL_SetRenderDrawColor(renderer, 0, 230, 255, 245);
+                        SDL_RenderFillRect(renderer, &f_fg);
+                    }
 
                     if (reg.has<AIComponent>(ent)) {
                         auto& aic = reg.get<AIComponent>(ent);
@@ -278,7 +313,7 @@ public:
 
         // C1. 鼠标悬停格高亮、A* 路径预览与锁定目标指示 (Phase 7)
         float view_z = IsoPicking::elevation_to_z(vp.view_elevation);
-        if (vp.hovered_tile.has_value() && map.in_bounds(*vp.hovered_tile)) {
+        if (!vp.show_title_screen && vp.hovered_tile.has_value() && map.in_bounds(*vp.hovered_tile)) {
             SDL_FColor hov_col{0.0f, 0.90f, 1.0f, 0.28f};
             IsometricRenderer::draw_iso_tile(
                 renderer,
@@ -314,9 +349,7 @@ public:
                     tz, origin_x, origin_y
                 );
                 SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer, 255, 75, 75, 240);
-                SDL_FRect target_ring{sp.x - 16.0f, sp.y - 10.0f, 32.0f, 18.0f};
-                SDL_RenderRect(renderer, &target_ring);
+                IsometricRenderer::draw_ellipse_outline(renderer, sp.x, sp.y + 1.0f, 19.0f, 9.5f, {255, 75, 75, 245}, 16);
             }
         }
 
@@ -342,29 +375,32 @@ public:
                 );
                 float glow = 0.65f + 0.35f * std::sin(pulse * 2.5f);
                 SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer, 255, 215, 70, static_cast<Uint8>(190 * glow));
+                SDL_SetRenderDrawColor(renderer, 255, 215, 70, static_cast<Uint8>(190.0f * glow));
                 SDL_FRect pillar{pt.x - 5.0f, pt.y - 34.0f, 10.0f, 34.0f};
                 SDL_RenderFillRect(renderer, &pillar);
-                SDL_SetRenderDrawColor(renderer, 0, 235, 255, 230);
-                SDL_FRect ring{pt.x - 10.0f, pt.y - 4.0f, 20.0f, 8.0f};
-                SDL_RenderRect(renderer, &ring);
+                IsometricRenderer::draw_ellipse_outline(renderer, pt.x, pt.y, 12.0f, 6.0f, {0, 235, 255, 230}, 12);
             }
         }
 
         // D. 极寒暴风雪大气粒子特效（暴君出世时席卷达鲁基斯坦）
         if (state.storyline.current_act >= StoryAct::Act2_TyrantAwakening) {
+            float snow_w = static_cast<float>(std::max(1, clip_w));
+            float snow_h = static_cast<float>(std::max(1, vp.height));
             if (vp.snowflakes.empty()) {
                 vp.snowflakes.reserve(90);
+                int iw = std::max(1, clip_w);
+                int ih = std::max(1, vp.height);
                 for (int i = 0; i < 90; ++i) {
-                    vp.snowflakes.push_back({static_cast<float>(std::rand() % 880), static_cast<float>(std::rand() % 860)});
+                    vp.snowflakes.push_back({static_cast<float>(std::rand() % iw), static_cast<float>(std::rand() % ih)});
                 }
             }
             SDL_SetRenderDrawColor(renderer, 200, 240, 255, 180);
             for (auto& s : vp.snowflakes) {
                 s.x -= 2.6f;
                 s.y += 1.8f;
-                if (s.x < 0) s.x += 880;
-                if (s.y > 860) s.y -= 860;
+                if (s.x < 0.0f) s.x += snow_w;
+                if (s.x > snow_w) s.x -= snow_w;
+                if (s.y > snow_h) s.y -= snow_h;
                 SDL_FRect flake{s.x, s.y, 2.0f, 2.0f};
                 SDL_RenderFillRect(renderer, &flake);
             }
@@ -372,6 +408,9 @@ public:
 
         // E. 战场粒子特效与交锋浮字层 (Phase 12)
         VfxRenderer::render_particles_and_floating_text(renderer, vp, state, origin_x, origin_y);
+
+        // 释放剪裁区
+        SDL_SetRenderClipRect(renderer, nullptr);
     }
 
 private:
@@ -379,53 +418,67 @@ private:
         const ActorComponent& actor,
         SDL_FColor& color,
         char& glyph,
-        float& scale
+        float& scale,
+        CharacterArchetype& archetype
     ) {
+        archetype = CharacterArchetype::Generic;
         if (actor.faction == Faction::Bridgeburners) {
             if (actor.actor_id == "kalam_mekhar") {
-                color = {0.15f, 0.70f, 0.25f, 1.0f};
+                color = {0.16f, 0.72f, 0.30f, 1.0f};
                 glyph = 'K';
+                archetype = CharacterArchetype::KalamAssassin;
             } else if (actor.actor_id == "fiddler") {
                 color = {0.92f, 0.62f, 0.22f, 1.0f};
                 glyph = 'F';
+                archetype = CharacterArchetype::FiddlerSapper;
             } else {
-                color = {0.60f, 0.20f, 0.90f, 1.0f};
+                color = {0.62f, 0.24f, 0.92f, 1.0f};
                 glyph = 'Q';
+                archetype = CharacterArchetype::QuickBenMage;
             }
         } else if (actor.faction == Faction::ImperialClaw) {
-            color = {0.85f, 0.15f, 0.15f, 1.0f};
+            color = {0.86f, 0.16f, 0.18f, 1.0f};
             glyph = 'C';
+            archetype = CharacterArchetype::ImperialClaw;
         } else if (actor.faction == Faction::JaghutTyrantRaest) {
-            color = {0.0f, 0.85f, 1.0f, 1.0f};
+            color = {0.06f, 0.85f, 1.0f, 1.0f};
             glyph = 'R';
-            scale = 1.6f;
+            scale = 1.55f;
+            archetype = CharacterArchetype::TyrantRaest;
         } else if (actor.faction == Faction::PhoenixInnCircle) {
             if (actor.actor_id == "kruppe") {
-                color = {0.95f, 0.75f, 0.20f, 1.0f};
+                color = {0.95f, 0.75f, 0.22f, 1.0f};
                 glyph = 'P';
-                scale = 1.25f;
+                scale = 1.22f;
+                archetype = CharacterArchetype::Kruppe;
             } else {
-                color = {0.85f, 0.50f, 0.20f, 1.0f};
+                color = {0.85f, 0.50f, 0.22f, 1.0f};
                 glyph = 'O';
+                archetype = CharacterArchetype::CrokusThief;
             }
         } else if (actor.faction == Faction::TisteAndii) {
-            color = {0.20f, 0.15f, 0.35f, 1.0f};
+            color = {0.22f, 0.16f, 0.38f, 1.0f};
             glyph = 'A';
-            scale = 1.4f;
+            scale = 1.40f;
+            archetype = CharacterArchetype::AnomanderRake;
         } else if (actor.faction == Faction::CityAssassinsGuild) {
-            color = {0.45f, 0.65f, 0.25f, 1.0f};
+            color = {0.42f, 0.64f, 0.26f, 1.0f};
             glyph = 'C';
+            archetype = CharacterArchetype::KalamAssassin;
         } else if (actor.faction == Faction::NeutralCivilians) {
-            color = {0.60f, 0.65f, 0.70f, 1.0f};
+            color = {0.58f, 0.64f, 0.72f, 1.0f};
             glyph = 'G';
+            archetype = CharacterArchetype::CityGuard;
         } else if (actor.faction == Faction::TlanImass) {
-            color = {0.88f, 0.85f, 0.70f, 1.0f};
+            color = {0.86f, 0.82f, 0.68f, 1.0f};
             glyph = 'T';
-            scale = 1.35f;
+            scale = 1.32f;
+            archetype = CharacterArchetype::TlanImass;
         } else if (actor.faction == Faction::ChaosVoidDemons) {
             color = {0.85f, 0.20f, 0.95f, 1.0f};
             glyph = 'D';
             scale = 1.35f;
+            archetype = CharacterArchetype::ChaosDemon;
         }
     }
 };
