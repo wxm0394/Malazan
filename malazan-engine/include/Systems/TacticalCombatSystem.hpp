@@ -378,7 +378,7 @@ public:
             mod.damage_multiplier *= reg.get<StatusEffectComponent>(attacker).get_outgoing_damage_mult();
         }
 
-        // 4f. 破桥军三人小队战术阵型加成 (Phase 14)
+        // 4f. 焚桥者三人小队战术阵型加成 (Phase 14)
         if (state != nullptr) {
             if (aact.faction == Faction::Bridgeburners) {
                 if (state->squad.formation == SquadFormation::WedgeAssault) {

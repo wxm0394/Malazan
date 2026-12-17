@@ -14,7 +14,7 @@ enum class BossPhase : uint8_t {
 
 // 贾格特上古暴君 (Jaghut Tyrant) 专属首领组件
 struct JaghutTyrantComponent {
-    bool is_empowered{true};           // 是否持有“精力果 (Finnest)”全力状态
+    bool is_empowered{true};           // 是否持有“精魄 (Finnest)”全力状态
     float omtose_blizzard_timer{0.0f}; // 上古坚冰 (Omtose Phellack) 暴风雪光环冷却
     int32_t frost_armor{80};           // 坚冰护甲值（吸收物理与普通魔法）
     int32_t aura_radius{4};            // 极度严寒光环波及半径
@@ -24,7 +24,7 @@ struct JaghutTyrantComponent {
     bool phase3_rift_opened{false};    // 三阶段是否已撕裂过空间裂隙
 };
 
-// 沉睡的精力果 (The Finnest) 遗物组件
+// 沉睡的精魄 (The Finnest) 遗物组件
 struct FinnestRelicComponent {
     Vec2i current_coord{10, 6};
     bool is_unsealed{false};

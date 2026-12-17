@@ -216,7 +216,7 @@ public:
             }
         }
 
-        // 达鲁吉斯坦阵营遭遇战实时波次横幅 (Phase 12)
+        // 达鲁基斯坦阵营遭遇战实时波次横幅 (Phase 12)
         {
             SectorId cur_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
             for (const auto& sk : state.skirmishes.skirmishes) {

@@ -277,7 +277,7 @@ public:
                         });
                         drag.trapped_souls.push_back(TrappedSoul{
                             .name = "领主级高等恶魔·佩尔 (Demon Lord Pearl)",
-                            .former_faction = Faction::NeutralCivilians,
+                            .former_faction = Faction::ChaosVoidDemons,
                             .combat_power = 320,
                             .pull_effort = 6.0f
                         });

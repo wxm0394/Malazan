@@ -44,7 +44,7 @@ public:
             case NarrativePov::Kalam_Bridgeburners:
                 return "视角专长：屋顶暗杀与莫兰斯工兵布雷，洞察帝国爪牙渗透路线。";
             case NarrativePov::Paran_AdjunctTrail:
-                return "视角专长：追踪副官洛恩与精力果地脉，揭示雷斯特护甲弱点与阿扎斯共鸣。";
+                return "视角专长：追踪副官洛恩与精魄地脉，揭示雷斯特护甲弱点与阿扎斯共鸣。";
             case NarrativePov::Crokus_PhoenixInn:
                 return "视角专长：凤凰客栈情报网与奥彭硬币运势，串联克鲁普大梦与刺客公会。";
             case NarrativePov::Rake_MoonsSpawn:
@@ -89,7 +89,7 @@ public:
             state,
             NarrativePov::Kalam_Bridgeburners,
             "焚桥者潜入蓝火之城",
-            "卡拉姆与快班受威士忌杰克密令潜入达鲁基斯坦：表面执行帝国布雷渗透，实则查明女皇拉辛清洗焚桥者的真正意图。",
+            "卡拉姆与快本受威士忌杰克密令潜入达鲁基斯坦：表面执行帝国布雷渗透，实则查明女皇拉辛清洗焚桥者的真正意图。",
             out_logs
         );
         record_event(
@@ -109,22 +109,22 @@ public:
                 state,
                 NarrativePov::Paran_AdjunctTrail,
                 "加德罗比丘陵·副官洛恩破封",
-                "加诺斯·帕兰目睹帝国副官洛恩以奥塔拉尔剑解除古冢封印：雷斯特本体苏醒南下，而洛恩已将精力果(Finnest)悄然埋入达鲁基斯坦城内花园。",
+                "加诺斯·帕兰目睹帝国副官洛恩以奥塔拉尔剑解除古冢封印：雷斯特本体苏醒南下，而洛恩已将精魄(Finnest)悄然埋入达鲁基斯坦城内花园。",
                 out_logs
             );
             record_event(
                 state,
                 NarrativePov::Rake_MoonsSpawn,
                 "漂浮城降临·五龙盘旋蓝湖",
-                "阿诺曼德·雷克立于漂浮城黑曜石尖塔，感受 Omtose Phellack 严霜逼近；提斯特·安迪龙裔腾空列阵，德拉格尼普尔发出低沉车轮轰鸣。",
+                "阿诺曼德·雷克立于漂浮城黑曜石尖塔，感受 Omtose Phellack 严霜逼近；提斯·安迪尔龙裔腾空列阵，德拉格尼普尔发出低沉车轮轰鸣。",
                 out_logs
             );
         } else if (new_act == StoryAct::Act3_AzathConvergence) {
             record_event(
                 state,
                 NarrativePov::Crokus_PhoenixInn,
-                "精力果橡树·阿扎斯地脉觉醒",
-                "克鲁普在大梦中微笑颔首：失去坚冰护甲的雷斯特被自己昔日的精力果橡树死死吸引，沉睡的阿扎斯之屋正准备吞噬这位上古暴君。",
+                "精魄橡树·阿扎斯地脉觉醒",
+                "克鲁普在大梦中微笑颔首：失去坚冰护甲的雷斯特被自己昔日的精魄橡树死死吸引，沉睡的阿扎斯之屋正准备吞噬这位上古暴君。",
                 out_logs
             );
         }
@@ -149,14 +149,14 @@ public:
             guild_rep = rep.get(Faction::CityAssassinsGuild);
         }
 
-        // 1. 混沌焦土结局：阿扎斯警觉极高或留有活跃裂隙，且未削弱精力果就强行收束
+        // 1. 混沌焦土结局：阿扎斯警觉极高或留有活跃裂隙，且未削弱精魄就强行收束
         bool high_chaos = (state.warren.azath_house_alertness >= 80.0f) ||
                           (!state.rifts.active_rifts.empty() && !state.quests.raest_finnest_weakened);
         if (high_chaos) {
             return EndingId::Chaos_PyrrhicWinter;
         }
 
-        // 2. 正史结局：削弱精力果或达成雷克/克鲁普正史联盟，且未倒向刺客公会独大
+        // 2. 正史结局：削弱精魄或达成雷克/克鲁普正史联盟，且未倒向刺客公会独大
         bool canon_alignment = (state.quests.raest_finnest_weakened &&
                                 (state.narrative.rake_pact_sealed || state.narrative.kruppe_dream_council)) ||
                                (phoenix_rep >= 20 && !state.narrative.vorcan_guild_truce);
@@ -248,28 +248,28 @@ public:
         switch (id) {
             case EndingId::Canon_AzathHouseDawn:
                 return {
-                    "【卡拉姆 & 快班】焚桥者彻底看清女皇的背叛，决意脱离帝国，转而与杜杰克暗中联手。",
-                    "【帕兰】副官洛恩死于暗巷反噬；帕兰见证精力果橡树化为阿扎斯之屋，锁住了雷斯特。",
+                    "【卡拉姆 & 快本】焚桥者彻底看清女皇的背叛，决意脱离帝国，转而与杜杰克暗中联手。",
+                    "【帕兰】副官洛恩死于暗巷反噬；帕兰见证精魄橡树化为阿扎斯之屋，锁住了雷斯特。",
                     "【克罗库斯 & 克鲁普】奥彭硬币归于沉寂，克罗库斯告别凤凰客栈，护送阿普萨拉启程。",
                     "【雷克】漂浮城高悬蓝湖之上，达鲁基斯坦保住了自由城邦的独立与仲夏夜蓝火。"
                 };
             case EndingId::Dragnipur_DragonConvergence:
                 return {
                     "【雷克】德拉格尼普尔吞噬了上古暴君雷斯特，黑剑大车多了一位足以撼动混沌的拉车苦役。",
-                    "【马兰赞帝国】帝国远征军在漂浮城绝对武力前止步，达鲁基斯坦议会转向提斯特·安迪立约。",
+                    "【玛拉赞帝国】帝国远征军在漂浮城绝对武力前止步，达鲁基斯坦议会转向提斯·安迪尔立约。",
                     "【卡拉姆 & 帕兰】阿扎斯之屋未曾破土，但黑夜之子的阴影自此长久笼罩蓝火之城。"
                 };
             case EndingId::Shadow_GuildAscendancy:
                 return {
                     "【沃尔坎 & 刺客公会】借焚桥者肃清帝国爪牙之机，刺客公会一举收编达鲁基斯坦地下网络。",
-                    "【卡拉姆 & 快班】焚桥者获得公会庇护与无限莫兰斯军火补给，成为自由城暗夜真正的执刀者。",
+                    "【卡拉姆 & 快本】焚桥者获得公会庇护与无限莫兰斯军火补给，成为自由城暗夜真正的执刀者。",
                     "【凤凰客栈】议会腐败派系在暗夜清洗中瓦解，蓝火之城进入暗影秩序主导的新时代。"
                 };
             case EndingId::Chaos_PyrrhicWinter:
                 return {
-                    "【惨胜代价】高企的混沌裂隙与未削弱的精力果引发地脉撕裂，半座城区沦为蓝火焦土。",
+                    "【惨胜代价】高企的混沌裂隙与未削弱的精魄引发地脉撕裂，半座城区沦为蓝火焦土。",
                     "【阿扎斯之屋】苍白古木虽吞下了雷斯特，却也将大片街区永久化作扭曲的禁地花园。",
-                    "【焚桥者】卡拉姆与快班掩护幸存者撤入古墓暗道，在严霜余烬中踏上漫长的流亡之路。"
+                    "【焚桥者】卡拉姆与快本掩护幸存者撤入古墓暗道，在严霜余烬中踏上漫长的流亡之路。"
                 };
             case EndingId::None:
                 return {"主线仍在推进中。探索三大区块、与群像角色立约并终结暴君雷斯特以解锁终局。"};

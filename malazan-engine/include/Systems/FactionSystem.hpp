@@ -10,7 +10,7 @@ namespace Malazan {
 
 class FactionSystem {
 public:
-    // Phase 10: 多阵营敌对矩阵（支持达鲁吉斯坦多方遭遇战 AI 互殴）
+    // Phase 10: 多阵营敌对矩阵（支持达鲁基斯坦多方遭遇战 AI 互殴）
     [[nodiscard]] static bool are_factions_hostile(Faction a, Faction b) {
         if (a == b) return false;
         if (a == Faction::NeutralCivilians || b == Faction::NeutralCivilians) return false;

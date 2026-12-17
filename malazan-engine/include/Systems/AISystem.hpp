@@ -167,7 +167,7 @@ private:
                 return;
             }
 
-            // 1. 多阵营目标检索（支持达鲁吉斯坦阵营遭遇战 AI 互殴）与玩家感知检定
+            // 1. 多阵营目标检索（支持达鲁基斯坦阵营遭遇战 AI 互殴）与玩家感知检定
             Entity target_ent = NULL_ENTITY;
             int32_t target_dist = 999999;
 
@@ -359,7 +359,7 @@ private:
                 tyrant.frost_armor = std::min(100, tyrant.frost_armor + 15);
                 tyrant.bulwark_cooldown = 3;
                 state.audio.emit_sfx(SfxEvent::WarrenCast);
-                out_logs.push_back(">>> [BOSS 技能·坚冰壁垒] 雷斯特抽取精力果寒流，修复 +15 点坚冰护甲！(当前: "
+                out_logs.push_back(">>> [BOSS 技能·坚冰壁垒] 雷斯特抽取精魄寒流，修复 +15 点坚冰护甲！(当前: "
                                    + std::to_string(tyrant.frost_armor) + ")");
                 return;
             }

@@ -72,7 +72,7 @@ public:
             return DialogueNode{
                 .speaker_name = "阿诺曼德·雷克 (Anomander Rake)",
                 .speaker_title = "黑夜之子 · 漂浮城之主 · 德拉格尼普尔挥舞者",
-                .dialogue_text = "“破桥军的刺客……女皇的野心给这片古老的大陆招致了灾祸。\n"
+                .dialogue_text = "“焚桥者的刺客……女皇的野心给这片古老的大陆招致了灾祸。\n"
                                  "上古暴君雷斯特已在荒原破土，他的冰雪正企图冻结达鲁基斯坦的生机。\n"
                                  "若暴君踏足城门半步，德拉格尼普尔的大车自会将他的灵魂套上沉重的枷锁。”",
                 .options = {
@@ -89,7 +89,7 @@ public:
             return DialogueNode{
                 .speaker_name = "沃尔坎 (Vorcan)",
                 .speaker_title = "达鲁基斯坦刺客公会会长 · 影之女大公",
-                .dialogue_text = "“公会通常不欢迎不请自来的异国刀客，破桥军。\n"
+                .dialogue_text = "“公会通常不欢迎不请自来的异国刀客，焚桥者。\n"
                                  "但既然你们砍翻的是帝国爪牙这群讨厌的鬣狗，我今晚可以网开一面。\n"
                                  "别在市政厅议员的宅邸前惹事，否则我的影刃不会留情。”",
                 .options = {
@@ -97,7 +97,7 @@ public:
                     "[2] 达成屋顶巡逻停火默契",
                     "[3] 闪身隐入阴影"
                 },
-                .outcome_summary = "刺客公会达成中立协同：赠予破桥军 1 份高纯度炼金破片炸药！"
+                .outcome_summary = "刺客公会达成中立协同：赠予焚桥者 1 份高纯度炼金破片炸药！"
             };
         }
 
@@ -124,10 +124,10 @@ public:
                 .speaker_name = "加诺斯·帕兰 (Ganoes Paran)",
                 .speaker_title = "焚桥者上尉 · 奥彭之刃持有者",
                 .dialogue_text = "“卡拉姆，终于在蓝湖畔汇合了！我一路追踪副官洛恩从加德罗比丘陵来到这里。\n"
-                                 "她唤醒了雷斯特，却把精力果种子埋进了城内古园——那是引动阿扎斯之屋的诱饵！\n"
+                                 "她唤醒了雷斯特，却把精魄种子埋进了城内古园——那是引动阿扎斯之屋的诱饵！\n"
                                  "威士忌杰克信任我们，今夜焚桥者绝不会沦为女皇的弃子。”",
                 .options = {
-                    "[1] 与帕兰正式合流并接受【奥彭之刃祝福】(生命上限 +25，HP +35，激活精力果线索)",
+                    "[1] 与帕兰正式合流并接受【奥彭之刃祝福】(生命上限 +25，HP +35，激活精魄线索)",
                     "[2] 共同分析雷斯特护甲与阿扎斯封印时机",
                     "[3] 互道保重，各自警戒湖岸"
                 },
@@ -201,7 +201,7 @@ public:
         }
         state.narrative.claimed_dialogue_rewards.insert(reward_key);
 
-        // 声望归属整支破桥军小队（固定记入卡拉姆的声望组件），避免切换主控至快本/费德勒后声望丢失
+        // 声望归属整支焚桥者小队（固定记入卡拉姆的声望组件），避免切换主控至快本/费德勒后声望丢失
         Entity rep_holder = (state.squad.kalam_entity != NULL_ENTITY &&
                              reg.has<FactionReputationComponent>(state.squad.kalam_entity))
             ? state.squad.kalam_entity
@@ -227,10 +227,10 @@ public:
                 if (auto* q = SideQuestSystem::find_quest(state, SideQuestId::BarrowFinnestEcho); q && q->status == QuestStatus::Locked) {
                     q->status = QuestStatus::Active;
                 }
-                out_logs.push_back(">>> 【线索解锁】克鲁普点破副官洛恩与加德罗比丘陵精力果阴谋，支线《精力果共鸣》提前激活！");
+                out_logs.push_back(">>> 【线索解锁】克鲁普点破副官洛恩与加德罗比丘陵精魄阴谋，支线《精魄共鸣》提前激活！");
                 NarrativeSystem::record_event(
-                    state, NarrativePov::Paran_AdjunctTrail, "克鲁普揭露精力果线索",
-                    "克鲁普在梦中窥见副官洛恩携精力果潜入城邦，加诺斯·帕兰的调查线索与凤凰客栈情报网正式合流。",
+                    state, NarrativePov::Paran_AdjunctTrail, "克鲁普揭露精魄线索",
+                    "克鲁普在梦中窥见副官洛恩携精魄潜入城邦，加诺斯·帕兰的调查线索与凤凰客栈情报网正式合流。",
                     out_logs
                 );
             }
@@ -335,13 +335,13 @@ public:
                 out_logs.push_back(">>> 【奥彭之刃祝福】卡拉姆与加诺斯·帕兰在蓝湖畔正式合流！生命上限 +25，HP +35！");
                 NarrativeSystem::record_event(
                     state, NarrativePov::Paran_AdjunctTrail, "蓝湖畔的重逢·帕兰与焚桥者",
-                    "加诺斯·帕兰将副官洛恩埋藏精力果的真相和盘托出，焚桥者双线彻底汇合，剑指阿扎斯古园终局。",
+                    "加诺斯·帕兰将副官洛恩埋藏精魄的真相和盘托出，焚桥者双线彻底汇合，剑指阿扎斯古园终局。",
                     out_logs
                 );
             } else if (choice_idx == 1) {
                 state.narrative.paran_finnest_alliance = true;
                 state.narrative.lorn_finnest_planted = true;
-                out_logs.push_back(">>> 【战局推演】帕兰指出：先去加德罗比丘陵扰乱精力果共鸣，即可大幅削弱雷斯特护甲。");
+                out_logs.push_back(">>> 【战局推演】帕兰指出：先去加德罗比丘陵扰乱精魄共鸣，即可大幅削弱雷斯特护甲。");
             }
         } else if (npc_actor.actor_id == "rallick_nom") {
             if (choice_idx == 0) {

@@ -107,7 +107,7 @@ int main(int argc, char* argv[]) {
     Entity tlan_warrior = boot.tlan_warrior;
 
     require(kalam != NULL_ENTITY && quick_ben != NULL_ENTITY && claw_agent != NULL_ENTITY, "核心角色实体生成失败");
-    std::cout << "  * 破桥军小队、克鲁普、克罗库斯、城防守卫、雷克与地下墓穴【泰兰·伊玛斯】已全部就位。\n";
+    std::cout << "  * 焚桥者小队、克鲁普、克罗库斯、城防守卫、雷克与地下墓穴【泰兰·伊玛斯】已全部就位。\n";
 
     if (reg.has<InventoryComponent>(kalam)) {
         auto& inv = reg.get<InventoryComponent>(kalam);
@@ -278,7 +278,7 @@ int main(int argc, char* argv[]) {
         require(to_catacombs && world.active_sector_id() == SectorId::DarujhistanCatacombs, "切换至古墓区块失败");
         require(reg.get<PositionComponent>(kalam).sector == SectorId::DarujhistanCatacombs, "卡拉姆区块标识未更新");
         require(reg.get<PositionComponent>(kalam).elevation == ElevationLevel::Underground, "进入古墓后高程应为地下");
-        require(reg.get<PositionComponent>(quick_ben).sector == SectorId::DarujhistanCatacombs, "随行快班未同步迁移至古墓");
+        require(reg.get<PositionComponent>(quick_ben).sector == SectorId::DarujhistanCatacombs, "随行快本未同步迁移至古墓");
 
         reg.get<PositionComponent>(kalam).coord = {16, 10};
         bool to_barrow = world.try_transition(kalam, reg, portal_logs, {quick_ben}, &world_state.screen_fx);
@@ -343,7 +343,7 @@ int main(int argc, char* argv[]) {
     reg.get<PositionComponent>(kalam).coord = {14, 14};
     std::vector<std::string> squad_logs;
     bool cover_ok = SquadTacticsSystem::trigger_covering_fire(quick_ben, kalam, {10, 7}, reg, world_state, squad_logs);
-    require(cover_ok, "快班火力掩护失败");
+    require(cover_ok, "快本火力掩护失败");
 
     if (reg.has<StealthComponent>(kalam)) {
         reg.get<StealthComponent>(kalam).in_stealth = false;
@@ -488,12 +488,12 @@ int main(int argc, char* argv[]) {
                 "古墓坐标 (10,10) 应结算《古墓蓝火暗管排查》");
         require(q_state.warren.azath_house_alertness <= 30.1f, "古墓支线应降低 10% 阿扎斯警觉度");
 
-        // 触发支线二：进入加德罗比丘陵墓冢 -> 动态生成精力果与伏兵 -> 扰乱共鸣
+        // 触发支线二：进入加德罗比丘陵墓冢 -> 动态生成精魄与伏兵 -> 扰乱共鸣
         q_world.set_active_sector(SectorId::GadrobiHillsBarrow);
         q_reg.get<PositionComponent>(q_kalam).sector = SectorId::GadrobiHillsBarrow;
         SideQuestSystem::on_sector_entered(SectorId::GadrobiHillsBarrow, q_reg, q_state, q_kalam, q_logs);
         require(q_state.quests.barrow_entered && q_state.quests.barrow_ambush_spawned,
-                "进入加德罗比丘陵应触发精力果与伏兵动态事件");
+                "进入加德罗比丘陵应触发精魄与伏兵动态事件");
         require(q_state.audio.current_bgm == BgmTrack::BarrowOmen, "进入丘陵应切换丘陵 BGM");
 
         size_t relic_cnt = 0;
@@ -503,12 +503,12 @@ int main(int argc, char* argv[]) {
             (void)ent;
             if (act.actor_id == "hill_shadow_scout") scout_cnt++;
         }
-        require(relic_cnt == 1 && scout_cnt == 1, "丘陵墓冢应动态生成 1 枚精力果遗物与 1 名暗影斥候伏兵");
+        require(relic_cnt == 1 && scout_cnt == 1, "丘陵墓冢应动态生成 1 枚精魄遗物与 1 名暗影斥候伏兵");
 
         q_reg.get<PositionComponent>(q_kalam).coord = {10, 10};
         SideQuestSystem::update_quests(q_reg, q_state, q_kalam, q_logs);
         require(SideQuestSystem::find_quest(q_state, SideQuestId::BarrowFinnestEcho)->status == QuestStatus::Completed,
-                "丘陵坐标 (10,10) 应结算《加德罗比丘陵·精力果共鸣》");
+                "丘陵坐标 (10,10) 应结算《加德罗比丘陵·精魄共鸣》");
         require(q_state.quests.raest_finnest_weakened, "完成丘陵支线后应标记雷斯特护甲削弱标志");
         require(SideQuestSystem::get_active_quest_summary(q_state).find("3/5") != std::string::npos,
                 "完成前 3 条支线后 HUD 摘要应显示 3/5 进度");
@@ -530,7 +530,7 @@ int main(int argc, char* argv[]) {
                 SideQuestSystem::find_quest(q_fresh_state, SideQuestId::MoonSpawnWhisper)->status == QuestStatus::Completed,
                 "读档后 3 条支线完成状态未完整恢复");
         require(q_fresh_state.audio.current_bgm == BgmTrack::BarrowOmen, "读档后当前 BGM 状态未恢复");
-        std::cout << "  [跨区支线通过] 3 条跨区支线全部完成，动态生成精力果/伏兵并通过空 Registry 存档往返校验\n";
+        std::cout << "  [跨区支线通过] 3 条跨区支线全部完成，动态生成精魄/伏兵并通过空 Registry 存档往返校验\n";
     }
 
     // 15. Phase 6：Boss 雷斯特三阶段机制与敌人阵营差异化 AI 技能
@@ -768,13 +768,13 @@ int main(int argc, char* argv[]) {
         require(n_state.narrative.chronicle.size() >= 6, "群像对话应持续写入多视角编年史");
 
         // 校验 4 大分支结局判定逻辑
-        // 结局 1：正史阿扎斯破晓（削弱精力果 + 雷克/克鲁普正史联盟 + 低混沌）
+        // 结局 1：正史阿扎斯破晓（削弱精魄 + 雷克/克鲁普正史联盟 + 低混沌）
         n_state.quests.raest_finnest_weakened = true;
         n_state.warren.azath_house_alertness = 35.0f;
         require(NarrativeSystem::evaluate_ending(n_reg, n_state, n_kalam, false) == EndingId::Canon_AzathHouseDawn,
-                "精力果削弱且与雷克/克鲁普立约时应判定为正史结局");
+                "精魄削弱且与雷克/克鲁普立约时应判定为正史结局");
 
-        // 结局 3：刺客公会掌权（未削弱精力果，但与沃尔坎达成暗影同盟）
+        // 结局 3：刺客公会掌权（未削弱精魄，但与沃尔坎达成暗影同盟）
         n_state.quests.raest_finnest_weakened = false;
         n_reg.get<FactionReputationComponent>(n_kalam).modify(Faction::PhoenixInnCircle, -30);
         require(NarrativeSystem::evaluate_ending(n_reg, n_state, n_kalam, false) == EndingId::Shadow_GuildAscendancy,
@@ -924,7 +924,7 @@ int main(int argc, char* argv[]) {
 
 
     // ------------------------------------------------------------------------
-    // 测试 20: 装备词条、战利品掉落拾取与达鲁吉斯坦多回合阵营遭遇战 (Phase 10)
+    // 测试 20: 装备词条、战利品掉落拾取与达鲁基斯坦多回合阵营遭遇战 (Phase 10)
     // ------------------------------------------------------------------------
     std::cout << "\n--- [测试 20: 装备词条、战利品掉落与多回合阵营遭遇战 (LootSystem / SkirmishSystem)] --- \n";
     {
@@ -1029,9 +1029,9 @@ int main(int argc, char* argv[]) {
 
 
     // ------------------------------------------------------------------------
-    // 测试 21: 破桥军三人小队切换、编队跟进与三套实时合击战术 (Phase 11)
+    // 测试 21: 焚桥者三人小队切换、编队跟进与三套实时合击战术 (Phase 11)
     // ------------------------------------------------------------------------
-    std::cout << "\n--- [测试 21: 破桥军三人小队切换与合击战术系统 (SquadTacticsSystem)] --- \n";
+    std::cout << "\n--- [测试 21: 焚桥者三人小队切换与合击战术系统 (SquadTacticsSystem)] --- \n";
     {
         Registry sq_reg;
         WorldState sq_state;
@@ -1055,7 +1055,7 @@ int main(int argc, char* argv[]) {
         // 21A. 集结三人小队（自动部署费德勒与莫兰斯装备）
         Entity s_fiddler = SquadTacticsSystem::ensure_bridgeburners_squad(sq_reg, sq_state, s_kalam, s_qben, &sq_logs);
         require(s_fiddler != NULL_ENTITY && sq_reg.has<ActorComponent>(s_fiddler) && sq_reg.has<InventoryComponent>(s_fiddler),
-                "应自动生成并绑定破桥军工兵费德勒及莫兰斯背包");
+                "应自动生成并绑定焚桥者工兵费德勒及莫兰斯背包");
         require(sq_reg.get<InventoryComponent>(s_fiddler).count_item("moranth_directional_mine") >= 2,
                 "费德勒应携带有莫兰斯定向地雷");
 
@@ -1074,7 +1074,7 @@ int main(int argc, char* argv[]) {
                 sq_reg.get<PositionComponent>(s_qben).sector == SectorId::LakeAzurShore,
                 "主控跨区后其余两名小队成员应自动编队跟进至蓝湖畔");
 
-        // 21C. 依次验证 3 套破桥军实时合击战术 + 能量/CD/掉落联动
+        // 21C. 依次验证 3 套焚桥者实时合击战术 + 能量/CD/掉落联动
         Entity e_claw1 = sq_reg.create_entity();
         sq_reg.emplace<PositionComponent>(e_claw1, PositionComponent{.coord = {10, 11}, .elevation = ElevationLevel::Street, .can_climb_roofs = false, .sector = SectorId::LakeAzurShore});
         sq_reg.emplace<ActorComponent>(e_claw1, ActorComponent{"帝国爪牙暗杀者A", Faction::ImperialClaw, 95, 95, true});
@@ -1105,11 +1105,11 @@ int main(int argc, char* argv[]) {
         require(!sq_reg.get<ActorComponent>(e_claw2).is_alive && sq_reg.get<ActorComponent>(e_elite).hp == 138,
                 "莫兰斯连环爆应击杀爪牙 B 并对 2 格内督军造成 82 点范围伤害");
 
-        // 冷却推进 + 合击 3: 三人全员绝杀 【破桥军三人绝杀·汇聚终章】
+        // 冷却推进 + 合击 3: 三人全员绝杀 【焚桥者三人绝杀·汇聚终章】
         for (int i = 0; i < 3; ++i) SquadTacticsSystem::tick_squad_cooldowns(sq_state);
         SquadTacticsSystem::gain_combo_gauge(sq_state, 60);
         require(SquadTacticsSystem::execute_squad_combo(SquadComboId::BridgeburnersConvergence, e_elite, sq_reg, sq_world.sectors().at(SectorId::LakeAzurShore)->map(), sq_state, sq_logs),
-                "破桥军三人全员合击应成功发动");
+                "焚桥者三人全员合击应成功发动");
         require(!sq_reg.get<ActorComponent>(e_elite).is_alive && sq_state.squad.total_combos_executed == 3,
                 "三人绝杀应击溃督军并累计执行 3 次合击");
         require(sq_state.loot.ground_drops.size() >= 3, "合击击杀 3 名敌军应触发战利品掉落");
@@ -1143,7 +1143,7 @@ int main(int argc, char* argv[]) {
         WorldState vfx_state;
         VfxSystem::spawn_blue_fire_explosion(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, 24);
         VfxSystem::spawn_combo_burst(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, SquadComboId::BridgeburnersConvergence);
-        VfxSystem::spawn_floating_text(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, "-201 破桥军三人绝杀!", 255, 215, 60, 1.5f);
+        VfxSystem::spawn_floating_text(vfx_state, SectorId::PhoenixInnQuarter, {10, 10}, ElevationLevel::Street, "-201 焚桥者三人绝杀!", 255, 215, 60, 1.5f);
 
         require(vfx_state.vfx.particles.size() == 60 && vfx_state.vfx.floating_texts.size() == 1,
                 "蓝火爆炸(24) + 三人合击(36) 应生成 60 枚粒子与 1 条交锋浮字");
@@ -1378,7 +1378,7 @@ int main(int argc, char* argv[]) {
                 "首次变阵应切至盾墙防御阵");
         auto mod_phalanx = TacticalCombatSystem::evaluate_tactical_modifiers(f_target, f_kalam, f_reg, f_map, false, &f_state);
         require(mod_phalanx.tag_summary.find("盾墙减伤-20%") != std::string::npos,
-                "盾墙防御阵下破桥军受击应触发 -20% 减伤修正");
+                "盾墙防御阵下焚桥者受击应触发 -20% 减伤修正");
 
         require(SquadTacticsSystem::cycle_formation(f_reg, f_map, f_state, f_logs) == SquadFormation::RooftopOverwatch,
                 "二次变阵应切至高空散兵狙击阵");

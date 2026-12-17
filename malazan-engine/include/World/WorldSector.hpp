@@ -286,7 +286,7 @@ public:
         return nullptr;
     }
 
-    // 无缝跨区块切换：同步迁移玩家与随行小队成员（如快班）至目标区块和落点
+    // 无缝跨区块切换：同步迁移玩家与随行小队成员（如快本）至目标区块和落点
     bool try_transition(
         Entity player,
         Registry& reg,

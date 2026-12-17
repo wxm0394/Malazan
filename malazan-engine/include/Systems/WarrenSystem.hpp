@@ -212,7 +212,7 @@ public:
         return ok;
     }
 
-    // 复合沃伦编织施法（快班 Quick Ben 的招牌绝技）
+    // 复合沃伦编织施法（快本 Quick Ben 的招牌绝技）
     static bool cast_multi_warren_spell(
         Entity caster,
         Registry& reg,

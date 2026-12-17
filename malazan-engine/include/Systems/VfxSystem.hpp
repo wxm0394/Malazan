@@ -92,7 +92,7 @@ public:
         }
     }
 
-    // 破桥军三人合击专属粒子爆发
+    // 焚桥者三人合击专属粒子爆发
     static void spawn_combo_burst(
         WorldState& state,
         SectorId sector,

@@ -71,7 +71,7 @@ public:
             }
         }
 
-        // 2. 收集破桥军三人小队成员阵位与阵型连线
+        // 2. 收集焚桥者三人小队成员阵位与阵型连线
         std::vector<Entity> squad_members;
         for (SquadMemberSlot s : {SquadMemberSlot::Kalam, SquadMemberSlot::QuickBen, SquadMemberSlot::Fiddler}) {
             Entity m = SquadTacticsSystem::get_member(state, s);

@@ -106,13 +106,13 @@ public:
             }
         }
 
-        // 事件 2：首次踏入加德罗比丘陵墓冢 -> 激活《加德罗比丘陵·精力果共鸣》并动态生成精力果祭坛与伏兵
+        // 事件 2：首次踏入加德罗比丘陵墓冢 -> 激活《加德罗比丘陵·精魄共鸣》并动态生成精魄祭坛与伏兵
         if (sector == SectorId::GadrobiHillsBarrow && !state.quests.barrow_entered) {
             state.quests.barrow_entered = true;
             if (auto* q = find_quest(state, SideQuestId::BarrowFinnestEcho); q && q->status == QuestStatus::Locked) {
                 q->status = QuestStatus::Active;
                 out_logs.push_back("=================================================================");
-                out_logs.push_back("【跨区事件触发】加德罗比丘陵的古墓冢寒风呼啸，地底传来精力果 (Finnest) 的脉动！");
+                out_logs.push_back("【跨区事件触发】加德罗比丘陵的古墓冢寒风呼啸，地底传来精魄 (Finnest) 的脉动！");
                 out_logs.push_back("【支线接取】《" + q->title + "》: " + q->objective);
                 out_logs.push_back("=================================================================");
             }
@@ -120,7 +120,7 @@ public:
             if (!state.quests.barrow_ambush_spawned) {
                 state.quests.barrow_ambush_spawned = true;
 
-                // 动态生成精力果祭坛遗物实体
+                // 动态生成精魄祭坛遗物实体
                 Entity relic = reg.create_entity();
                 reg.emplace<PositionComponent>(relic, PositionComponent{
                     .coord = {10, 10},
@@ -374,7 +374,7 @@ public:
             }
         }
 
-        // 2. 支线二：《加德罗比丘陵·精力果共鸣》
+        // 2. 支线二：《加德罗比丘陵·精魄共鸣》
         if (auto* q2 = find_quest(state, SideQuestId::BarrowFinnestEcho); q2 && q2->status == QuestStatus::Active) {
             if (p_pos.sector == SectorId::GadrobiHillsBarrow && p_pos.coord.manhattan_dist({10, 10}) <= 2) {
                 q2->progress = q2->required;
@@ -400,7 +400,7 @@ public:
                 state.audio.emit_sfx(SfxEvent::QuestComplete);
                 out_logs.push_back("=================================================================");
                 out_logs.push_back("【支线完成】《" + q2->title + "》！");
-                out_logs.push_back("卡拉姆以奥塔拉尔碎屑扰乱了精力果地脉共鸣！雷斯特坚冰护甲被永久削弱 40 点！");
+                out_logs.push_back("卡拉姆以奥塔拉尔碎屑扰乱了精魄地脉共鸣！雷斯特坚冰护甲被永久削弱 40 点！");
                 out_logs.push_back("获得奖励：蓝火残渣 x2、高纯度硫磺晶体 x2。");
                 out_logs.push_back("=================================================================");
             }
@@ -438,7 +438,7 @@ public:
                     state.audio.emit_sfx(SfxEvent::QuestComplete);
                     out_logs.push_back("=================================================================");
                     out_logs.push_back("【支线完成】《" + q3->title + "》！");
-                    out_logs.push_back("提斯·安迪尔之主认可了破桥军的决意！TisteAndii 声望 +30，生命上限 +20，空间应力 -30！");
+                    out_logs.push_back("提斯·安迪尔之主认可了焚桥者的决意！TisteAndii 声望 +30，生命上限 +20，空间应力 -30！");
                     out_logs.push_back("=================================================================");
                 }
             }
@@ -495,7 +495,7 @@ public:
                 state.audio.emit_sfx(SfxEvent::QuestComplete);
                 out_logs.push_back("=================================================================");
                 out_logs.push_back("【支线完成】《" + q5->title + "》！");
-                out_logs.push_back("蓝湖岸线的暗影危局得以平息！生命上限 +20，提斯特·安迪声望 +25，空间应力 -20！");
+                out_logs.push_back("蓝湖岸线的暗影危局得以平息！生命上限 +20，提斯·安迪尔声望 +25，空间应力 -20！");
                 out_logs.push_back("=================================================================");
             }
         }

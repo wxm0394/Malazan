@@ -189,7 +189,7 @@ public:
             out_logs.push_back("漆黑的树根如巨蟒般死死绞住了贾格特暴君的身躯！");
             out_logs.push_back("雷斯特咆哮着被拖入阿扎斯之屋幽暗的虚空回廊！");
             out_logs.push_back("天空中漂浮城 (Moon's Spawn) 的巨影悄然掠过，黑剑归鞘。");
-            out_logs.push_back("达鲁基斯坦仲夏夜狂欢节的蓝火重新绽放。破桥军赢得了黎明！");
+            out_logs.push_back("达鲁基斯坦仲夏夜狂欢节的蓝火重新绽放。焚桥者赢得了黎明！");
             out_logs.push_back("*************************************************");
         }
     }

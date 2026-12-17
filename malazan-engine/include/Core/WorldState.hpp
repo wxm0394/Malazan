@@ -18,7 +18,7 @@ enum class StoryAct : uint8_t {
     Act1_Infiltration,     // 第一幕：暗影潜伏·凤凰客栈保卫战
     Act2_TyrantAwakening,  // 第二幕：太古严霜·贾格特暴君降临
     Act3_AzathConvergence, // 第三幕：万神汇聚·阿扎斯破土永恒封印
-    Victory                // 主线通关：达鲁基斯坦和平与破桥军的新纪元
+    Victory                // 主线通关：达鲁基斯坦和平与焚桥者的新纪元
 };
 
 struct StorylineState {
@@ -41,7 +41,7 @@ enum class QuestStatus : uint8_t {
 
 enum class SideQuestId : uint8_t {
     CatacombGasSabotage, // 古墓蓝火暗管排查（达鲁基斯坦古墓）
-    BarrowFinnestEcho,   // 加德罗比丘陵·精力果共鸣（削弱暴君雷斯特冰甲）
+    BarrowFinnestEcho,   // 加德罗比丘陵·精魄共鸣（削弱暴君雷斯特冰甲）
     MoonSpawnWhisper,    // 漂浮城暗影契约（凤凰客栈雷克支线）
     SimtalMasqueradePlot,// 西蒙迪化装舞会暗流（庄园巴鲁克/副官洛恩支线）
     LakeAzurConvergence  // 蓝湖暗影·猎犬与漂浮城（蓝湖帕兰/暗影猎犬支线）
@@ -82,8 +82,8 @@ struct SideQuestState {
             },
             {
                 .id = SideQuestId::BarrowFinnestEcho,
-                .title = "加德罗比丘陵·精力果共鸣",
-                .objective = "探索加德罗比丘陵墓冢祭坛 (10, 10) 干扰雷斯特精力果地脉共鸣",
+                .title = "加德罗比丘陵·精魄共鸣",
+                .objective = "探索加德罗比丘陵墓冢祭坛 (10, 10) 干扰雷斯特精魄地脉共鸣",
                 .target_sector = SectorId::GadrobiHillsBarrow,
                 .status = QuestStatus::Locked,
                 .progress = 0,
@@ -307,7 +307,7 @@ enum class SquadMemberSlot : uint8_t {
 enum class SquadComboId : uint8_t {
     ShadowVeilAssassination = 0,  // 卡拉姆 + 快本：暗影帷幕·双绝背刺
     WarrenGasDetonation = 1,      // 快本 + 费德勒：特拉斯引燃·莫兰斯连环爆
-    BridgeburnersConvergence = 2  // 卡拉姆 + 快本 + 费德勒：破桥军三人绝杀
+    BridgeburnersConvergence = 2  // 卡拉姆 + 快本 + 费德勒：焚桥者三人绝杀
 };
 
 enum class SquadFormation : uint8_t {
@@ -319,7 +319,7 @@ enum class SquadFormation : uint8_t {
 struct SquadTacticsState {
     std::vector<SapperMine> deployed_mines;
 
-    // Phase 11: 破桥军三人小队实时切换与合击协同状态
+    // Phase 11: 焚桥者三人小队实时切换与合击协同状态
     SquadMemberSlot active_slot{SquadMemberSlot::Kalam};
     Entity kalam_entity{NULL_ENTITY};
     Entity quick_ben_entity{NULL_ENTITY};
@@ -399,7 +399,7 @@ struct AudioState {
 // ============================================================================
 enum class NarrativePov : uint8_t {
     Kalam_Bridgeburners = 0, // 卡拉姆·梅哈尔：焚桥者潜行暗战视角
-    Paran_AdjunctTrail = 1,  // 加诺斯·帕兰：副官洛恩与精力果追踪视角
+    Paran_AdjunctTrail = 1,  // 加诺斯·帕兰：副官洛恩与精魄追踪视角
     Crokus_PhoenixInn = 2,   // 克罗库斯·幼手：凤凰客栈与奥彭硬币视角
     Rake_MoonsSpawn = 3      // 阿诺曼德·雷克：漂浮城与黑夜之子视角
 };
@@ -424,7 +424,7 @@ struct NarrativeState {
     EndingId unlocked_ending{EndingId::None};
 
     // 《月之花园》原著关键群像事件链标记
-    bool lorn_finnest_planted{false};  // 副官洛恩在加德罗比丘陵唤醒暴君并埋下精力果
+    bool lorn_finnest_planted{false};  // 副官洛恩在加德罗比丘陵唤醒暴君并埋下精魄
     bool rake_pact_sealed{false};      // 与雷克达成漂浮城暗夜守护默契
     bool kruppe_dream_council{false};  // 克鲁普大梦议会揭露神祇布局与副官阴谋
     bool vorcan_guild_truce{false};    // 与刺客公会沃尔坎达成屋顶停火与情报同盟
@@ -458,7 +458,7 @@ struct LootState {
 };
 
 // ============================================================================
-// 13. 达鲁吉斯坦多回合阵营遭遇战状态 (SkirmishState)
+// 13. 达鲁基斯坦多回合阵营遭遇战状态 (SkirmishState)
 // ============================================================================
 enum class SkirmishId : uint8_t {
     RooftopGuildAmbush = 0, // 凤凰屋顶：刺客公会伏击帝国爪牙
