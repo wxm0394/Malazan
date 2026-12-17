@@ -11,6 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check Malazan terminology consistency
+        run: |
+          if grep -rnE '破桥军|快班|达鲁吉斯坦|提兰·伊玛斯|马兰赞|提斯特·安迪|精力果|第九军团'             malazan-engine/include malazan-engine/src malazan-engine/tests malazan-engine/assets/data             | grep -v 'display_name\.find("快班")'; then
+            echo "ERROR: Found deprecated Malazan terminology (see README.md glossary)."
+            exit 1
+          fi
       - name: Configure CMake (Headless + CTest)
         run: |
           cmake -S malazan-engine -B build \

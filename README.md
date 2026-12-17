@@ -88,7 +88,7 @@ ctest --test-dir build-asan --output-on-failure
 | T'lan Imass | 泰兰·伊玛斯 | 上古不死种族与古冢武士 |
 | Tellann | 提兰 | 上古荒火沃伦（如“提兰太古火浪”，与种族“泰兰”区分） |
 | Tiste Andii | 提斯·安迪尔 | 阿诺曼德·雷克统领的黑夜之子（不用“提斯特·安迪”） |
-| Finnest | 精魄 | 贾格特暴君封存力量的橡果/容器（不用“精力果”） |
+| Finnest | 精魄 | 贾格特暴君封存力量的容器（不用“精力果”） |
 | Moon's Spawn | 漂浮城 | 悬浮于蓝湖之上的黑曜石要塞 |
 | Dragnipur | 德拉格尼普尔 | 阿诺曼德·雷克所持摄魂黑剑 |
 | Warren / Otataral / Azath | 沃伦 / 奥塔拉尔 / 阿扎斯 | 法门体系 / 反魔铁矿 / 吞噬失控神力的古屋 |
