@@ -121,7 +121,7 @@ public:
     static Item create_bridgeburner_blade() {
         return Item{
             .id = "bridgeburner_blade",
-            .name = "破桥军战壕军刀 (Bridgeburner Trench Blade)",
+            .name = "焚桥者战壕军刀 (Bridgeburner Trench Blade)",
             .description = "玛拉赞帝国第九军团标准配发合金宽刃刀，兼具肉搏劈砍与格挡能力，伴随第七纵队浴血数载。",
             .category = ItemCategory::Weapon,
             .rarity = ItemRarity::Common,
@@ -181,7 +181,7 @@ public:
         return Item{
             .id = "moranth_cusser",
             .name = "莫兰斯“卡瑟”重爆弹 (Moranth Cusser)",
-            .description = "破桥军最恐惧亦最依赖的毁灭之球。装药量足以将一整座石造多层要塞直接轰平为瓦砾废墟，震慑上古首领级神魔。",
+            .description = "焚桥者最恐惧亦最依赖的毁灭之球。装药量足以将一整座石造多层要塞直接轰平为瓦砾废墟，震慑上古首领级神魔。",
             .category = ItemCategory::Munition,
             .rarity = ItemRarity::MoranthCraft,
             .damage = 180,
@@ -219,7 +219,7 @@ public:
     static Item create_tlan_flint_sword() {
         return Item{
             .id = "tlan_flint_sword",
-            .name = "提兰·伊玛斯古燧石战刃 (T'lan Imass Flint Blade)",
+            .name = "泰兰·伊玛斯古燧石战刃 (T'lan Imass Flint Blade)",
             .description = "三十万年前太古骨骼仪式打磨的燧石大剑，天然散发提兰（Tellann）荒火的纯净不朽微芒，永不生锈与卷刃。",
             .category = ItemCategory::Weapon,
             .rarity = ItemRarity::ElderArtifact,
@@ -420,7 +420,7 @@ public:
     static Item create_moranth_directional_mine(int32_t count = 1) {
         return Item{
             .id = "moranth_directional_mine",
-            .name = "破桥军莫兰斯定向地雷 (Sapper Directional Mine)",
+            .name = "焚桥者莫兰斯定向地雷 (Sapper Directional Mine)",
             .description = "工兵费德勒与赫奇联合研制，布设在街面或屋顶，敌方踏入扇面立即引发毁灭性破片与冲击波。",
             .category = ItemCategory::Munition,
             .rarity = ItemRarity::MoranthCraft,

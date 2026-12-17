@@ -187,12 +187,12 @@ TEST_CASE("Orange #2: all 4 spells.json entries work with damage_type, target, a
         .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
     };
 
-    // 1) rashan_veil (index 2, Self): 快班获得潜行状态
+    // 1) rashan_veil (index 2, Self): 快本获得潜行状态
     REQUIRE(GameCommands::cast_spell_index(2, ctx));
     REQUIRE(reg.has<StealthComponent>(ent.quick_ben));
     CHECK(reg.get<StealthComponent>(ent.quick_ben).in_stealth);
 
-    // 2) denul_restoration (index 3, Ally): 治疗受伤队友卡拉姆（而非只治快班自己）
+    // 2) denul_restoration (index 3, Ally): 治疗受伤队友卡拉姆（而非只治快本自己）
     reg.get<ActorComponent>(ent.kalam).hp = 60;
     ctx.selected_target = ent.kalam;
     REQUIRE(GameCommands::cast_spell_index(3, ctx));
@@ -475,12 +475,12 @@ TEST_CASE("Edge cases: no-target hostile spell abort & legacy save stealth/MoonS
     q3->status = QuestStatus::Active;
     reg.get<StealthComponent>(ent.kalam).in_stealth = true;
     std::vector<std::string> sl_logs;
-    std::string legacy_path = "/tmp/test_legacy_edge_migration.json";
+    std::string legacy_path = "assets/saves/test_legacy_edge_migration.json";
     REQUIRE(SaveLoadSystem::save_game(legacy_path, reg, world.active_map(), state, ent.kalam, sl_logs, &world));
 
     // 手动剥离新字段以模拟旧版存档 JSON
     {
-        std::string resolved = legacy_path;
+        std::string resolved = resolve_writable_path(legacy_path);
         std::ifstream ifs(resolved);
         nlohmann::json j = nlohmann::json::parse(ifs);
         for (auto& ej : j["entities"]) {

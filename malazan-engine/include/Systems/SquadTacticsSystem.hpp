@@ -47,7 +47,7 @@ public:
         }
 
         if (!has_mine) {
-            out_logs.push_back("[工兵提示] 行囊中缺少【破桥军莫兰斯定向地雷】，可在工坊 [C] 组装！");
+            out_logs.push_back("[工兵提示] 行囊中缺少【焚桥者莫兰斯定向地雷】，可在工坊 [C] 组装！");
             return false;
         }
 
@@ -146,7 +146,7 @@ public:
         }
     }
 
-    // 3. 破桥军小队战术协同：快班远程火力掩护 (Quick Ben Covering Fire)
+    // 3. 焚桥者小队战术协同：快本远程火力掩护 (Quick Ben Covering Fire)
     static bool trigger_covering_fire(
         Entity kalam,
         Entity target,
@@ -164,8 +164,8 @@ public:
 
         ScreenEffects::add_trauma(state.screen_fx, 0.35f);
         out_logs.push_back("=================================================");
-        out_logs.push_back("【小队战术联动·快班火力压制!】");
-        out_logs.push_back("屋顶阴影中的快班默念咒文，特拉斯（Telas）炽焰飞弹凌空轰击 ["
+        out_logs.push_back("【小队战术联动·快本火力压制!】");
+        out_logs.push_back("屋顶阴影中的快本默念咒文，特拉斯（Telas）炽焰飞弹凌空轰击 ["
                            + target_act.name + "]！");
         out_logs.push_back("造成 45 点烈焰灼伤与护甲融毁！(目标 HP: " + std::to_string(target_act.hp) + ")");
         out_logs.push_back("=================================================");
@@ -209,14 +209,14 @@ public:
 
         ScreenEffects::add_trauma(state.screen_fx, 0.25f);
         out_logs.push_back("=================================================");
-        out_logs.push_back("【小队战术联动·快班火力压制!】");
-        out_logs.push_back("快班向目标区域 (" + std::to_string(target_coord.x) + ", "
+        out_logs.push_back("【小队战术联动·快本火力压制!】");
+        out_logs.push_back("快本向目标区域 (" + std::to_string(target_coord.x) + ", "
                            + std::to_string(target_coord.y) + ") 轰出一道特拉斯炽焰弹！");
         out_logs.push_back("=================================================");
         return true;
     }
 
-    // 4. 破桥军小队紧急救援：米纳斯（Meanas）幻象脱离
+    // 4. 焚桥者小队紧急救援：米纳斯（Meanas）幻象脱离
     static bool trigger_meanas_veil(
         Entity kalam,
         Registry& reg,
@@ -249,7 +249,7 @@ public:
 
         out_logs.push_back("=================================================");
         out_logs.push_back("【小队战术联动·米纳斯幻象帷幕!】");
-        out_logs.push_back("快班撕开幻术沃伦，在卡拉姆周身投下重重镜面虚影！");
+        out_logs.push_back("快本撕开幻术沃伦，在卡拉姆周身投下重重镜面虚影！");
         out_logs.push_back("迷惑敌方视线，卡拉姆生命恢复 40 点并进入战术隐蔽状态！");
         out_logs.push_back("=================================================");
         return true;
@@ -317,13 +317,13 @@ public:
     }
 
     // ========================================================================
-    // Phase 11: 破桥军三人小队切换与合击战术系统 (卡拉姆 / 快本 / 费德勒)
+    // Phase 11: 焚桥者三人小队切换与合击战术系统 (卡拉姆 / 快本 / 费德勒)
     // ========================================================================
     static std::string slot_to_name(SquadMemberSlot slot) {
         switch (slot) {
             case SquadMemberSlot::Kalam:    return "卡拉姆·梅哈尔 (潜行刺客)";
             case SquadMemberSlot::QuickBen: return "快本 (七沃伦高阶法师)";
-            case SquadMemberSlot::Fiddler:  return "费德勒 (破桥军工兵)";
+            case SquadMemberSlot::Fiddler:  return "费德勒 (焚桥者工兵)";
             default:                        return "未知成员";
         }
     }
@@ -351,7 +351,7 @@ public:
         return state.squad.kalam_entity;
     }
 
-    // 初始化并确保破桥军三人小队（卡拉姆 / 快本 / 费德勒）全部在场
+    // 初始化并确保焚桥者三人小队（卡拉姆 / 快本 / 费德勒）全部在场
     static Entity ensure_bridgeburners_squad(
         Registry& reg,
         WorldState& state,
@@ -394,7 +394,7 @@ public:
                     .coord = spawn_coord, .elevation = spawn_elev, .can_climb_roofs = true, .sector = spawn_sec
                 });
                 reg.emplace<ActorComponent>(fid, ActorComponent{
-                    .name = "破桥军工兵·费德勒 (Fiddler)", .faction = Faction::Bridgeburners,
+                    .name = "焚桥者工兵·费德勒 (Fiddler)", .faction = Faction::Bridgeburners,
                     .hp = 135, .max_hp = 135, .is_alive = true, .actor_id = "fiddler"
                 });
                 reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 1150});
@@ -413,7 +413,7 @@ public:
 
             state.squad.fiddler_entity = fid;
             if (out_logs) {
-                out_logs->push_back("【破桥军集结】工兵费德勒背负莫兰斯军械箱加入实时小队！(卡拉姆 / 快本 / 费德勒 三人协同就绪)");
+                out_logs->push_back("【焚桥者集结】工兵费德勒背负莫兰斯军械箱加入实时小队！(卡拉姆 / 快本 / 费德勒 三人协同就绪)");
             }
         }
 
@@ -471,7 +471,7 @@ public:
         state.squad.formation = static_cast<SquadFormation>((static_cast<uint8_t>(state.squad.formation) + 1) % 3);
         sync_squad_formation(reg, map, state, true);
         state.audio.emit_sfx(SfxEvent::UiClick);
-        out_logs.push_back("【战术阵型切换】破桥军变阵 -> " + formation_to_name(state.squad.formation));
+        out_logs.push_back("【战术阵型切换】焚桥者变阵 -> " + formation_to_name(state.squad.formation));
         return state.squad.formation;
     }
 
@@ -542,7 +542,7 @@ public:
         gain_combo_gauge(state, 10);
     }
 
-    // 执行破桥军实时合击战术（三人协同技）
+    // 执行焚桥者实时合击战术（三人协同技）
     static bool execute_squad_combo(
         SquadComboId combo,
         Entity target,
@@ -578,7 +578,7 @@ public:
             const auto& lpos = reg.get<PositionComponent>(leader);
             int32_t dist = lpos.coord.manhattan_dist(tpos.coord);
             if (lpos.sector != tpos.sector || dist > 6) {
-                out_logs.push_back("[射程不足] 破桥军小队合击最大接战距离为 6 格（当前目标距离 " +
+                out_logs.push_back("[射程不足] 焚桥者小队合击最大接战距离为 6 格（当前目标距离 " +
                                    std::to_string(dist) + " 格）！");
                 return false;
             }
@@ -615,7 +615,7 @@ public:
                                            "-" + std::to_string(dmg) + " 双绝背刺!", 225, 110, 255, 1.6f);
             state.audio.emit_sfx(SfxEvent::SwordSlash);
             out_logs.push_back("========================================================================");
-            out_logs.push_back("【破桥军合击·暗影帷幕双绝背刺】(卡拉姆 × 快本)");
+            out_logs.push_back("【焚桥者合击·暗影帷幕双绝背刺】(卡拉姆 × 快本)");
             out_logs.push_back("快本展开米纳斯幻影掩护并治愈卡拉姆 +20 HP，卡拉姆瞬步切入死角重创 [" +
                                tact.name + "]，造成 " + std::to_string(dmg) + " 点奥塔拉尔背刺伤害！");
             out_logs.push_back("========================================================================");
@@ -663,7 +663,7 @@ public:
                                            "-82 蓝火连环爆!", 40, 235, 255, 1.6f);
             state.audio.emit_sfx(SfxEvent::Explosion);
             out_logs.push_back("========================================================================");
-            out_logs.push_back("【破桥军合击·特拉斯引燃莫兰斯连环爆】(快本 × 费德勒)");
+            out_logs.push_back("【焚桥者合击·特拉斯引燃莫兰斯连环爆】(快本 × 费德勒)");
             out_logs.push_back("费德勒精准抛射莫兰斯燃烧弹，快本同步注入特拉斯烈焰沃伦！波及 " +
                                std::to_string(hit_count) + " 名敌军，各造成 82 点范围爆燃伤害！");
             out_logs.push_back("========================================================================");
@@ -673,7 +673,7 @@ public:
         // BridgeburnersConvergence: 三人全员合击终结技
         constexpr int32_t cost = 80;
         if (!is_ready(kalam) || !is_ready(qben) || !is_ready(fiddler)) {
-            out_logs.push_back("[合击失败] 【破桥军三人绝杀·汇聚终章】需要卡拉姆、快本、费德勒全员存活！");
+            out_logs.push_back("[合击失败] 【焚桥者三人绝杀·汇聚终章】需要卡拉姆、快本、费德勒全员存活！");
             return false;
         }
         if (state.squad.combo_gauge < cost) {
@@ -702,11 +702,11 @@ public:
         ScreenEffects::add_trauma(state.screen_fx, 0.9f);
         VfxSystem::spawn_combo_burst(state, tpos.sector, tpos.coord, tpos.elevation, SquadComboId::BridgeburnersConvergence);
         VfxSystem::spawn_floating_text(state, tpos.sector, tpos.coord, tpos.elevation,
-                                       "-" + std::to_string(total_burst) + " 破桥军三人绝杀!", 255, 215, 60, 1.8f);
+                                       "-" + std::to_string(total_burst) + " 焚桥者三人绝杀!", 255, 215, 60, 1.8f);
         state.audio.emit_sfx(SfxEvent::Explosion);
         state.audio.emit_sfx(SfxEvent::SwordSlash);
         out_logs.push_back("========================================================================");
-        out_logs.push_back("【破桥军三人绝杀·汇聚终章】「先入战阵，最后撤离！」(卡拉姆 × 快本 × 费德勒)");
+        out_logs.push_back("【焚桥者三人绝杀·汇聚终章】「先入战阵，最后撤离！」(卡拉姆 × 快本 × 费德勒)");
         out_logs.push_back("费德勒定向爆破掀翻掩体，快本双沃伦烈焰封锁退路，卡拉姆奥塔拉尔刃直贯要害！");
         out_logs.push_back("对 [" + tact.name + "] 造成 " + std::to_string(total_burst) + " 点毁灭合击伤害并溅射周边敌军！");
         out_logs.push_back("========================================================================");

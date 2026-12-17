@@ -60,9 +60,9 @@ enum class SectorId : uint8_t {
 // 派系划分
 enum class Faction : uint8_t {
     NeutralCivilians,    // 达鲁基斯坦平民
-    Bridgeburners,       // 玛拉赞第九军团·破桥军 (Whiskeyjack, Kalam, Quick Ben)
+    Bridgeburners,       // 玛拉赞第九军团·焚桥者 (Whiskeyjack, Kalam, Quick Ben)
     CityAssassinsGuild,  // 刺客公会 (Vorcan)
-    ImperialClaw,        // 帝国爪牙特工 (Pearl, Surly's network)
+    ImperialClaw,        // 帝国爪牙特工 (Topper, Laseen's network)
     TisteAndii,          // 漂浮城提斯·安迪尔族 (Anomander Rake 阵营)
     PhoenixInnCircle,    // 凤凰客栈同盟 (Kruppe, Crokus, Murillio)
     JaghutTyrantRaest,   // 沉睡与苏醒的贾格特暴君
@@ -81,7 +81,7 @@ enum class WarrenType : uint8_t {
     Driss,            // 大地与石之沃伦
     KuraldGalain,     // 上古纯暗（Elder Dark，提斯·安迪尔母界）
     OmtosePhellack,   // 上古坚冰（Elder Ice，贾格特界）
-    Tellann,          // 上古荒火（Elder Fire，提兰·伊玛斯界）
+    Tellann,          // 上古荒火（Elder Fire，泰兰·伊玛斯界）
     Chaos             // 混沌（未成形的纯破坏力）
 };
 

@@ -166,8 +166,8 @@ public:
         CraftingRecipe mine{
             .type = MoranthRecipeType::DirectionalMine,
             .recipe_id = "craft_mine",
-            .name = "破桥军莫兰斯定向地雷 (Directional Mine)",
-            .output_name = "破桥军莫兰斯定向地雷 (Directional Mine)",
+            .name = "焚桥者莫兰斯定向地雷 (Directional Mine)",
+            .output_name = "焚桥者莫兰斯定向地雷 (Directional Mine)",
             .description = "工兵预设伏击防线，任何敌对目标踩入扇形死域立即引爆。",
             .required_materials = {
                 {"moranth_chitin_casing", "莫兰斯几丁质外壳", 1},

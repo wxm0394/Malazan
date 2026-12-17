@@ -97,7 +97,7 @@ struct BlueFireNodeComponent {
     ElevationLevel elevation{ElevationLevel::Street}; // 所属高度层
 };
 
-// 莫兰斯炼金弹药组件（破桥军特权装备）
+// 莫兰斯炼金弹药组件（焚桥者特权装备）
 struct MoranthMunitionComponent {
     std::unordered_map<MoranthMunitionType, uint32_t> ammo{
         {MoranthMunitionType::Sharper, 0},

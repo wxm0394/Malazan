@@ -28,7 +28,7 @@ public:
         return nullptr;
     }
 
-    // 启动指定达鲁吉斯坦多回合阵营遭遇战（生成第 1 波交战双方）
+    // 启动指定达鲁基斯坦多回合阵营遭遇战（生成第 1 波交战双方）
     static bool trigger_skirmish(
         SkirmishId id,
         Registry& reg,
@@ -44,7 +44,7 @@ public:
         sk->turns_elapsed = 0;
 
         out_logs.push_back("========================================================================");
-        out_logs.push_back("  【达鲁吉斯坦多回合阵营遭遇战爆发】" + sk->title + " (第 1/" + std::to_string(sk->max_waves) + " 波)");
+        out_logs.push_back("  【达鲁基斯坦多回合阵营遭遇战爆发】" + sk->title + " (第 1/" + std::to_string(sk->max_waves) + " 波)");
         out_logs.push_back("========================================================================");
 
         spawn_wave(*sk, 1, reg, out_logs);
@@ -155,7 +155,7 @@ private:
 
     static std::string faction_label(Faction f) {
         switch (f) {
-            case Faction::CityAssassinsGuild: return "达鲁吉斯坦刺客公会";
+            case Faction::CityAssassinsGuild: return "达鲁基斯坦刺客公会";
             case Faction::ImperialClaw:       return "帝国爪牙";
             case Faction::PhoenixInnCircle:   return "凤凰客栈守卫圈";
             case Faction::ShadowThrone:       return "暗影王座";

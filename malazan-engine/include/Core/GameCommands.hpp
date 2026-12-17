@@ -49,7 +49,7 @@ enum class GameAction : uint8_t {
     ThrowCusser,        // [7] 投掷莫兰斯·卡瑟巨弹
     DragnipurExecution, // [8] 德拉格尼普尔黑剑斩杀
     CycleSquad,         // [Y] 切换小队主控
-    SquadCombo,         // [K] 破桥军小队合击
+    SquadCombo,         // [K] 焚桥者小队合击
     Overwatch,          // [H] 进入警戒伏击
     CycleFormation,     // [T] 切换三人阵型
     HighGroundSnipe,    // [L] 高空狙击

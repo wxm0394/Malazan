@@ -18,7 +18,7 @@
     },
     {
       "id": "quick_ben",
-      "name": "快班·阿达汉 (Quick Ben)",
+      "name": "快本·阿达汉 (Quick Ben)",
       "faction": "Bridgeburners",
       "hp": 120,
       "max_hp": 120,
@@ -137,7 +137,7 @@
     },
     {
       "id": "tlan_imass_warrior",
-      "name": "提兰·伊玛斯古冢武士 (T'lan Imass Warrior)",
+      "name": "泰兰·伊玛斯古冢武士 (T'lan Imass Warrior)",
       "faction": "TlanImass",
       "hp": 260,
       "max_hp": 260,
@@ -183,7 +183,7 @@
     },
     {
       "id": "fiddler",
-      "name": "破桥军工兵·费德勒 (Fiddler)",
+      "name": "焚桥者工兵·费德勒 (Fiddler)",
       "faction": "Bridgeburners",
       "hp": 135,
       "max_hp": 135,

@@ -365,7 +365,7 @@ public:
 
         // 原著五大关键事件链状态
         const auto& nv = state.narrative;
-        std::string flags1 = std::string("[事件链] 洛恩精力果: ") + (nv.lorn_finnest_planted ? "已触发" : "未触发")
+        std::string flags1 = std::string("[事件链] 洛恩精魄: ") + (nv.lorn_finnest_planted ? "已触发" : "未触发")
                            + " | 雷克立约: " + (nv.rake_pact_sealed ? "已立约" : "未立约")
                            + " | 克鲁普大梦: " + (nv.kruppe_dream_council ? "已揭露" : "未触发");
         std::string flags2 = std::string("        沃尔坎停火: ") + (nv.vorcan_guild_truce ? "已同盟" : "未同盟")
@@ -429,7 +429,7 @@ public:
 
         float gx = 250.0f;
         float gy = 240.0f;
-        FontRenderer::draw_text(renderer, "=== 破桥军阵亡 · 任务失败 (GAME OVER) ===", gx, gy, 1.6f, {255, 80, 80, 255});
+        FontRenderer::draw_text(renderer, "=== 焚桥者阵亡 · 任务失败 (GAME OVER) ===", gx, gy, 1.6f, {255, 80, 80, 255});
         gy += 46.0f;
         FontRenderer::draw_text(renderer, "卡拉姆在达鲁基斯坦的夜色中倒下，蓝火之城陷入未知的命运。", gx, gy, 1.2f, {235, 235, 240, 255});
         gy += 68.0f;

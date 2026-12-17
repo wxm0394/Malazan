@@ -3,7 +3,7 @@
     {
       "id": "shadowfire_tempest",
       "name": "暗影灼热风暴 (Shadowfire Tempest)",
-      "description": "快班自创复合术式，结合火之沃伦的破坏力与阴影沃伦的腐蚀，降低敌方视野。",
+      "description": "快本自创复合术式，结合火之沃伦的破坏力与阴影沃伦的腐蚀，降低敌方视野。",
       "target": "enemy",
       "cooldown": 4,
       "range": 6,
@@ -17,7 +17,7 @@
     {
       "id": "wave_of_tellann",
       "name": "提兰太古火浪 (Wave of Tellann)",
-      "description": "提兰·伊玛斯远古死火，可瞬间熔化金属与石材，引起阿扎斯强烈警觉。",
+      "description": "泰兰·伊玛斯远古死火，可瞬间熔化金属与石材，引起阿扎斯强烈警觉。",
       "target": "enemy",
       "cooldown": 7,
       "range": 5,

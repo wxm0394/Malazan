@@ -81,7 +81,7 @@ public:
         }
     }
 
-    // 投掷莫兰斯炸药（破桥军刺客/工兵招牌战术）
+    // 投掷莫兰斯炸药（焚桥者刺客/工兵招牌战术）
     static bool throw_moranth_munition(
         Entity thrower,
         MoranthMunitionType type,
@@ -133,7 +133,7 @@ public:
         }
 
         std::string bomb_name = is_cusser ? "【莫兰斯·卡瑟毁灭巨弹 (CUSSER)】" : "莫兰斯炼金炸药";
-        log_msg("\n>>> [破桥军战术] " + actor.name + " 投掷 " + bomb_name + " 直击坐标 (" 
+        log_msg("\n>>> [焚桥者战术] " + actor.name + " 投掷 " + bomb_name + " 直击坐标 (" 
                 + std::to_string(target_coord.x) + ", " + std::to_string(target_coord.y) + ")!");
 
         SectorId throw_sector = SectorId::PhoenixInnQuarter;

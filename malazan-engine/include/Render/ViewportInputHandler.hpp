@@ -186,7 +186,7 @@ public:
                     vp.show_crafting_modal = false;
                     vp.show_inventory = false;
                     vp.show_dragnipur_wagon = false;
-                    vp.add_log("[沃伦法术栏] 按 [1]-[4] 选择快班的沃伦术式，按 [ESC] 关闭。");
+                    vp.add_log("[沃伦法术栏] 按 [1]-[4] 选择快本的沃伦术式，按 [ESC] 关闭。");
                 }
                 break;
             }
@@ -238,7 +238,7 @@ public:
             case SDLK_I:
                 vp.show_inventory = !vp.show_inventory;
                 vp.add_log(vp.show_inventory
-                    ? "[装备行囊] 已打开破桥军行囊与装备插槽"
+                    ? "[装备行囊] 已打开焚桥者行囊与装备插槽"
                     : "[装备行囊] 已关闭装备界面");
                 break;
 
