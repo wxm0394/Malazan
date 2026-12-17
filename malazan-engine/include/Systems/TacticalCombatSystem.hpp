@@ -159,6 +159,20 @@ public:
                 }
             }
         }
+
+        // 隐匿持续回合递减（到点自动显形，避免永久隐身免疫 AI 反击）
+        for (auto [ent, stealth, act] : reg.view<StealthComponent, ActorComponent>()) {
+            (void)ent;
+            if (!act.is_alive || !stealth.in_stealth) continue;
+            if (stealth.stealth_turns > 0) {
+                stealth.stealth_turns--;
+                if (stealth.stealth_turns <= 0) {
+                    stealth.in_stealth = false;
+                    stealth.stealth_turns = 0;
+                    out_logs.push_back("【隐匿消散】" + act.name + " 的暗影伪装已到期，行踪暴露！");
+                }
+            }
+        }
     }
 
     // 3. 掩体判定（检测目标面向攻击者方向或紧邻的建筑外墙/墓穴岩壁）

@@ -20,6 +20,18 @@ namespace Malazan {
 
 class SideQuestSystem {
 public:
+    static int32_t count_slain_claws_and_demons(Registry& reg, const WorldState& state) {
+        int32_t count = static_cast<int32_t>(state.storyline.destroyed_claw_demon_corpses);
+        for (auto [ent, actor] : reg.view<ActorComponent>()) {
+            (void)ent;
+            if (!actor.is_alive &&
+                (actor.faction == Faction::ImperialClaw || actor.faction == Faction::ChaosVoidDemons)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     static SideQuestRecord* find_quest(WorldState& state, SideQuestId id) {
         for (auto& q : state.quests.quests) {
             if (q.id == id) return &q;
@@ -130,7 +142,8 @@ public:
                     .faction = Faction::ImperialClaw,
                     .hp = 95,
                     .max_hp = 95,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "hill_shadow_scout"
                 });
                 reg.emplace<PositionComponent>(scout, PositionComponent{
                     .coord = {10, 12},
@@ -179,7 +192,8 @@ public:
                     .faction = Faction::PhoenixInnCircle,
                     .hp = 180,
                     .max_hp = 180,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "baruk"
                 });
                 reg.emplace<PositionComponent>(baruk, PositionComponent{
                     .coord = {6, 10},
@@ -196,7 +210,8 @@ public:
                     .faction = Faction::ImperialClaw,
                     .hp = 220,
                     .max_hp = 220,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "adjunct_lorn"
                 });
                 reg.emplace<PositionComponent>(lorn, PositionComponent{
                     .coord = {14, 10},
@@ -243,7 +258,8 @@ public:
                     .faction = Faction::Bridgeburners,
                     .hp = 190,
                     .max_hp = 190,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "ganos_paran"
                 });
                 reg.emplace<PositionComponent>(paran, PositionComponent{
                     .coord = {8, 6},
@@ -260,7 +276,8 @@ public:
                     .faction = Faction::CityAssassinsGuild,
                     .hp = 160,
                     .max_hp = 160,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "rallick_nom"
                 });
                 reg.emplace<PositionComponent>(rallick, PositionComponent{
                     .coord = {5, 11},
@@ -277,7 +294,8 @@ public:
                     .faction = Faction::PhoenixInnCircle,
                     .hp = 150,
                     .max_hp = 150,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "apsalar"
                 });
                 reg.emplace<PositionComponent>(apsalar, PositionComponent{
                     .coord = {11, 7},
@@ -294,7 +312,8 @@ public:
                     .faction = Faction::ChaosVoidDemons,
                     .hp = 200,
                     .max_hp = 200,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "shadow_hound"
                 });
                 reg.emplace<PositionComponent>(hound, PositionComponent{
                     .coord = {14, 14},
@@ -387,7 +406,7 @@ public:
             }
         }
 
-        // 3. 支线三：《漂浮城暗影契约》（靠近雷克接取，击杀任意帝国爪牙或虚空恶魔完成）
+        // 3. 支线三：《漂浮城暗影契约》（靠近雷克接取，接取后新击杀至少 1 名帝国爪牙或虚空恶魔完成）
         if (auto* q3 = find_quest(state, SideQuestId::MoonSpawnWhisper); q3 && q3->status != QuestStatus::Completed) {
             if (q3->status == QuestStatus::Locked && p_pos.sector == SectorId::PhoenixInnQuarter) {
                 for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
@@ -395,6 +414,7 @@ public:
                     if (actor.faction == Faction::TisteAndii && pos.sector == p_pos.sector &&
                         pos.coord.manhattan_dist(p_pos.coord) <= 2) {
                         q3->status = QuestStatus::Active;
+                        q3->baseline_count = count_slain_claws_and_demons(reg, state);
                         out_logs.push_back("=================================================================");
                         out_logs.push_back("【跨区支线接取】阿诺曼德·雷克垂目望向暗巷：“清除渗透此城的爪牙或虚空渣滓。”");
                         out_logs.push_back("【支线】《" + q3->title + "》: " + q3->objective);
@@ -404,16 +424,8 @@ public:
                 }
             }
             if (q3->status == QuestStatus::Active) {
-                bool enemy_slain = false;
-                for (auto [ent, actor] : reg.view<ActorComponent>()) {
-                    (void)ent;
-                    if (!actor.is_alive &&
-                        (actor.faction == Faction::ImperialClaw || actor.faction == Faction::ChaosVoidDemons)) {
-                        enemy_slain = true;
-                        break;
-                    }
-                }
-                if (enemy_slain) {
+                int32_t slain_now = count_slain_claws_and_demons(reg, state);
+                if (slain_now > q3->baseline_count) {
                     q3->progress = q3->required;
                     q3->status = QuestStatus::Completed;
                     if (reg.has<FactionReputationComponent>(player)) {
@@ -437,7 +449,7 @@ public:
             bool lorn_defeated = false;
             for (auto [ent, actor] : reg.view<ActorComponent>()) {
                 (void)ent;
-                if (!actor.is_alive && actor.name.find("洛恩") != std::string::npos) {
+                if (!actor.is_alive && actor.actor_id == "adjunct_lorn") {
                     lorn_defeated = true;
                     break;
                 }
@@ -465,7 +477,7 @@ public:
             bool hound_slain = false;
             for (auto [ent, actor] : reg.view<ActorComponent>()) {
                 (void)ent;
-                if (!actor.is_alive && actor.name.find("暗影猎犬") != std::string::npos) {
+                if (!actor.is_alive && actor.actor_id == "shadow_hound") {
                     hound_slain = true;
                     break;
                 }

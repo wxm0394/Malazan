@@ -150,7 +150,8 @@ public:
                     .faction = Faction::ChaosVoidDemons,
                     .hp = 140,
                     .max_hp = 140,
-                    .is_alive = true
+                    .is_alive = true,
+                    .actor_id = "chaos_void_demon"
                 });
                 reg.emplace<TurnEnergyComponent>(demon, TurnEnergyComponent{
                     .energy = 0,

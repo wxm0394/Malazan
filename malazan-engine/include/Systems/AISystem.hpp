@@ -462,7 +462,9 @@ private:
             actor.hp = std::min(actor.max_hp, actor.hp + 15);
             ai_comp.skill_cooldown = 3;
             if (reg.has<StealthComponent>(ai_ent)) {
-                reg.get<StealthComponent>(ai_ent).in_stealth = true;
+                auto& ai_st = reg.get<StealthComponent>(ai_ent);
+                ai_st.in_stealth = true;
+                ai_st.stealth_turns = 3;
             }
             state.audio.emit_sfx(SfxEvent::WarrenCast);
             out_logs.push_back(">>> [AI 技能·暗影烟雾闪避] [" + actor.name + "] 掷出暗影烟雾弹，隐入阴影并包扎恢复 +15 HP！");

@@ -60,8 +60,10 @@ public:
         auto& st = state.storyline;
         if (st.current_act == StoryAct::Act1_Infiltration) {
             bool claw_alive = false;
-            for (auto [ent, actor] : reg.view<ActorComponent>()) {
-                if (actor.faction == Faction::ImperialClaw && actor.is_alive) {
+            for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
+                (void)ent;
+                if (pos.sector == SectorId::PhoenixInnQuarter &&
+                    actor.faction == Faction::ImperialClaw && actor.is_alive) {
                     claw_alive = true;
                     break;
                 }
@@ -205,7 +207,8 @@ private:
                 .faction = Faction::JaghutTyrantRaest,
                 .hp = 350,
                 .max_hp = 350,
-                .is_alive = true
+                .is_alive = true,
+                .actor_id = "raest_tyrant"
             });
             reg.emplace<PositionComponent>(boss, PositionComponent{
                 .coord = {11, 7},

@@ -411,6 +411,10 @@ public:
                     ctx.state.deck.active_card.moranth_blast_mult, &ctx.state);
                 for (const auto& l : b_logs) ctx.add_log(l);
                 if (thrown) {
+                    if (ctx.reg.has<StealthComponent>(ctrl) && ctx.reg.get<StealthComponent>(ctrl).in_stealth) {
+                        ctx.reg.get<StealthComponent>(ctrl).in_stealth = false;
+                        ctx.reg.get<StealthComponent>(ctrl).stealth_turns = 0;
+                    }
                     ctx.state.audio.emit_sfx(SfxEvent::Explosion);
                     std::vector<std::string> haz_logs;
                     ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground)
@@ -523,6 +527,10 @@ public:
                     ctx.state.deck.active_card.moranth_blast_mult, &ctx.state);
                 for (const auto& l : cusser_logs) ctx.add_log(l);
                 if (thrown) {
+                    if (ctx.reg.has<StealthComponent>(ctrl) && ctx.reg.get<StealthComponent>(ctrl).in_stealth) {
+                        ctx.reg.get<StealthComponent>(ctrl).in_stealth = false;
+                        ctx.reg.get<StealthComponent>(ctrl).stealth_turns = 0;
+                    }
                     ctx.state.audio.emit_sfx(SfxEvent::Explosion);
                     std::vector<std::string> haz_logs;
                     ElevationLevel blast_elev = (cur_elev == ElevationLevel::Underground)
@@ -596,6 +604,10 @@ public:
                 SquadTacticsSystem::ensure_bridgeburners_squad(ctx.reg, ctx.state, ctx.kalam, ctx.quick_ben, &sn_logs);
                 Entity target = find_hostile_target(ctx, cur_sec);
                 if (TacticalCombatSystem::execute_high_ground_snipe(ctrl, target, ctx.reg, map, ctx.state, sn_logs) > 0) {
+                    if (ctx.reg.has<StealthComponent>(ctrl) && ctx.reg.get<StealthComponent>(ctrl).in_stealth) {
+                        ctx.reg.get<StealthComponent>(ctrl).in_stealth = false;
+                        ctx.reg.get<StealthComponent>(ctrl).stealth_turns = 0;
+                    }
                     action_took_turn = true;
                 }
                 for (const auto& sl : sn_logs) ctx.add_log(sl);
@@ -672,6 +684,11 @@ public:
         std::vector<std::string> skirm_logs;
         SquadTacticsSystem::update_cross_faction_skirmishes(ctx.reg, active_m, skirm_logs);
         for (const auto& skl : skirm_logs) ctx.add_log(skl);
+
+        // 清理过期普通敌军尸体并回收 ECS 实体槽位
+        CombatSystem::cleanup_expired_corpses(
+            ctx.reg, ctx.state, static_cast<int32_t>(ctx.state.turn.global_tick_count), &ctx.selected_target
+        );
 
         // 玩家阵亡判定
         if (ctx.kalam != NULL_ENTITY && ctx.reg.has<ActorComponent>(ctx.kalam) &&

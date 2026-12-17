@@ -178,7 +178,9 @@ public:
                         .name = t["name"].get<std::string>(),
                         .faction = parse_faction(t.value("faction", "NeutralCivilians")),
                         .hp = t.value("hp", 100),
-                        .max_hp = t.value("max_hp", 100)
+                        .max_hp = t.value("max_hp", 100),
+                        .is_alive = true,
+                        .actor_id = template_id
                     });
 
                     // PositionComponent
@@ -209,7 +211,8 @@ public:
                     if (t.contains("stealth_power")) {
                         reg.emplace<StealthComponent>(ent, StealthComponent{
                             .in_stealth = true,
-                            .stealth_power = t["stealth_power"].get<float>()
+                            .stealth_power = t["stealth_power"].get<float>(),
+                            .stealth_turns = 3
                         });
                     }
 
