@@ -139,12 +139,14 @@ int main(int argc, char* argv[]) {
     (void)headless;
 #endif
 
-#ifndef _WIN32
     if (!std::getenv("MALAZAN_SAVE_DIR")) {
         auto tmp_saves = std::filesystem::temp_directory_path() / "malazan_headless_saves";
+#ifdef _WIN32
+        _putenv_s("MALAZAN_SAVE_DIR", tmp_saves.string().c_str());
+#else
         setenv("MALAZAN_SAVE_DIR", tmp_saves.string().c_str(), 0);
-    }
 #endif
+    }
 
     // 无头自动化回归测试（带严格断言）
     std::cout << "\n[无头测试模式] 开始回归测试 Phase 1-5 核心模块...\n";

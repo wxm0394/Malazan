@@ -31,8 +31,28 @@ namespace Malazan {
 
 using json = nlohmann::json;
 
+#ifndef MALAZAN_ENGINE_VERSION
+#define MALAZAN_ENGINE_VERSION "0.6.0"
+#endif
+
 class SaveLoadSystem {
 public:
+    static constexpr int32_t SAVE_FORMAT_VERSION = 2;
+
+    static std::string serialize_rng(const std::mt19937& rng) {
+        std::ostringstream oss;
+        oss << rng;
+        return oss.str();
+    }
+
+    static void deserialize_rng(std::mt19937& rng, const std::string& data) {
+        if (data.empty()) return;
+        std::istringstream iss(data);
+        std::mt19937 tmp;
+        if (iss >> tmp) {
+            rng = tmp;
+        }
+    }
     static std::string current_utc_timestamp() {
         auto now = std::chrono::system_clock::now();
         std::time_t t = std::chrono::system_clock::to_time_t(now);
@@ -83,7 +103,8 @@ public:
             }
 
             json root;
-            root["engine_version"] = "Malazan-0.6.0-FullEntity";
+            root["save_format_version"] = SAVE_FORMAT_VERSION;
+            root["engine_version"] = std::string("Malazan-") + MALAZAN_ENGINE_VERSION + "-FullEntity";
             root["save_timestamp"] = current_utc_timestamp();
 
             // 1. 世界全局状态 (WorldState)
@@ -490,6 +511,7 @@ public:
                 {"active_slot", static_cast<uint8_t>(state.squad.active_slot)},
                 {"combo_gauge", state.squad.combo_gauge},
                 {"combo_cooldown", state.squad.combo_cooldown},
+                {"covering_fire_cooldown", state.squad.covering_fire_cooldown},
                 {"total_combos_executed", state.squad.total_combos_executed},
                 {"follow_leader", state.squad.follow_leader},
                 {"formation", static_cast<uint8_t>(state.squad.formation)}
@@ -516,12 +538,59 @@ public:
                 {"total_sniper_shots", state.tactics.total_sniper_shots}
             };
 
-            std::ofstream out_file(resolved_save);
-            if (!out_file.is_open()) {
-                out_logs.push_back("[存档失败] 无法创建存档文件: " + filepath);
-                return false;
+            // Batch C2: 序列化法术冷却、已领取对话奖励与全部 RNG 状态
+            json scd_obj = json::object();
+            for (const auto& [sid, cd] : state.warren.spell_cooldowns) {
+                scd_obj[sid] = cd;
             }
-            out_file << root.dump(2);
+            root["warren_spell_cooldowns"] = scd_obj;
+
+            json claimed_arr = json::array();
+            for (const auto& key : state.narrative.claimed_dialogue_rewards) {
+                claimed_arr.push_back(key);
+            }
+            root["claimed_dialogue_rewards"] = claimed_arr;
+
+            root["rng_state"] = {
+                {"deck", serialize_rng(state.deck.rng)},
+                {"warren", serialize_rng(state.warren.rng)},
+                {"ai", serialize_rng(state.ai_rng)}
+            };
+
+            // 原子写入：先写入 .tmp 并校验落盘完整，再 rename 替换目标存档，杜绝半截坏档
+            std::filesystem::path tmp_path(resolved_save + ".tmp");
+            {
+                std::ofstream out_file(tmp_path, std::ios::out | std::ios::trunc | std::ios::binary);
+                if (!out_file.is_open()) {
+                    out_logs.push_back("[存档失败] 无法创建临时存档文件: " + tmp_path.string());
+                    return false;
+                }
+                const std::string payload = root.dump(2);
+                out_file.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+                out_file.flush();
+                if (!out_file.good()) {
+                    out_file.close();
+                    std::error_code ec;
+                    std::filesystem::remove(tmp_path, ec);
+                    out_logs.push_back("[存档失败] 写入临时存档时发生 I/O 错误: " + filepath);
+                    return false;
+                }
+            }
+            std::error_code ren_ec;
+            std::filesystem::rename(tmp_path, p, ren_ec);
+            if (ren_ec) {
+                // Windows 上若目标已存在时某些环境 rename 需先移除旧目标
+                std::error_code rm_ec;
+                std::filesystem::remove(p, rm_ec);
+                ren_ec.clear();
+                std::filesystem::rename(tmp_path, p, ren_ec);
+                if (ren_ec) {
+                    std::error_code cl_ec;
+                    std::filesystem::remove(tmp_path, cl_ec);
+                    out_logs.push_back("[存档失败] 原子替换存档文件失败: " + ren_ec.message());
+                    return false;
+                }
+            }
             out_logs.push_back("=================================================================");
             out_logs.push_back("【全实体世界存档成功】进度已安全写入: " + filepath);
             out_logs.push_back("已序列化实体数: " + std::to_string(reg.entity_count())
@@ -555,7 +624,33 @@ public:
             }
 
             json root = json::parse(in_file);
+            if (!root.is_object()) {
+                out_logs.push_back("[读档失败] 存档根结构无效（非 JSON 对象）。");
+                return false;
+            }
+            if (root.contains("save_format_version")) {
+                if (!root["save_format_version"].is_number_integer()) {
+                    out_logs.push_back("[读档失败] 存档版本号字段格式损坏。");
+                    return false;
+                }
+                int32_t fmt_ver = root["save_format_version"].get<int32_t>();
+                if (fmt_ver < 1 || fmt_ver > SAVE_FORMAT_VERSION) {
+                    out_logs.push_back("[读档失败] 不支持的存档格式版本 v" + std::to_string(fmt_ver) +
+                                       "（当前引擎支持 v1~v" + std::to_string(SAVE_FORMAT_VERSION) + "）。");
+                    return false;
+                }
+            }
+            if (root.contains("entities") && !root["entities"].is_array()) {
+                out_logs.push_back("[读档失败] 存档 entities 字段格式损坏。");
+                return false;
+            }
 
+            // 事务性读档：先备份当前实时状态，若反序列化中途抛异常则无损回滚，不破坏正在进行的游戏
+            Registry backup_reg = std::move(reg);
+            WorldState backup_state = state;
+            Entity backup_player = player;
+            SectorId backup_sector = world ? world->active_sector_id() : SectorId::PhoenixInnQuarter;
+            try {
             // 1. 先撤回上一局遗留的阿扎斯封印墙体，避免读入封印前存档时旧墙残留
             if (!state.storyline.azath_sealed_tiles.empty()) {
                 DarujhistanMap& prev_az_map = (world && world->has_sector(SectorId::PhoenixInnQuarter))
@@ -1051,6 +1146,7 @@ public:
                 state.squad.active_slot = static_cast<SquadMemberSlot>(sqj.value("active_slot", static_cast<uint8_t>(SquadMemberSlot::Kalam)));
                 state.squad.combo_gauge = sqj.value("combo_gauge", 60);
                 state.squad.combo_cooldown = sqj.value("combo_cooldown", 0);
+                state.squad.covering_fire_cooldown = sqj.value("covering_fire_cooldown", 0);
                 state.squad.total_combos_executed = sqj.value("total_combos_executed", static_cast<uint32_t>(0));
                 state.squad.follow_leader = sqj.value("follow_leader", true);
                 state.squad.formation = static_cast<SquadFormation>(sqj.value("formation", static_cast<uint8_t>(SquadFormation::WedgeAssault)));
@@ -1096,6 +1192,26 @@ public:
                 }
             }
 
+            if (root.contains("warren_spell_cooldowns") && root["warren_spell_cooldowns"].is_object()) {
+                state.warren.spell_cooldowns.clear();
+                for (auto it = root["warren_spell_cooldowns"].begin(); it != root["warren_spell_cooldowns"].end(); ++it) {
+                    int32_t cd = it.value().get<int32_t>();
+                    if (cd > 0) state.warren.spell_cooldowns[it.key()] = cd;
+                }
+            }
+            if (root.contains("claimed_dialogue_rewards") && root["claimed_dialogue_rewards"].is_array()) {
+                state.narrative.claimed_dialogue_rewards.clear();
+                for (const auto& k : root["claimed_dialogue_rewards"]) {
+                    if (k.is_string()) state.narrative.claimed_dialogue_rewards.insert(k.get<std::string>());
+                }
+            }
+            if (root.contains("rng_state") && root["rng_state"].is_object()) {
+                const auto& rj = root["rng_state"];
+                if (rj.contains("deck") && rj["deck"].is_string()) deserialize_rng(state.deck.rng, rj["deck"].get<std::string>());
+                if (rj.contains("warren") && rj["warren"].is_string()) deserialize_rng(state.warren.rng, rj["warren"].get<std::string>());
+                if (rj.contains("ai") && rj["ai"].is_string()) deserialize_rng(state.ai_rng, rj["ai"].get<std::string>());
+            }
+
             int32_t player_hp = (player != NULL_ENTITY && reg.has<ActorComponent>(player))
                 ? reg.get<ActorComponent>(player).hp : 0;
             out_logs.push_back("=================================================================");
@@ -1106,6 +1222,13 @@ public:
                                + " | Tick " + std::to_string(state.turn.global_tick_count));
             out_logs.push_back("=================================================================");
             return true;
+            } catch (...) {
+                reg = std::move(backup_reg);
+                state = std::move(backup_state);
+                player = backup_player;
+                if (world) world->set_active_sector(backup_sector);
+                throw;
+            }
         } catch (const std::exception& e) {
             out_logs.push_back(std::string("[读档异常] ") + e.what());
             return false;

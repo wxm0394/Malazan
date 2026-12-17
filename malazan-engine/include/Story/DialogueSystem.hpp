@@ -193,13 +193,27 @@ public:
         auto& npc_actor = reg.get<ActorComponent>(npc);
         auto& player_actor = reg.get<ActorComponent>(player);
 
+        // 防止重复对话无限刷取回血/加速/道具/声望奖励
+        const std::string reward_key = npc_actor.name + "#" + std::to_string(choice_idx);
+        if (state.narrative.claimed_dialogue_rewards.contains(reward_key)) {
+            out_logs.push_back("[对话] 你已从 [" + npc_actor.name + "] 处获得过该项协助，无法重复领取。");
+            return;
+        }
+        state.narrative.claimed_dialogue_rewards.insert(reward_key);
+
+        // 声望归属整支破桥军小队（固定记入卡拉姆的声望组件），避免切换主控至快本/费德勒后声望丢失
+        Entity rep_holder = (state.squad.kalam_entity != NULL_ENTITY &&
+                             reg.has<FactionReputationComponent>(state.squad.kalam_entity))
+            ? state.squad.kalam_entity
+            : player;
+
         if (npc_actor.name.find("Kruppe") != std::string::npos || npc_actor.name.find("克鲁普") != std::string::npos) {
             if (choice_idx == 0) {
                 player_actor.hp = std::min(player_actor.max_hp, player_actor.hp + 30);
                 state.warren.azath_house_alertness = std::max(0.0f, state.warren.azath_house_alertness - 15.0f);
                 state.narrative.kruppe_dream_council = true;
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 15);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::PhoenixInnCircle, 15);
                 }
                 out_logs.push_back(">>> 【大梦哲人恩赐】克鲁普塞给你一块热气腾腾的蜂蜜糕点！阿扎斯警觉度 -15%，HP +30。");
                 NarrativeSystem::record_event(
@@ -225,8 +239,8 @@ public:
                 if (reg.has<PositionComponent>(player)) {
                     reg.get<PositionComponent>(player).rooftop_jump_range += 1;
                 }
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 10);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::PhoenixInnCircle, 10);
                 }
                 out_logs.push_back(">>> 【飞贼捷径指引】克罗库斯传授了斜瓦抓取绝窍，卡拉姆屋顶飞跃距离 +1 格！");
             } else if (choice_idx == 1) {
@@ -239,16 +253,16 @@ public:
                     out_logs
                 );
             } else if (choice_idx == 2) {
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 15);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::PhoenixInnCircle, 15);
                 }
                 out_logs.push_back(">>> 【凤凰客栈声望 +15】克罗库斯郑重点头，表示会照看好阿普萨拉与客栈众人。");
             }
         } else if (npc_actor.name.find("Rake") != std::string::npos || npc_actor.name.find("雷克") != std::string::npos) {
             if (choice_idx == 0) {
                 state.narrative.rake_pact_sealed = true;
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::TisteAndii, 20);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::TisteAndii, 20);
                 }
                 if (auto* q = SideQuestSystem::find_quest(state, SideQuestId::MoonSpawnWhisper); q && q->status == QuestStatus::Locked) {
                     q->status = QuestStatus::Active;
@@ -271,8 +285,8 @@ public:
         } else if (npc_actor.name.find("Vorcan") != std::string::npos || npc_actor.name.find("沃尔坎") != std::string::npos) {
             if (choice_idx == 0) {
                 state.narrative.vorcan_guild_truce = true;
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::CityAssassinsGuild, 25);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::CityAssassinsGuild, 25);
                 }
                 if (reg.has<InventoryComponent>(player)) {
                     reg.get<InventoryComponent>(player).add_item(ItemFactory::create_moranth_cusser());
@@ -285,8 +299,8 @@ public:
                 );
             } else if (choice_idx == 1) {
                 state.narrative.vorcan_guild_truce = true;
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::CityAssassinsGuild, 20);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::CityAssassinsGuild, 20);
                 }
                 if (reg.has<StealthComponent>(player)) {
                     reg.get<StealthComponent>(player).in_stealth = true;
@@ -341,8 +355,8 @@ public:
                     out_logs
                 );
             } else if (choice_idx == 1) {
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::CityAssassinsGuild, 10);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::CityAssassinsGuild, 10);
                 }
                 out_logs.push_back(">>> 【公会暗流】拉利克冷笑一声，透露沃尔坎已在西蒙迪庄园设下致命伏笔。");
             }
@@ -361,8 +375,8 @@ public:
                     out_logs
                 );
             } else if (choice_idx == 1) {
-                if (reg.has<FactionReputationComponent>(player)) {
-                    reg.get<FactionReputationComponent>(player).modify(Faction::PhoenixInnCircle, 15);
+                if (reg.has<FactionReputationComponent>(rep_holder)) {
+                    reg.get<FactionReputationComponent>(rep_holder).modify(Faction::PhoenixInnCircle, 15);
                 }
                 out_logs.push_back(">>> 【凤凰客栈声望 +15】阿普萨拉轻声致谢，湖面晚风拂过她不再冰冷的双眸。");
             }

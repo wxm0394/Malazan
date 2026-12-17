@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Malazan {
@@ -231,6 +233,17 @@ struct TurnState {
 struct WarrenState {
     float azath_house_alertness{0.0f};
     std::mt19937 rng{42};
+    std::unordered_map<std::string, int32_t> spell_cooldowns;
+
+    void tick_cooldowns() {
+        for (auto it = spell_cooldowns.begin(); it != spell_cooldowns.end(); ) {
+            if (--(it->second) <= 0) {
+                it = spell_cooldowns.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
 };
 
 // ============================================================================
@@ -305,6 +318,7 @@ struct SquadTacticsState {
     Entity fiddler_entity{NULL_ENTITY};
     int32_t combo_gauge{60};
     int32_t combo_cooldown{0};
+    int32_t covering_fire_cooldown{0};
     uint32_t total_combos_executed{0};
     bool follow_leader{true};
     SquadFormation formation{SquadFormation::WedgeAssault};
@@ -412,6 +426,7 @@ struct NarrativeState {
     bool epilogue_modal_pending{false};
 
     std::vector<ChronicleEntry> chronicle;
+    std::unordered_set<std::string> claimed_dialogue_rewards;
 };
 
 
