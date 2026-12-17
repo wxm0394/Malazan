@@ -14,6 +14,7 @@
 #include "World/WorldSector.hpp"
 #include "Core/GameBootstrap.hpp"
 #include "Core/GameCommands.hpp"
+#include "Systems/TacticalOverlaySystem.hpp"
 
 using namespace Malazan;
 
@@ -558,4 +559,49 @@ TEST_CASE("Tiled 1.10 .tmj maps load for all 5 sectors and SpriteAtlas BMP/manif
         uint16_t bpp = static_cast<uint16_t>(static_cast<uint8_t>(hdr[28]) | (static_cast<uint8_t>(hdr[29]) << 8));
         CHECK(bpp == 32);
     }
+}
+
+TEST_CASE("Enemy visible sight cone (LOS-clipped) and patrol/suspicious intent preview") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    const auto& map = world.active_map();
+
+    // 将帝国爪牙放到 (10, 8) 街面，配置朝北巡逻路径 (10, 4) -> (10, 12)
+    auto& cpos = reg.get<PositionComponent>(ent.claw_agent);
+    cpos.coord = {10, 8};
+    cpos.elevation = ElevationLevel::Street;
+    cpos.sector = SectorId::PhoenixInnQuarter;
+    auto& cai = reg.get<AIComponent>(ent.claw_agent);
+    cai.state = AIBehaviorState::Patrol;
+    cai.sight_range = 6;
+    cai.patrol_waypoints = {{10, 4}, {10, 12}};
+    cai.current_waypoint_idx = 0;
+
+    auto snap_patrol = TacticalOverlaySystem::build_overlay_snapshot(
+        reg, map, state, NULL_ENTITY, SectorId::PhoenixInnQuarter);
+
+    // 仅包含敌对 AI（凤凰客栈克鲁普/克罗库斯/平民卫兵等友方或中立不生成敌对扇区）
+    REQUIRE(snap_patrol.enemy_vision_intents.size() == 1);
+    const auto& ov_p = snap_patrol.enemy_vision_intents[0];
+    CHECK(ov_p.enemy == ent.claw_agent);
+    CHECK(ov_p.intent_tag == "巡逻");
+    CHECK(ov_p.has_intent_goal);
+    CHECK(ov_p.intent_path.size() >= 2);
+    CHECK(!ov_p.vision_tiles.empty());
+
+    // 校验视野扇区不包含建筑墙体格（如 (4,4) 或 (9,5) 若为 BuildingWall）
+    for (const Vec2i& vt : ov_p.vision_tiles) {
+        CHECK(map.get_cell(vt, ElevationLevel::Street).terrain != TileTerrain::BuildingWall);
+    }
+
+    // 切换至 Suspicious 状态：视野扇区宽度扩大，覆盖瓦片数 >= Patrol
+    cai.state = AIBehaviorState::Suspicious;
+    cai.target_interest_pos = {10, 5};
+    auto snap_susp = TacticalOverlaySystem::build_overlay_snapshot(
+        reg, map, state, NULL_ENTITY, SectorId::PhoenixInnQuarter);
+    REQUIRE(snap_susp.enemy_vision_intents.size() == 1);
+    CHECK(snap_susp.enemy_vision_intents[0].intent_tag == "调查");
+    CHECK(snap_susp.enemy_vision_intents[0].vision_tiles.size() >= ov_p.vision_tiles.size());
 }

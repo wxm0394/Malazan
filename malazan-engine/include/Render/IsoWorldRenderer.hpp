@@ -197,6 +197,9 @@ public:
             }
         }
 
+        // B2. 敌人可见视野扇区地面覆盖层（置于建筑与角色之前，保持 2.5D 立体遮挡）
+        TacticalOverlayRenderer::render_enemy_vision_cones(renderer, vp, reg, map, state, origin_x, origin_y, pulse);
+
         // C. 深度排序绘制：3D 建筑、路灯、地雷、沃伦裂隙、2.5D 角色立绘
         for (int32_t y = 0; y < h; ++y) {
             for (int32_t x = 0; x < w; ++x) {

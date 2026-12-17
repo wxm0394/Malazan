@@ -349,6 +349,14 @@ public:
                 }
                 break;
 
+            case SDLK_F4:
+                vp.show_enemy_intel = !vp.show_enemy_intel;
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                vp.add_log(vp.show_enemy_intel
+                    ? "[战术情报] 已开启敌人视野扇区与巡逻/追击意图预览 ([F4] 切换)"
+                    : "[战术情报] 已隐藏敌人视野扇区与巡逻意图预览 ([F4] 切换)");
+                break;
+
             default:
                 break;
         }

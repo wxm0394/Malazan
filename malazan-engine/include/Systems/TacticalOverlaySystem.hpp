@@ -3,6 +3,11 @@
 #include "Core/Types.hpp"
 #include "Core/WorldState.hpp"
 #include "Components/Components.hpp"
+#include "Components/AIComponent.hpp"
+#include "Systems/FactionSystem.hpp"
+#include "Systems/PathfindingSystem.hpp"
+#include <algorithm>
+#include <cmath>
 #include "World/DarujhistanMap.hpp"
 #include "Systems/SquadTacticsSystem.hpp"
 #include "Systems/TacticalCombatSystem.hpp"
@@ -39,6 +44,20 @@ struct OverwatchZoneOverlay {
     int32_t range{4};
 };
 
+struct EnemyVisionIntentOverlay {
+    Entity enemy{NULL_ENTITY};
+    Vec2i origin{0, 0};
+    ElevationLevel elev{ElevationLevel::Street};
+    AIBehaviorState ai_state{AIBehaviorState::Patrol};
+    float facing_angle{0.0f};
+    int32_t sight_range{6};
+    std::vector<Vec2i> vision_tiles;
+    std::vector<PathNode> intent_path;
+    Vec2i intent_goal{0, 0};
+    bool has_intent_goal{false};
+    std::string intent_tag;
+};
+
 struct TacticalOverlaySnapshot {
     std::vector<Vec2i> rubble_tiles;
     SniperSightlineOverlay sniper_line;
@@ -47,6 +66,7 @@ struct TacticalOverlaySnapshot {
     std::vector<ElevationLevel> formation_anchor_elevs;
     std::vector<FormationLinkOverlay> formation_links;
     std::vector<OverwatchZoneOverlay> overwatch_zones;
+    std::vector<EnemyVisionIntentOverlay> enemy_vision_intents;
 };
 
 class TacticalOverlaySystem {
@@ -152,6 +172,118 @@ public:
                 .elev = wpos.elevation,
                 .range = ow.range
             });
+        }
+
+        // 5. 收集当前区块敌对 AI 的可见视野扇区（受建筑/墙体 LOS 遮挡）与巡逻/追击意图路径
+        constexpr float kPi = 3.14159265f;
+        auto wrap_angle = [](float a) -> float {
+            while (a > kPi) a -= 2.0f * kPi;
+            while (a < -kPi) a += 2.0f * kPi;
+            return a;
+        };
+
+        for (auto [ent, ai, actor, pos] : reg.view<AIComponent, ActorComponent, PositionComponent>()) {
+            if (!actor.is_alive || pos.sector != active_sector) continue;
+            if (!FactionSystem::are_factions_hostile(Faction::Bridgeburners, actor.faction)) continue;
+
+            EnemyVisionIntentOverlay ov;
+            ov.enemy = ent;
+            ov.origin = pos.coord;
+            ov.elev = pos.elevation;
+            ov.ai_state = ai.state;
+            ov.sight_range = std::clamp(ai.sight_range, 2, 8);
+
+            // 5A. 推导下一阶段移动目标与 A* 意图路径
+            ElevationLevel goal_elev = pos.elevation;
+            if (ai.state == AIBehaviorState::Patrol) {
+                ov.intent_tag = "巡逻";
+                if (!ai.patrol_waypoints.empty()) {
+                    size_t wp_idx = ai.current_waypoint_idx % ai.patrol_waypoints.size();
+                    Vec2i wp = ai.patrol_waypoints[wp_idx];
+                    if (wp == pos.coord && ai.patrol_waypoints.size() > 1) {
+                        wp = ai.patrol_waypoints[(wp_idx + 1) % ai.patrol_waypoints.size()];
+                    }
+                    ov.intent_goal = wp;
+                    ov.has_intent_goal = (wp != pos.coord);
+                }
+            } else if (ai.state == AIBehaviorState::Suspicious) {
+                ov.intent_tag = "调查";
+                ov.intent_goal = ai.target_interest_pos;
+                ov.has_intent_goal = (ov.intent_goal != pos.coord && map.in_bounds(ov.intent_goal));
+            } else if (ai.state == AIBehaviorState::Combat) {
+                ov.intent_tag = "追击";
+                if (leader != NULL_ENTITY && reg.has<PositionComponent>(leader) &&
+                    reg.get<PositionComponent>(leader).sector == active_sector) {
+                    ov.intent_goal = reg.get<PositionComponent>(leader).coord;
+                    goal_elev = reg.get<PositionComponent>(leader).elevation;
+                    ov.has_intent_goal = (ov.intent_goal != pos.coord);
+                } else if (map.in_bounds(ai.target_interest_pos) && ai.target_interest_pos != pos.coord) {
+                    ov.intent_goal = ai.target_interest_pos;
+                    ov.has_intent_goal = true;
+                }
+            } else {
+                ov.intent_tag = "撤退";
+                ov.intent_goal = ai.target_interest_pos;
+                ov.has_intent_goal = (ov.intent_goal != pos.coord && map.in_bounds(ov.intent_goal));
+            }
+
+            if (ov.has_intent_goal) {
+                auto path = PathfindingSystem::find_path(
+                    PathNode{pos.coord, pos.elevation},
+                    PathNode{ov.intent_goal, goal_elev},
+                    map, pos.can_climb_roofs
+                );
+                if (path.size() > 7) path.resize(7);
+                ov.intent_path = std::move(path);
+            }
+
+            // 5B. 推导朝向角（优先沿 A* 第一步方向，其次目标点，默认面向主控或正东）
+            if (ov.intent_path.size() >= 2) {
+                float dx = static_cast<float>(ov.intent_path[1].pos.x - pos.coord.x);
+                float dy = static_cast<float>(ov.intent_path[1].pos.y - pos.coord.y);
+                ov.facing_angle = std::atan2(dy, dx);
+            } else if (ov.has_intent_goal) {
+                float dx = static_cast<float>(ov.intent_goal.x - pos.coord.x);
+                float dy = static_cast<float>(ov.intent_goal.y - pos.coord.y);
+                ov.facing_angle = std::atan2(dy, dx);
+            } else if (leader != NULL_ENTITY && reg.has<PositionComponent>(leader) &&
+                       reg.get<PositionComponent>(leader).sector == active_sector) {
+                const auto& lp = reg.get<PositionComponent>(leader).coord;
+                ov.facing_angle = std::atan2(static_cast<float>(lp.y - pos.coord.y),
+                                             static_cast<float>(lp.x - pos.coord.x));
+            }
+
+            // 5C. 计算受建筑/墙体视线遮挡的可见视野扇区瓦片
+            // Patrol: ±48° 扇区 | Suspicious: ±70° 警戒扇区 | Combat: 全向 360° 感知
+            float half_cone = 0.84f;
+            if (ai.state == AIBehaviorState::Suspicious) half_cone = 1.22f;
+            else if (ai.state == AIBehaviorState::Combat) half_cone = kPi + 0.05f;
+
+            int32_t r = ov.sight_range;
+            float max_euclid = static_cast<float>(r) + 0.35f;
+            for (int32_t dy = -r; dy <= r; ++dy) {
+                for (int32_t dx = -r; dx <= r; ++dx) {
+                    if (dx == 0 && dy == 0) continue;
+                    Vec2i cand{pos.coord.x + dx, pos.coord.y + dy};
+                    if (!map.in_bounds(cand)) continue;
+                    float dist = std::hypot(static_cast<float>(dx), static_cast<float>(dy));
+                    if (dist > max_euclid) continue;
+
+                    float ang = std::atan2(static_cast<float>(dy), static_cast<float>(dx));
+                    if (std::fabs(wrap_angle(ang - ov.facing_angle)) > half_cone) continue;
+
+                    const Cell& c = map.get_cell(cand, pos.elevation);
+                    if (c.terrain == TileTerrain::BuildingWall || c.terrain == TileTerrain::CatacombWall) continue;
+
+                    LosResult los = TacticalCombatSystem::check_line_of_sight(
+                        pos.coord, pos.elevation, cand, pos.elevation, map);
+                    if (los.clear) {
+                        ov.vision_tiles.push_back(cand);
+                    }
+                }
+            }
+
+            snap.enemy_vision_intents.push_back(std::move(ov));
         }
 
         return snap;
