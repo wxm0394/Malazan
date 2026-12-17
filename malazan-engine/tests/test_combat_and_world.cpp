@@ -124,8 +124,8 @@ TEST_CASE("Batch C1: spells.json range/cooldown and range limits on [1]/[2]/[7]/
     // 拉近到 4 格内后施放 shadowfire_tempest：生效并进入 spells.json 配置的 4 回合冷却
     reg.get<PositionComponent>(ent.claw_agent).coord = {4, 2};
     REQUIRE(GameCommands::execute(GameAction::CastWarren, ctx));
-    // execute 会调用 advance_turn 衰减 1 回合，因此剩余冷却为 3
-    CHECK(state.warren.spell_cooldowns["shadowfire_tempest"] == 3);
+    // 施法当回合不立即衰减，冷却保持 spells.json 配置的完整 4 回合
+    CHECK(state.warren.spell_cooldowns["shadowfire_tempest"] == 4);
     CHECK_FALSE(GameCommands::execute(GameAction::CastWarren, ctx)); // 冷却期间禁止连放
 }
 
@@ -262,4 +262,80 @@ TEST_CASE("Orange #3: melee, plunge, gas, and sapper mines all respect Raest fro
     size_t loot_before = state.loot.ground_drops.size();
     CombatSystem::apply_damage(ent.kalam, ent.kruppe, 9999, DamageType::PhysicalSlash, reg, &state, &logs, false);
     CHECK(state.loot.ground_drops.size() == loot_before);
+}
+
+TEST_CASE("Red + Orange fixes: plunging ambush single rep, guild loot, squad rashan_veil, tellann no friendly fire, dead caster blocked") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    std::vector<std::string> logs;
+
+    // 1. 🔴 俯冲刺杀击杀帝国爪牙：刺客公会 +25 / 凤凰客栈 +15 仅加一次（不再双倍加声望）
+    reg.get<PositionComponent>(ent.kalam).coord = {10, 6};
+    reg.get<PositionComponent>(ent.kalam).elevation = ElevationLevel::Rooftop;
+    reg.get<PositionComponent>(ent.claw_agent).coord = {10, 7};
+    reg.get<PositionComponent>(ent.claw_agent).elevation = ElevationLevel::Street;
+    reg.get<ActorComponent>(ent.claw_agent).hp = 10;
+
+    int32_t guild_before = reg.get<FactionReputationComponent>(ent.kalam).get(Faction::CityAssassinsGuild);
+    int32_t inn_before = reg.get<FactionReputationComponent>(ent.kalam).get(Faction::PhoenixInnCircle);
+
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = ent.kalam, .quick_ben = ent.quick_ben, .claw = ent.claw_agent,
+        .selected_target = ent.claw_agent, .view_elevation = ElevationLevel::Rooftop,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+    REQUIRE(GameCommands::execute(GameAction::PlungingAmbush, ctx));
+    CHECK_FALSE(reg.get<ActorComponent>(ent.claw_agent).is_alive);
+    CHECK(reg.get<FactionReputationComponent>(ent.kalam).get(Faction::CityAssassinsGuild) == guild_before + 25);
+    CHECK(reg.get<FactionReputationComponent>(ent.kalam).get(Faction::PhoenixInnCircle) == inn_before + 15);
+
+    // 2. 🟠 #1 刺客公会成员击杀后恢复正常掉落（使用友方排除名单），凤凰客栈/提斯·安迪尔/平民仍不掉
+    Entity guild_killer = reg.create_entity();
+    reg.emplace<PositionComponent>(guild_killer, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+    reg.emplace<ActorComponent>(guild_killer, ActorComponent{"公会刺客", Faction::CityAssassinsGuild, 20, 20, true});
+    // 多次击杀确保概率掉落触发，且验证友方阵营绝对 0 掉落
+    bool guild_dropped = false;
+    for (int i = 0; i < 20 && !guild_dropped; ++i) {
+        Entity g = reg.create_entity();
+        reg.emplace<PositionComponent>(g, PositionComponent{.coord = {8, 8}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+        reg.emplace<ActorComponent>(g, ActorComponent{"公会刺客", Faction::CityAssassinsGuild, 10, 10, true});
+        size_t before = state.loot.ground_drops.size();
+        CombatSystem::apply_damage(ent.kalam, g, 999, DamageType::PhysicalSlash, reg, &state, &logs, false);
+        if (state.loot.ground_drops.size() > before) guild_dropped = true;
+    }
+    CHECK(guild_dropped);
+
+    size_t drops_before_friendly = state.loot.ground_drops.size();
+    CombatSystem::apply_damage(ent.kalam, ent.guard, 999, DamageType::PhysicalSlash, reg, &state, &logs, false);
+    CombatSystem::apply_damage(ent.kalam, ent.rake, 9999, DamageType::PhysicalSlash, reg, &state, &logs, false);
+    CHECK(state.loot.ground_drops.size() == drops_before_friendly);
+
+    // 3. 🟠 #2 暗影斗篷 (rashan_veil) 覆盖当前主控（卡拉姆）与全小队，AI 判定生效
+    reg.get<StealthComponent>(ent.kalam).in_stealth = false;
+    REQUIRE(GameCommands::cast_spell_index(2, ctx));
+    CHECK(reg.get<StealthComponent>(ent.kalam).in_stealth);
+    CHECK(reg.get<StealthComponent>(ent.quick_ben).in_stealth);
+
+    // 4. 🟠 #3 提兰火浪 (wave_of_tellann) 群体范围不伤及凤凰客栈友军（克鲁普）
+    Entity fresh_enemy = reg.create_entity();
+    reg.emplace<PositionComponent>(fresh_enemy, PositionComponent{.coord = {5, 5}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter});
+    reg.emplace<ActorComponent>(fresh_enemy, ActorComponent{"敌方爪牙", Faction::ImperialClaw, 100, 100, true});
+    reg.get<PositionComponent>(ent.quick_ben).coord = {4, 5};
+    reg.get<PositionComponent>(ent.quick_ben).elevation = ElevationLevel::Street;
+    reg.get<PositionComponent>(ent.kruppe).coord = {6, 5}; // 距爆心 1 格
+    reg.get<PositionComponent>(ent.kruppe).elevation = ElevationLevel::Street;
+    int32_t kruppe_hp0 = reg.get<ActorComponent>(ent.kruppe).hp;
+    ctx.selected_target = fresh_enemy;
+    REQUIRE(GameCommands::cast_spell_index(1, ctx));
+    CHECK_FALSE(reg.get<ActorComponent>(fresh_enemy).is_alive);
+    CHECK(reg.get<ActorComponent>(ent.kruppe).hp == kruppe_hp0);
+
+    // 5. 🟡 施法者阵亡后禁止施法
+    reg.get<ActorComponent>(ent.quick_ben).is_alive = false;
+    state.warren.spell_cooldowns.clear();
+    CHECK_FALSE(GameCommands::cast_spell_index(0, ctx));
+    CHECK_FALSE(WarrenSystem::cast_spell_by_id(ent.quick_ben, reg, state, "rashan_veil", {4, 5}, &logs, false));
 }

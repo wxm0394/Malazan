@@ -234,15 +234,21 @@ struct WarrenState {
     float azath_house_alertness{0.0f};
     std::mt19937 rng{42};
     std::unordered_map<std::string, int32_t> spell_cooldowns;
+    std::string just_cast_spell_id;
 
     void tick_cooldowns() {
         for (auto it = spell_cooldowns.begin(); it != spell_cooldowns.end(); ) {
+            if (!just_cast_spell_id.empty() && it->first == just_cast_spell_id) {
+                ++it;
+                continue;
+            }
             if (--(it->second) <= 0) {
                 it = spell_cooldowns.erase(it);
             } else {
                 ++it;
             }
         }
+        just_cast_spell_id.clear();
     }
 };
 

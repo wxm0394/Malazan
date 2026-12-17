@@ -72,7 +72,8 @@ public:
         Entity victim_ent,
         Registry& reg,
         DarujhistanMap& map,
-        std::vector<std::string>* out_logs = nullptr
+        std::vector<std::string>* out_logs = nullptr,
+        WorldState* state = nullptr
     ) {
         (void)map;
         auto& atk_pos = reg.get<PositionComponent>(attacker_ent);
@@ -112,7 +113,7 @@ public:
         OtataralSystem::apply_otataral_melee_bonus(attacker_ent, victim_ent, final_damage, reg, ota_logs);
         for (const auto& ol : ota_logs) log_msg("  " + ol);
 
-        CombatSystem::apply_damage(attacker_ent, victim_ent, final_damage, DamageType::PhysicalSlash, reg, nullptr, out_logs, false, true);
+        CombatSystem::apply_damage(attacker_ent, victim_ent, final_damage, DamageType::PhysicalSlash, reg, state, out_logs, state != nullptr, true);
 
         // 攻击者落至街面
         atk_pos.coord = vic_pos.coord;

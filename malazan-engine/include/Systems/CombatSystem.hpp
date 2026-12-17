@@ -151,7 +151,12 @@ public:
                 }
                 FactionSystem::on_kill(rep_owner, spec.target, reg, kill_logs);
             }
-            if (state && FactionSystem::are_factions_hostile(Faction::Bridgeburners, target_act.faction)) {
+            bool is_friendly_no_loot =
+                (target_act.faction == Faction::Bridgeburners ||
+                 target_act.faction == Faction::PhoenixInnCircle ||
+                 target_act.faction == Faction::TisteAndii ||
+                 target_act.faction == Faction::NeutralCivilians);
+            if (state && !is_friendly_no_loot) {
                 LootSystem::roll_enemy_loot(spec.target, reg, *state, kill_logs);
             }
             if (out_logs) {
