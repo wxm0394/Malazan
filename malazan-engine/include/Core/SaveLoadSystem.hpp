@@ -817,11 +817,16 @@ public:
 
                     if (ej.contains("stealth")) {
                         const auto& st = ej["stealth"];
+                        bool loaded_stealth = st.value("in_stealth", false);
+                        int32_t loaded_turns = st.value("stealth_turns", 0);
+                        if (loaded_stealth && loaded_turns <= 0) {
+                            loaded_turns = 3; // 兼容旧存档：补齐默认隐匿持续回合，避免永久隐身
+                        }
                         reg.emplace<StealthComponent>(ent, StealthComponent{
-                            .in_stealth = st.value("in_stealth", false),
+                            .in_stealth = loaded_stealth,
                             .stealth_power = st.value("stealth_power", 60.0f),
                             .noise_radius = st.value("noise_radius", 0.0f),
-                            .stealth_turns = st.value("stealth_turns", 0)
+                            .stealth_turns = loaded_turns
                         });
                     }
 
@@ -1104,15 +1109,30 @@ public:
                 if (sq.contains("quests") && sq["quests"].is_array()) {
                     state.quests.quests.clear();
                     for (const auto& qj : sq["quests"]) {
+                        auto qid = static_cast<SideQuestId>(qj.value("id", static_cast<uint8_t>(0)));
+                        auto qstatus = static_cast<QuestStatus>(qj.value("status", static_cast<uint8_t>(0)));
+                        int32_t loaded_baseline = qj.value("baseline_count", 0);
+                        if (qid == SideQuestId::MoonSpawnWhisper && qstatus == QuestStatus::Active &&
+                            !qj.contains("baseline_count")) {
+                            int32_t slain = static_cast<int32_t>(state.storyline.destroyed_claw_demon_corpses);
+                            for (auto [e, actor] : reg.view<ActorComponent>()) {
+                                (void)e;
+                                if (!actor.is_alive &&
+                                    (actor.faction == Faction::ImperialClaw || actor.faction == Faction::ChaosVoidDemons)) {
+                                    slain++;
+                                }
+                            }
+                            loaded_baseline = slain; // 兼容旧存档：按当前尸体数补齐基线，避免读档瞬间误完成
+                        }
                         state.quests.quests.push_back(SideQuestRecord{
-                            .id = static_cast<SideQuestId>(qj.value("id", static_cast<uint8_t>(0))),
+                            .id = qid,
                             .title = qj.value("title", ""),
                             .objective = qj.value("objective", ""),
                             .target_sector = static_cast<SectorId>(qj.value("target_sector", static_cast<uint8_t>(0))),
-                            .status = static_cast<QuestStatus>(qj.value("status", static_cast<uint8_t>(0))),
+                            .status = qstatus,
                             .progress = qj.value("progress", 0),
                             .required = qj.value("required", 1),
-                            .baseline_count = qj.value("baseline_count", 0)
+                            .baseline_count = loaded_baseline
                         });
                     }
                 }

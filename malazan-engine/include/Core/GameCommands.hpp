@@ -162,7 +162,11 @@ public:
             }
         } else {
             target_ent = find_hostile_target(ctx, cur_sec);
-            if (target_ent != NULL_ENTITY && ctx.reg.has<PositionComponent>(target_ent)) {
+            if (target_ent == NULL_ENTITY) {
+                ctx.add_log("[无有效目标] 当前区块没有可锁定的敌对目标，已取消施放【" + def.name + "】（不消耗压力与冷却）。");
+                return false;
+            }
+            if (ctx.reg.has<PositionComponent>(target_ent)) {
                 auto tp = ctx.reg.get<PositionComponent>(target_ent);
                 target_coord = tp.coord;
                 target_elev = tp.elevation;

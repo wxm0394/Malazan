@@ -75,6 +75,8 @@ ctest --test-dir build-asan --output-on-failure
 | `[F5]` / `[F9]` | 快速存档 / 快速读档（含当前所在区块） |
 | `[SPACE]` / `[ESC]` | 推进世界时间片 / 关闭弹窗或退出 |
 
-## 许可证
+## 许可证与同人声明
 
-本项目基于 [MIT License](LICENSE) 开源。
+- **非官方同人声明**：本项目为受 Steven Erikson《玛拉赞落魄之书：月之花园》（*The Malazan Book of the Fallen: Gardens of the Moon*）启发的非商业、非官方粉丝同人技术实验作品，与原作者及出版方无任何官方关联。
+- **引擎代码许可**：本仓库自研 C++20 引擎源代码基于 [MIT License](LICENSE) 开源。
+- **内置字体许可**：仓库随附字体 `malazan-engine/assets/fonts/NotoSansSC-Malazan.otf` 基于 SIL Open Font License 1.1 发布，完整许可文本见 [malazan-engine/assets/fonts/OFL.txt](malazan-engine/assets/fonts/OFL.txt)。
