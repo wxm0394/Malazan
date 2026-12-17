@@ -16,6 +16,7 @@
 #include "Render/VfxRenderer.hpp"
 #include "Render/TacticalOverlayRenderer.hpp"
 #include "Render/IsoPicking.hpp"
+#include "Render/SpriteAtlas.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,7 @@ public:
         int32_t w = map.width();
         int32_t h = map.height();
         Entity active_squad_ent = SquadTacticsSystem::get_active_member(state, reg);
+        const bool use_atlas = vp.use_sprite_atlas && SpriteAtlas::is_ready();
 
         // A. 基础地面与地下层渲染
         if (vp.view_elevation == ElevationLevel::Underground) {
@@ -56,38 +58,50 @@ public:
                                               : VisibilityState::Visible;
 
                     if (v_state == VisibilityState::Unexplored) {
-                        SDL_FColor dark_col{0.02f, 0.02f, 0.03f, 1.0f};
-                        IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                        -1.0f, origin_x, origin_y, dark_col);
+                        if (use_atlas) {
+                            SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), -1.0f, origin_x, origin_y);
+                            SpriteAtlas::draw_tile(renderer, TileSpriteId::Unexplored, pt.x, pt.y, 175, 255);
+                        } else {
+                            SDL_FColor dark_col{0.02f, 0.02f, 0.03f, 1.0f};
+                            IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                            -1.0f, origin_x, origin_y, dark_col);
+                        }
                         continue;
                     }
 
                     const auto& under_cell = map.get_cell(p, ElevationLevel::Underground);
-                    SDL_FColor tile_col{0.09f, 0.10f, 0.13f, 1.0f};
-
-                    if (under_cell.terrain == TileTerrain::CatacombTunnel) {
-                        tile_col = {0.13f, 0.14f, 0.17f, 1.0f};
-                    } else if (under_cell.terrain == TileTerrain::AzathRootNode) {
-                        tile_col = {0.18f, 0.38f, 0.22f, 1.0f};
-                    } else if (under_cell.terrain == TileTerrain::GasMainPipe) {
-                        tile_col = {0.22f, 0.28f, 0.36f, 1.0f};
-                    }
-
-                    if (v_state == VisibilityState::Explored) {
-                        tile_col.r *= 0.32f;
-                        tile_col.g *= 0.32f;
-                        tile_col.b *= 0.32f;
-                    }
-
-                    IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                    -1.0f, origin_x, origin_y, tile_col);
-
-                    if (under_cell.blocks_movement && under_cell.terrain == TileTerrain::CatacombWall) {
-                        IsometricRenderer::draw_iso_catacomb_wall(renderer, static_cast<float>(x), static_cast<float>(y), origin_x, origin_y);
-                    }
-
-                    if (under_cell.terrain == TileTerrain::SewerGrateStairs) {
-                        IsometricRenderer::draw_iso_sewer_grate(renderer, static_cast<float>(x), static_cast<float>(y), -1.0f, origin_x, origin_y);
+                    if (use_atlas && under_cell.terrain != TileTerrain::AzathRootNode) {
+                        SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), -1.0f, origin_x, origin_y);
+                        uint8_t shade = (v_state == VisibilityState::Explored) ? 95 : 255;
+                        TileSpriteId tid = TileSpriteId::CatacombTunnel;
+                        if (under_cell.terrain == TileTerrain::GasMainPipe) tid = TileSpriteId::GasPipe;
+                        else if (under_cell.terrain == TileTerrain::SewerGrateStairs) tid = TileSpriteId::SewerGrate;
+                        SpriteAtlas::draw_tile(renderer, tid, pt.x, pt.y, shade, 255);
+                        if (under_cell.blocks_movement && under_cell.terrain == TileTerrain::CatacombWall) {
+                            SpriteAtlas::draw_tile(renderer, TileSpriteId::CatacombWall, pt.x, pt.y, shade, 255);
+                        }
+                    } else {
+                        SDL_FColor tile_col{0.09f, 0.10f, 0.13f, 1.0f};
+                        if (under_cell.terrain == TileTerrain::CatacombTunnel) {
+                            tile_col = {0.13f, 0.14f, 0.17f, 1.0f};
+                        } else if (under_cell.terrain == TileTerrain::AzathRootNode) {
+                            tile_col = {0.18f, 0.38f, 0.22f, 1.0f};
+                        } else if (under_cell.terrain == TileTerrain::GasMainPipe) {
+                            tile_col = {0.22f, 0.28f, 0.36f, 1.0f};
+                        }
+                        if (v_state == VisibilityState::Explored) {
+                            tile_col.r *= 0.32f;
+                            tile_col.g *= 0.32f;
+                            tile_col.b *= 0.32f;
+                        }
+                        IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                        -1.0f, origin_x, origin_y, tile_col);
+                        if (under_cell.blocks_movement && under_cell.terrain == TileTerrain::CatacombWall) {
+                            IsometricRenderer::draw_iso_catacomb_wall(renderer, static_cast<float>(x), static_cast<float>(y), origin_x, origin_y);
+                        }
+                        if (under_cell.terrain == TileTerrain::SewerGrateStairs) {
+                            IsometricRenderer::draw_iso_sewer_grate(renderer, static_cast<float>(x), static_cast<float>(y), -1.0f, origin_x, origin_y);
+                        }
                     }
                 }
             }
@@ -108,37 +122,48 @@ public:
                                               : VisibilityState::Visible;
 
                     if (v_state == VisibilityState::Unexplored) {
-                        SDL_FColor dark_col{0.03f, 0.04f, 0.05f, 1.0f};
-                        IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                        0.0f, origin_x, origin_y, dark_col);
+                        if (use_atlas) {
+                            SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                            SpriteAtlas::draw_tile(renderer, TileSpriteId::Unexplored, pt.x, pt.y, 185, 255);
+                        } else {
+                            SDL_FColor dark_col{0.03f, 0.04f, 0.05f, 1.0f};
+                            IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                            0.0f, origin_x, origin_y, dark_col);
+                        }
                         continue;
                     }
 
                     const auto& street_cell = map.get_cell(p, ElevationLevel::Street);
                     bool checker = ((x + y) % 2 == 0);
-                    SDL_FColor street_col = checker
-                        ? SDL_FColor{0.14f, 0.16f, 0.20f, 1.0f}
-                        : SDL_FColor{0.11f, 0.13f, 0.16f, 1.0f};
-
-                    if (street_cell.terrain == TileTerrain::NarrowAlley) {
-                        street_col = {0.18f, 0.14f, 0.12f, 1.0f};
-                    } else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) {
-                        street_col = {0.24f, 0.19f, 0.16f, 1.0f};
-                    }
-
-                    if (v_state == VisibilityState::Explored) {
-                        street_col.r *= 0.28f;
-                        street_col.g *= 0.28f;
-                        street_col.b *= 0.28f;
-                    }
-
-                    IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                    0.0f, origin_x, origin_y, street_col);
-
-                    if (street_cell.terrain == TileTerrain::SewerGrateStairs) {
-                        IsometricRenderer::draw_iso_sewer_grate(renderer, static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
-                    } else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) {
-                        TacticalOverlayRenderer::render_rubble_tile(renderer, x, y, origin_x, origin_y, pulse);
+                    if (use_atlas) {
+                        SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                        uint8_t shade = (v_state == VisibilityState::Explored) ? 88 : 255;
+                        TileSpriteId tid = checker ? TileSpriteId::CobbleA : TileSpriteId::CobbleB;
+                        if (street_cell.terrain == TileTerrain::NarrowAlley) tid = TileSpriteId::Alley;
+                        else if (street_cell.terrain == TileTerrain::SewerGrateStairs) tid = TileSpriteId::SewerGrate;
+                        else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) tid = TileSpriteId::Rubble;
+                        SpriteAtlas::draw_tile(renderer, tid, pt.x, pt.y, shade, 255);
+                    } else {
+                        SDL_FColor street_col = checker
+                            ? SDL_FColor{0.14f, 0.16f, 0.20f, 1.0f}
+                            : SDL_FColor{0.11f, 0.13f, 0.16f, 1.0f};
+                        if (street_cell.terrain == TileTerrain::NarrowAlley) {
+                            street_col = {0.18f, 0.14f, 0.12f, 1.0f};
+                        } else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) {
+                            street_col = {0.24f, 0.19f, 0.16f, 1.0f};
+                        }
+                        if (v_state == VisibilityState::Explored) {
+                            street_col.r *= 0.28f;
+                            street_col.g *= 0.28f;
+                            street_col.b *= 0.28f;
+                        }
+                        IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                        0.0f, origin_x, origin_y, street_col);
+                        if (street_cell.terrain == TileTerrain::SewerGrateStairs) {
+                            IsometricRenderer::draw_iso_sewer_grate(renderer, static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                        } else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) {
+                            TacticalOverlayRenderer::render_rubble_tile(renderer, x, y, origin_x, origin_y, pulse);
+                        }
                     }
                 }
             }
@@ -187,21 +212,43 @@ public:
                     const auto& street_cell = map.get_cell(p, ElevationLevel::Street);
                     const auto& roof_cell = map.get_cell(p, ElevationLevel::Rooftop);
 
+                    uint8_t obj_shade = (v_state == VisibilityState::Explored) ? 105 : 255;
                     if (street_cell.terrain == TileTerrain::BuildingWall) {
                         bool is_terrace = (roof_cell.terrain == TileTerrain::FlatTerrace);
                         bool is_collapsed = roof_cell.roof_collapsed;
-                        IsometricRenderer::draw_iso_building_block(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                                  origin_x, origin_y, is_terrace, is_collapsed);
+                        if (use_atlas) {
+                            SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                            TileSpriteId btid = is_collapsed ? TileSpriteId::BuildingCollapsed
+                                              : (is_terrace ? TileSpriteId::BuildingTerrace : TileSpriteId::BuildingSlate);
+                            SpriteAtlas::draw_tile(renderer, btid, pt.x, pt.y, obj_shade, 255);
+                        } else {
+                            IsometricRenderer::draw_iso_building_block(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                                      origin_x, origin_y, is_terrace, is_collapsed);
+                        }
                     } else if (street_cell.terrain == TileTerrain::AzathRootNode) {
-                        IsometricRenderer::draw_iso_azath_monolith(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                                   origin_x, origin_y, pulse);
+                        if (use_atlas) {
+                            SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                            SpriteAtlas::draw_tile(renderer, TileSpriteId::AzathMonolith, pt.x, pt.y, obj_shade, 255);
+                        } else {
+                            IsometricRenderer::draw_iso_azath_monolith(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                                       origin_x, origin_y, pulse);
+                        }
                     }
 
                     for (auto [node_ent, node] : reg.view<BlueFireNodeComponent>()) {
                         (void)node_ent;
                         if (node.coord == p && node.is_lit) {
-                            IsometricRenderer::draw_iso_blue_gas_lamp(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                                     origin_x, origin_y, pulse);
+                            if (use_atlas) {
+                                SDL_FPoint pt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), 0.0f, origin_x, origin_y);
+                                float glow = 0.72f + 0.28f * std::sin(pulse * 2.2f);
+                                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                                IsometricRenderer::draw_ellipse_outline(renderer, pt.x, pt.y, 26.0f * glow, 13.0f * glow,
+                                                                        {0, 210, 255, static_cast<uint8_t>(110.0f * glow)}, 16);
+                                SpriteAtlas::draw_tile(renderer, TileSpriteId::BlueGasLamp, pt.x, pt.y, 255, 255);
+                            } else {
+                                IsometricRenderer::draw_iso_blue_gas_lamp(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                                         origin_x, origin_y, pulse);
+                            }
                         }
                     }
                 }
@@ -212,8 +259,13 @@ public:
 
                 for (const auto& mine : state.squad.deployed_mines) {
                     if (mine.coord == p && mine.elevation == vp.view_elevation && mine.is_armed) {
-                        IsometricRenderer::draw_iso_sapper_mine(renderer, static_cast<float>(x), static_cast<float>(y),
-                                                               gz_effect, origin_x, origin_y, pulse);
+                        if (use_atlas) {
+                            SDL_FPoint mpt = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), gz_effect, origin_x, origin_y);
+                            SpriteAtlas::draw_tile(renderer, TileSpriteId::SapperMine, mpt.x, mpt.y, 255, 255);
+                        } else {
+                            IsometricRenderer::draw_iso_sapper_mine(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                                   gz_effect, origin_x, origin_y, pulse);
+                        }
                     }
                 }
 
@@ -247,7 +299,11 @@ public:
                     if (!actor.is_alive) {
                         SDL_FPoint ground = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y),
                                                                               gz, origin_x, origin_y);
-                        FontRenderer::draw_char(renderer, 'X', ground.x - 6.0f, ground.y - 12.0f, 2.0f, {120, 120, 120, 180});
+                        if (use_atlas) {
+                            SpriteAtlas::draw_corpse(renderer, ground.x, ground.y);
+                        } else {
+                            FontRenderer::draw_char(renderer, 'X', ground.x - 6.0f, ground.y - 12.0f, 2.0f, {120, 120, 120, 180});
+                        }
                         continue;
                     }
 
@@ -264,11 +320,30 @@ public:
                         frost_armor = reg.get<JaghutTyrantComponent>(ent).frost_armor;
                     }
 
-                    IsometricRenderer::draw_iso_character_figure(
-                        renderer, static_cast<float>(x), static_cast<float>(y),
-                        gz, origin_x, origin_y, color, glyph, archetype, scale,
-                        pulse, is_stealthed, is_active_squad, frost_armor > 0
-                    );
+                    if (use_atlas) {
+                        SDL_FPoint gp = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y), gz, origin_x, origin_y);
+                        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+                        if (is_active_squad) {
+                            float ring_p = 1.0f + 0.08f * std::sin(pulse * 3.0f);
+                            IsometricRenderer::draw_ellipse_outline(renderer, gp.x, gp.y + 1.0f, 16.0f * scale * ring_p, 8.0f * scale * ring_p,
+                                                                    {255, 215, 70, 240}, 16);
+                        } else if (is_stealthed) {
+                            IsometricRenderer::draw_ellipse_outline(renderer, gp.x, gp.y + 1.0f, 14.0f * scale, 7.0f * scale,
+                                                                    {95, 225, 255, 190}, 14);
+                        }
+                        if (frost_armor > 0) {
+                            IsometricRenderer::draw_ellipse_outline(renderer, gp.x, gp.y + 1.0f, 19.0f * scale, 9.5f * scale,
+                                                                    {0, 230, 255, 225}, 16);
+                        }
+                        uint8_t sp_alpha = is_stealthed ? 155 : 255;
+                        SpriteAtlas::draw_actor(renderer, archetype, gp.x, gp.y, scale, sp_alpha);
+                    } else {
+                        IsometricRenderer::draw_iso_character_figure(
+                            renderer, static_cast<float>(x), static_cast<float>(y),
+                            gz, origin_x, origin_y, color, glyph, archetype, scale,
+                            pulse, is_stealthed, is_active_squad, frost_armor > 0
+                        );
+                    }
 
                     // 悬浮血条（按阵营区分颜色，雷斯特附加寒冰护甲条）
                     SDL_FPoint head = IsometricRenderer::world_to_screen(static_cast<float>(x), static_cast<float>(y),

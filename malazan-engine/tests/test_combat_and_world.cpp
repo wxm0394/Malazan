@@ -506,3 +506,56 @@ TEST_CASE("Edge cases: no-target hostile spell abort & legacy save stealth/MoonS
     SideQuestSystem::update_quests(reg2, state2, loaded_player, sl_logs);
     CHECK(q3_loaded->status == QuestStatus::Active);
 }
+
+TEST_CASE("Tiled 1.10 .tmj maps load for all 5 sectors and SpriteAtlas BMP/manifest assets are valid") {
+    WorldManager world = WorldManager::create_darujhistan_world();
+    const SectorId sectors[5] = {
+        SectorId::PhoenixInnQuarter,
+        SectorId::DarujhistanCatacombs,
+        SectorId::GadrobiHillsBarrow,
+        SectorId::MajestyHallEstate,
+        SectorId::LakeAzurShore
+    };
+    for (SectorId sid : sectors) {
+        REQUIRE(world.has_sector(sid));
+        const auto& sec = world.get_sector(sid);
+        CHECK(sec.loaded_from_tiled());
+        CHECK(!sec.get_portals().empty());
+    }
+
+    // 校验凤凰客栈既有建筑与屋顶，又有窄巷与下水道格栅
+    const auto& inn_map = world.get_sector(SectorId::PhoenixInnQuarter).map();
+    CHECK(inn_map.get_cell({4, 4}, ElevationLevel::Street).terrain == TileTerrain::BuildingWall);
+    CHECK(inn_map.get_cell({4, 4}, ElevationLevel::Rooftop).terrain == TileTerrain::SlateRooftop);
+    CHECK(inn_map.get_cell({2, 4}, ElevationLevel::Street).terrain == TileTerrain::SewerGrateStairs);
+    CHECK(inn_map.get_cell({10, 4}, ElevationLevel::Street).terrain == TileTerrain::NarrowAlley);
+
+    // 校验蓝湖畔的地下阿扎斯古树节点与西蒙迪庄园的平顶露台
+    const auto& lake_map = world.get_sector(SectorId::LakeAzurShore).map();
+    CHECK(lake_map.get_cell({10, 10}, ElevationLevel::Underground).terrain == TileTerrain::AzathRootNode);
+    const auto& estate_map = world.get_sector(SectorId::MajestyHallEstate).map();
+    CHECK(estate_map.get_cell({11, 3}, ElevationLevel::Rooftop).terrain == TileTerrain::FlatTerrace);
+
+    // 校验精灵图集 manifest 与 32-bit BGRA BMP 文件头
+    std::string manifest_path = resolve_asset_path("assets/sprites/atlas_manifest.json");
+    std::ifstream mfs(manifest_path);
+    REQUIRE(mfs.is_open());
+    nlohmann::json mj = nlohmann::json::parse(mfs);
+    REQUIRE(mj.contains("tiles"));
+    REQUIRE(mj.contains("actors"));
+    CHECK(mj["tiles"]["cols"].get<int>() == 8);
+    CHECK(mj["actors"]["cols"].get<int>() == 6);
+
+    for (const char* key : {"tiles", "actors"}) {
+        std::string bmp_path = resolve_asset_path(mj[key]["sheet"].get<std::string>());
+        std::ifstream bfs(bmp_path, std::ios::binary);
+        REQUIRE(bfs.is_open());
+        char hdr[30]{};
+        bfs.read(hdr, sizeof(hdr));
+        REQUIRE(bfs.gcount() == static_cast<std::streamsize>(sizeof(hdr)));
+        CHECK(hdr[0] == 'B');
+        CHECK(hdr[1] == 'M');
+        uint16_t bpp = static_cast<uint16_t>(static_cast<uint8_t>(hdr[28]) | (static_cast<uint8_t>(hdr[29]) << 8));
+        CHECK(bpp == 32);
+    }
+}

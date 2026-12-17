@@ -19,6 +19,7 @@
 #include "Render/ViewportState.hpp"
 #include "Render/IsoPicking.hpp"
 #include "Render/ScreenEffects.hpp"
+#include "Render/SpriteAtlas.hpp"
 
 #include <filesystem>
 #include <string>
@@ -334,6 +335,18 @@ public:
                 }
                 state.audio.emit_sfx(SfxEvent::UiClick);
                 vp.add_log(vp.show_tutorial ? "[新手引导] 已开启左上角 4 步交互式引导。" : "[新手引导] 已关闭新手引导横幅（按 [F2] 可随时重开）。");
+                break;
+
+            case SDLK_F3:
+                vp.use_sprite_atlas = !vp.use_sprite_atlas;
+                state.audio.emit_sfx(SfxEvent::UiClick);
+                if (!SpriteAtlas::is_ready()) {
+                    vp.add_log("[渲染模式] 像素精灵图集未加载，当前保持 2.5D 矢量渲染模式。");
+                } else {
+                    vp.add_log(vp.use_sprite_atlas
+                        ? "[渲染模式] 已切换为 像素精灵图集模式 (Tiled + Sprite Atlas)"
+                        : "[渲染模式] 已切换为 2.5D 程序化矢量模式 (Vector Fallback)");
+                }
                 break;
 
             default:

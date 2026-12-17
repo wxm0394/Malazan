@@ -1,0 +1,15 @@
+{
+  "columns": 8,
+  "image": "../sprites/darujhistan_tiles.bmp",
+  "imageheight": 144,
+  "imagewidth": 512,
+  "margin": 0,
+  "name": "darujhistan_tileset",
+  "spacing": 0,
+  "tilecount": 16,
+  "tileheight": 72,
+  "tilewidth": 64,
+  "tiledversion": "1.10.2",
+  "type": "tileset",
+  "version": "1.10"
+}
