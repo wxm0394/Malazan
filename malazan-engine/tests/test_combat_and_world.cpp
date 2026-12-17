@@ -448,3 +448,61 @@ TEST_CASE("Gameplay polish: non-hostile spell guard, stealth TTL & break, Act1 l
     auto dlg = DialogueSystem::get_dialogue_for(q_ent.kruppe, q_ent.kalam, q_reg);
     CHECK(dlg.speaker_title.find("凤凰客栈") != std::string::npos);
 }
+
+TEST_CASE("Edge cases: no-target hostile spell abort & legacy save stealth/MoonSpawn migration") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = ent.kalam, .quick_ben = ent.quick_ben, .claw = ent.claw_agent,
+        .selected_target = NULL_ENTITY, .view_elevation = ElevationLevel::Street,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+
+    // 1. 场上无任何存活敌对目标时，敌对法术直接取消，不耗压力与冷却
+    reg.get<ActorComponent>(ent.claw_agent).is_alive = false;
+    float stress0 = reg.get<WarrenChannelerComponent>(ent.quick_ben).current_stress;
+    CHECK_FALSE(GameCommands::cast_spell_index(0, ctx));
+    CHECK_FALSE(GameCommands::cast_spell_index(1, ctx));
+    CHECK(reg.get<WarrenChannelerComponent>(ent.quick_ben).current_stress == doctest::Approx(stress0));
+    CHECK(state.warren.spell_cooldowns.empty());
+
+    // 2. 模拟旧存档：删除 stealth_turns 与 MoonSpawnWhisper 的 baseline_count，读档自动迁移
+    auto* q3 = SideQuestSystem::find_quest(state, SideQuestId::MoonSpawnWhisper);
+    REQUIRE(q3 != nullptr);
+    q3->status = QuestStatus::Active;
+    reg.get<StealthComponent>(ent.kalam).in_stealth = true;
+    std::vector<std::string> sl_logs;
+    std::string legacy_path = "/tmp/test_legacy_edge_migration.json";
+    REQUIRE(SaveLoadSystem::save_game(legacy_path, reg, world.active_map(), state, ent.kalam, sl_logs, &world));
+
+    // 手动剥离新字段以模拟旧版存档 JSON
+    {
+        std::string resolved = legacy_path;
+        std::ifstream ifs(resolved);
+        nlohmann::json j = nlohmann::json::parse(ifs);
+        for (auto& ej : j["entities"]) {
+            if (ej.contains("stealth")) ej["stealth"].erase("stealth_turns");
+        }
+        for (auto& qj : j["side_quests"]["quests"]) {
+            qj.erase("baseline_count");
+        }
+        std::ofstream ofs(resolved);
+        ofs << j.dump(2);
+    }
+
+    Registry reg2;
+    WorldManager world2 = WorldManager::create_darujhistan_world();
+    WorldState state2;
+    Entity loaded_player = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game(legacy_path, reg2, world2.active_map(), state2, loaded_player, sl_logs, &world2));
+    CHECK(reg2.get<StealthComponent>(loaded_player).in_stealth);
+    CHECK(reg2.get<StealthComponent>(loaded_player).stealth_turns == 3);
+    auto* q3_loaded = SideQuestSystem::find_quest(state2, SideQuestId::MoonSpawnWhisper);
+    REQUIRE(q3_loaded != nullptr);
+    CHECK(q3_loaded->baseline_count >= 1);
+    SideQuestSystem::update_quests(reg2, state2, loaded_player, sl_logs);
+    CHECK(q3_loaded->status == QuestStatus::Active);
+}
