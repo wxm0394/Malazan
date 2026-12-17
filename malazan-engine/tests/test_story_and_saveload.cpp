@@ -125,8 +125,8 @@ TEST_CASE("Batch C2: atomic save, RNG state roundtrip, version check, and transa
     CHECK_FALSE(std::filesystem::exists(saved_path + ".tmp"));
 
     // 验证 RNG 状态读档完全一致
-    uint32_t next_deck_rng = state.deck.rng();
-    uint32_t next_warren_rng = state.warren.rng();
+    auto next_deck_rng = state.deck.rng();
+    auto next_warren_rng = state.warren.rng();
 
     REQUIRE(SaveLoadSystem::load_game("assets/saves/ctest_c2.json", reg, world.active_map(), state, ent.kalam, logs, &world));
     CHECK(state.deck.rng() == next_deck_rng);
@@ -194,4 +194,48 @@ TEST_CASE("Batch C4: dialogue dedup, squad reputation under Quick Ben, and [R] c
     REQUIRE(GameCommands::execute(GameAction::CoveringFire, ctx));
     CHECK(state.squad.covering_fire_cooldown == 3);
     CHECK_FALSE(GameCommands::execute(GameAction::CoveringFire, ctx));
+}
+
+TEST_CASE("Batch D: JSON recipes.json, cached actors.json templates, and generational Entity save/load") {
+    // 1. recipes.json 正常加载 4 条莫兰斯炼金配方
+    auto recipes = MoranthCraftingSystem::load_recipes_from_json("assets/data/recipes.json");
+    REQUIRE(recipes.size() == 4);
+    CHECK(recipes[0].recipe_id == "craft_sharper");
+    CHECK(recipes[0].output_builder().id == "moranth_sharper");
+    CHECK(recipes[1].recipe_id == "craft_burner");
+    CHECK(recipes[1].output_builder().id == "moranth_burner");
+    CHECK(recipes[2].recipe_id == "craft_cusser");
+    CHECK(recipes[2].output_builder().id == "moranth_cusser");
+    CHECK(recipes[3].recipe_id == "craft_mine");
+    CHECK(recipes[3].output_builder().id == "moranth_directional_mine");
+
+    // 2. actors.json 新增 fiddler 与 raest_tyrant 模板可通过缓存正常生成
+    Registry reg;
+    Entity fid = DataLoader::spawn_actor_from_json(reg, "assets/data/actors.json", "fiddler", {4, 4}, ElevationLevel::Street);
+    Entity raest = DataLoader::spawn_actor_from_json(reg, "assets/data/actors.json", "raest_tyrant", {11, 7}, ElevationLevel::Street);
+    REQUIRE(fid != NULL_ENTITY);
+    REQUIRE(raest != NULL_ENTITY);
+    CHECK(reg.get<TurnEnergyComponent>(fid).speed == 1150);
+    CHECK(reg.get<ActorComponent>(raest).max_hp == 520);
+
+    // 3. 代际实体（销毁复用后 generation >= 2）经存档/读档无损还原
+    reg.destroy_entity(fid);
+    Entity fid_v2 = DataLoader::spawn_actor_from_json(reg, "assets/data/actors.json", "fiddler", {5, 5}, ElevationLevel::Street);
+    REQUIRE(fid_v2.index == fid.index);
+    REQUIRE(fid_v2.generation >= 2);
+
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    std::vector<std::string> logs;
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/ctest_gen_entity.json", reg, world.active_map(), state, fid_v2, logs, &world));
+
+    Registry reg2;
+    WorldManager world2 = WorldManager::create_darujhistan_world();
+    WorldState state2;
+    Entity loaded_player = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game("assets/saves/ctest_gen_entity.json", reg2, world2.active_map(), state2, loaded_player, logs, &world2));
+    CHECK(loaded_player == fid_v2);
+    CHECK(loaded_player.generation == fid_v2.generation);
+    CHECK(reg2.is_alive(loaded_player));
+    CHECK_FALSE(reg2.is_alive(fid));
 }

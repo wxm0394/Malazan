@@ -131,3 +131,33 @@ TEST_CASE("AssetPaths resolves core data and bundled CJK font") {
     CHECK(std::filesystem::exists(resolve_asset_path("assets/data/spells.json")));
     CHECK(std::filesystem::exists(resolve_asset_path("assets/fonts/NotoSansSC-Malazan.otf")));
 }
+
+TEST_CASE("Batch D: Strong-typed generational Entity prevents int swaps and ABA stale access") {
+    static_assert(!std::is_convertible_v<Entity, int>);
+    static_assert(!std::is_convertible_v<int, Entity>);
+    static_assert(!std::is_convertible_v<Entity, uint32_t>);
+
+    Registry reg;
+    Entity e1 = reg.create_entity();
+    REQUIRE(reg.is_alive(e1));
+    reg.emplace<ActorComponent>(e1, ActorComponent{"旧单位", Faction::ImperialClaw, 50, 50, true});
+    CHECK(reg.has<ActorComponent>(e1));
+
+    // 销毁 e1 后立即创建 e2，复用同一 index 但代际递增
+    reg.destroy_entity(e1);
+    CHECK_FALSE(reg.is_alive(e1));
+    CHECK_FALSE(reg.has<ActorComponent>(e1));
+
+    Entity e2 = reg.create_entity();
+    CHECK(e2.index == e1.index);
+    CHECK(e2.generation == e1.generation + 1);
+    CHECK(e2 != e1);
+    reg.emplace<ActorComponent>(e2, ActorComponent{"新单位", Faction::Bridgeburners, 120, 120, true});
+
+    // 旧句柄 e1 无法访问也无法移除新句柄 e2 的组件
+    CHECK_FALSE(reg.is_alive(e1));
+    CHECK_FALSE(reg.has<ActorComponent>(e1));
+    reg.remove<ActorComponent>(e1);
+    CHECK(reg.has<ActorComponent>(e2));
+    CHECK(reg.get<ActorComponent>(e2).hp == 120);
+}

@@ -122,7 +122,7 @@ public:
         }
 
         // 2. 常规阵营敌军使用确定性 RNG 生成词条战利品
-        uint32_t roll = state.ai_rng() % 100;
+        uint32_t roll = static_cast<uint32_t>(state.ai_rng() % 100);
         if (actor.faction == Faction::ImperialClaw) {
             if (roll < 55) {
                 Item blade = ItemFactory::create_claw_shadow_stiletto();

@@ -54,7 +54,7 @@ public:
     }
 
     static NarrativePov cycle_pov(WorldState& state, std::vector<std::string>& out_logs) {
-        uint8_t next = (static_cast<uint8_t>(state.narrative.active_pov) + 1) % 4;
+        uint8_t next = static_cast<uint8_t>((static_cast<int>(state.narrative.active_pov) + 1) % 4);
         state.narrative.active_pov = static_cast<NarrativePov>(next);
         out_logs.push_back("【群像视角切换】当前视角 -> " + pov_name(state.narrative.active_pov));
         out_logs.push_back("  " + pov_tactical_insight(state.narrative.active_pov));

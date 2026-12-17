@@ -104,7 +104,7 @@ public:
         }
 
         int32_t base_damage = 50;
-        int32_t final_damage = static_cast<int32_t>(base_damage * elevation_mult);
+        int32_t final_damage = static_cast<int32_t>(static_cast<float>(base_damage) * elevation_mult);
 
         // 奥塔拉尔破魔加成检定
         std::vector<std::string> ota_logs;

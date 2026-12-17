@@ -46,32 +46,51 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Cache SDL3 install prefix
+      - name: Install FreeType dev package for SDL3_ttf
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfreetype-dev
+      - name: Cache SDL3 + SDL3_ttf install prefix
         id: cache-sdl3
         uses: actions/cache@v4
         with:
           path: ~/.local/sdl3
-          key: sdl3-release-3.2.10-console-${{ runner.os }}
-      - name: Build & install SDL3 (cached)
+          key: sdl3-3.2.10-ttf-3.2.2-console-${{ runner.os }}
+      - name: Build & install SDL3 + SDL3_ttf (cached)
         if: steps.cache-sdl3.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch release-3.2.10 https://github.com/libsdl-org/SDL.git /tmp/SDL
           cmake -S /tmp/SDL -B /tmp/SDL-build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$HOME/.local/sdl3" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
             -DSDL_UNIX_CONSOLE_BUILD=ON \
             -DSDL_TEST_LIBRARY=OFF \
             -DSDL_TESTS=OFF \
             -DSDL_EXAMPLES=OFF
           cmake --build /tmp/SDL-build -j"$(nproc)"
           cmake --install /tmp/SDL-build
-      - name: Configure CMake (Full GUI with SDL3 + -Werror)
+
+          git clone --depth 1 --branch release-3.2.2 https://github.com/libsdl-org/SDL_ttf.git /tmp/SDL_ttf
+          cmake -S /tmp/SDL_ttf -B /tmp/SDL_ttf-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/.local/sdl3" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$HOME/.local/sdl3" \
+            -DSDLTTF_VENDORED=OFF \
+            -DSDLTTF_HARFBUZZ=OFF \
+            -DSDLTTF_PLUTOSVG=OFF \
+            -DSDLTTF_SAMPLES=OFF
+          cmake --build /tmp/SDL_ttf-build -j"$(nproc)"
+          cmake --install /tmp/SDL_ttf-build
+      - name: Configure CMake (Full GUI with SDL3 + SDL3_ttf + -Wconversion -Werror)
         run: |
           export PKG_CONFIG_PATH="$HOME/.local/sdl3/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           cmake -S malazan-engine -B build-gui \
             -DCMAKE_BUILD_TYPE=Release \
             -DMALAZAN_HEADLESS_ONLY=OFF \
             -DMALAZAN_BUILD_TESTS=OFF \
-            -DCMAKE_CXX_FLAGS="-Werror"
-      - name: Build GUI executable (compile-only verification)
+            -DCMAKE_CXX_FLAGS="-Werror" | tee /tmp/cmake-gui.log
+          grep -q "Native UTF-8 CJK GUI rendering ENABLED" /tmp/cmake-gui.log
+      - name: Build GUI executable (SDL3 + SDL3_ttf compile & link verification)
         run: cmake --build build-gui -j"$(nproc)"

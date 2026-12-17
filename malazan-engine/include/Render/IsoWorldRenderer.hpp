@@ -259,7 +259,7 @@ public:
                     SDL_SetRenderDrawColor(renderer, 30, 30, 30, 200);
                     SDL_RenderFillRect(renderer, &hp_bg);
 
-                    float hp_pct = std::clamp(static_cast<float>(actor.hp) / std::max(1, actor.max_hp), 0.0f, 1.0f);
+                    float hp_pct = std::clamp(static_cast<float>(actor.hp) / static_cast<float>(std::max(1, actor.max_hp)), 0.0f, 1.0f);
                     SDL_FRect hp_fg{head.x - bar_w * 0.5f, bar_y, bar_w * hp_pct, 4.0f};
                     SDL_SetRenderDrawColor(renderer, 50, 220, 90, 255);
                     SDL_RenderFillRect(renderer, &hp_fg);

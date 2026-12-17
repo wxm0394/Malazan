@@ -3,6 +3,9 @@
 #include "Core/Types.hpp"
 #include "Components/InventoryComponent.hpp"
 #include "Items/Item.hpp"
+#include "Core/AssetPaths.hpp"
+#include "Core/json.hpp"
+#include <fstream>
 
 #include <vector>
 #include <string>
@@ -41,7 +44,61 @@ struct CraftingRecipe {
 
 class MoranthCraftingSystem {
 public:
+    static MoranthRecipeType parse_recipe_type(const std::string& s) {
+        if (s == "Burner") return MoranthRecipeType::Burner;
+        if (s == "Cusser") return MoranthRecipeType::Cusser;
+        if (s == "DirectionalMine") return MoranthRecipeType::DirectionalMine;
+        return MoranthRecipeType::Sharper;
+    }
+
+    static std::vector<CraftingRecipe> load_recipes_from_json(const std::string& filepath) {
+        std::vector<CraftingRecipe> recipes;
+        std::string resolved = resolve_asset_path(filepath);
+        std::ifstream file(resolved);
+        if (!file.is_open()) return recipes;
+        try {
+            nlohmann::json data = nlohmann::json::parse(file);
+            if (!data.contains("recipes") || !data["recipes"].is_array()) return recipes;
+            for (const auto& rj : data["recipes"]) {
+                CraftingRecipe r;
+                r.type = parse_recipe_type(rj.value("type", "Sharper"));
+                r.recipe_id = rj.value("recipe_id", "");
+                r.name = rj.value("name", r.recipe_id);
+                r.output_name = rj.value("output_name", r.name);
+                r.description = rj.value("description", "");
+                std::string out_id = rj.value("output_item_id", "moranth_sharper");
+                if (rj.contains("ingredients") && rj["ingredients"].is_array()) {
+                    for (const auto& ij : rj["ingredients"]) {
+                        CraftingRequirement req{
+                            .material_id = ij.value("material_id", ""),
+                            .item_name = ij.value("item_name", ""),
+                            .quantity = ij.value("quantity", 1)
+                        };
+                        r.required_materials.push_back(req);
+                        r.ingredients.push_back(req);
+                    }
+                }
+                r.output_builder = [out_id]() { return ItemFactory::create_by_id(out_id); };
+                if (!r.recipe_id.empty()) {
+                    recipes.push_back(std::move(r));
+                }
+            }
+        } catch (...) {
+            recipes.clear();
+        }
+        return recipes;
+    }
+
     static std::vector<CraftingRecipe> get_all_recipes() {
+        static const std::vector<CraftingRecipe> cached = []() {
+            auto from_json = load_recipes_from_json("assets/data/recipes.json");
+            if (!from_json.empty()) return from_json;
+            return build_default_recipes();
+        }();
+        return cached;
+    }
+
+    static std::vector<CraftingRecipe> build_default_recipes() {
         std::vector<CraftingRecipe> recipes;
 
         CraftingRecipe sharper{
