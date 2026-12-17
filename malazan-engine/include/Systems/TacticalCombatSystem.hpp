@@ -412,41 +412,38 @@ public:
         if (mod.has_high_ground) state.tactics.total_high_ground_strikes++;
         if (mod.is_flanked)      state.tactics.total_flanks_executed++;
 
-        int32_t dmg = static_cast<int32_t>(std::round(static_cast<float>(base_damage) * mod.damage_multiplier));
-        if (reg.has<InventoryComponent>(target)) {
-            int32_t armor = reg.get<InventoryComponent>(target).get_total_armor_bonus();
-            if (armor > 0) dmg = std::max(4, dmg - armor / 2);
-        }
-
         auto& aact = reg.get<ActorComponent>(attacker);
         auto& tact = reg.get<ActorComponent>(target);
-        tact.take_damage(dmg, dmg_type);
+
+        DamageOutcome outcome = CombatSystem::apply_damage(
+            DamageSpec{
+                .attacker = attacker,
+                .target = target,
+                .base_damage = base_damage,
+                .multiplier = mod.damage_multiplier,
+                .dmg_type = dmg_type,
+                .apply_armor_reduction = true,
+                .allow_oponn_crit = true,
+                .emit_vfx = true,
+                .is_crit = false,
+                .floating_suffix = mod.is_flanked ? " 夹击!" : (mod.has_high_ground ? " 高地!" : "")
+            },
+            reg, &state, &out_logs
+        );
+        int32_t dmg = outcome.final_damage;
 
         out_logs.push_back(">>> 【战术打击】[" + aact.name + "] 命中 [" + tact.name + "] 造成 " +
                            std::to_string(dmg) + " 点伤害 " + mod.tag_summary);
 
-        if (reg.has<PositionComponent>(target)) {
+        if (dmg_type == DamageType::MoranthExplosive && reg.has<PositionComponent>(target)) {
             const auto& tpos = reg.get<PositionComponent>(target);
-            if (dmg_type == DamageType::MoranthExplosive) {
-                VfxSystem::spawn_blue_fire_explosion(state, tpos.sector, tpos.coord, tpos.elevation, 18);
-            } else {
-                VfxSystem::spawn_hit_sparks(state, tpos.sector, tpos.coord, tpos.elevation, false);
-            }
-            VfxSystem::spawn_floating_text(state, tpos.sector, tpos.coord, tpos.elevation,
-                                           "-" + std::to_string(dmg) + (mod.is_flanked ? " 夹击!" : (mod.has_high_ground ? " 高地!" : "")),
-                                           255, 200, 70, 1.3f);
+            VfxSystem::spawn_blue_fire_explosion(state, tpos.sector, tpos.coord, tpos.elevation, 18);
         }
 
         if (inflict_status.has_value() && tact.is_alive) {
             apply_status(target, *inflict_status, status_turns, status_potency, reg, state, out_logs);
         }
 
-        if (!tact.is_alive) {
-            FactionSystem::on_kill(attacker, target, reg, out_logs);
-            if (tact.faction != Faction::Bridgeburners) {
-                LootSystem::roll_enemy_loot(target, reg, state, out_logs);
-            }
-        }
         return dmg;
     }
 

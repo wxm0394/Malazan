@@ -3,6 +3,7 @@
 #include "Components/Components.hpp"
 #include "World/DarujhistanMap.hpp"
 #include "Systems/OtataralSystem.hpp"
+#include "Systems/CombatSystem.hpp"
 #include <iostream>
 #include <vector>
 #include <string>
@@ -50,7 +51,7 @@ public:
             // 跌落街面并承受坠落伤害
             pos.coord = destination;
             pos.elevation = ElevationLevel::Street;
-            actor.take_damage(25, DamageType::PhysicalSlash);
+            CombatSystem::apply_damage(NULL_ENTITY, actor_ent, 25, DamageType::PhysicalSlash, reg, nullptr, out_logs, false);
             log_msg("    * " + actor.name + " 摔落在石板路上，受到 25 点坠落钝击伤害! (HP: " + std::to_string(actor.hp) + ")");
             return true;
         }
@@ -111,7 +112,7 @@ public:
         OtataralSystem::apply_otataral_melee_bonus(attacker_ent, victim_ent, final_damage, reg, ota_logs);
         for (const auto& ol : ota_logs) log_msg("  " + ol);
 
-        vic_actor.take_damage(final_damage, DamageType::PhysicalSlash);
+        CombatSystem::apply_damage(attacker_ent, victim_ent, final_damage, DamageType::PhysicalSlash, reg, nullptr, out_logs, false, true);
 
         // 攻击者落至街面
         atk_pos.coord = vic_pos.coord;

@@ -16,6 +16,7 @@
 #include "Systems/VfxSystem.hpp"
 #include "Systems/TurnSystem.hpp"
 #include "Systems/TacticalCombatSystem.hpp"
+#include "Systems/CombatSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -363,7 +364,7 @@ private:
                 return;
             }
             if (dist <= 4) {
-                player_actor.take_damage(32, DamageType::WarrenFire);
+                CombatSystem::apply_damage(boss_ent, player_ent, 32, DamageType::WarrenFire, reg, &state, &out_logs);
                 ScreenEffects::trigger_blood_flash(state.screen_fx, 0.45f);
                 state.audio.emit_sfx(SfxEvent::WarrenCast);
                 out_logs.push_back(">>> [BOSS 技能·寒霜长矛] 雷斯特掷出冰晶长矛刺中 [" + player_actor.name
@@ -381,7 +382,7 @@ private:
                 for (auto [ent, pos, act] : reg.view<PositionComponent, ActorComponent>()) {
                     if (!act.is_alive || ent == boss_ent || pos.sector != boss_pos.sector) continue;
                     if (pos.coord.manhattan_dist(boss_pos.coord) <= tyrant.aura_radius) {
-                        act.take_damage(28, DamageType::WarrenFire);
+                        CombatSystem::apply_damage(boss_ent, ent, 28, DamageType::WarrenFire, reg, &state, &out_logs);
                         if (reg.has<TurnEnergyComponent>(ent)) {
                             reg.get<TurnEnergyComponent>(ent).energy -= 250;
                         }
@@ -393,7 +394,7 @@ private:
         } else {
             // Phase 3: 暴君灵魂震慑
             if (dist <= 4) {
-                player_actor.take_damage(48, DamageType::ChaosDisruption);
+                CombatSystem::apply_damage(boss_ent, player_ent, 48, DamageType::ChaosDisruption, reg, &state, &out_logs);
                 state.warren.azath_house_alertness = std::min(100.0f, state.warren.azath_house_alertness + 12.0f);
                 ScreenEffects::add_trauma(state.screen_fx, 0.6f);
                 ScreenEffects::trigger_blood_flash(state.screen_fx, 0.7f);
@@ -442,7 +443,7 @@ private:
 
         // 0. 帝国副官洛恩 (持有奥塔拉尔铁剑)：近距离 (<=2 格) 触发【奥塔拉尔断魔斩】
         if (actor.faction == Faction::ImperialClaw && reg.has<OtataralComponent>(ai_ent) && dist_to_player <= 2) {
-            player_actor.take_damage(34, DamageType::PhysicalSlash);
+            CombatSystem::apply_damage(ai_ent, player_ent, 34, DamageType::PhysicalSlash, reg, &state, &out_logs);
             state.rifts.local_planar_stress = std::max(0.0f, state.rifts.local_planar_stress - 12.0f);
             if (reg.has<TurnEnergyComponent>(player_ent)) {
                 reg.get<TurnEnergyComponent>(player_ent).energy -= 200;
@@ -479,7 +480,7 @@ private:
                     break;
                 }
             }
-            player_actor.take_damage(36, DamageType::PhysicalSlash);
+            CombatSystem::apply_damage(ai_ent, player_ent, 36, DamageType::PhysicalSlash, reg, &state, &out_logs);
             ai_comp.skill_cooldown = 3;
             ScreenEffects::add_trauma(state.screen_fx, 0.35f);
             state.audio.emit_sfx(SfxEvent::SwordSlash);
@@ -490,7 +491,7 @@ private:
 
         // 3. 混沌裂隙恶魔：近距离 (<=2 格) 触发【虚空脉冲】拉高空间应力
         if (actor.faction == Faction::ChaosVoidDemons && dist_to_player <= 2) {
-            player_actor.take_damage(24, DamageType::ChaosDisruption);
+            CombatSystem::apply_damage(ai_ent, player_ent, 24, DamageType::ChaosDisruption, reg, &state, &out_logs);
             state.rifts.local_planar_stress += 18.0f;
             ai_comp.skill_cooldown = 3;
             ScreenEffects::trigger_distortion_wave(state.screen_fx, 0.5f);
@@ -519,7 +520,6 @@ private:
         TacticalModifiers mod = TacticalCombatSystem::evaluate_tactical_modifiers(attacker, target, reg, map, false, &state);
         int32_t dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(atk_comp.attack_power) * mod.damage_multiplier)));
 
-        auto& target_pos = reg.get<PositionComponent>(target);
         // 奥塔拉尔仅压制沃伦魔法，不对普通物理斩击/穿刺提供常驻减伤
 
         // 装备护甲减伤
@@ -530,18 +530,20 @@ private:
             }
         }
 
-        if (state.deck.active_card.oponn_gamble_chance > 0.0f) {
-            std::uniform_real_distribution<float> d(0.0f, 1.0f);
-            if (d(state.ai_rng) < state.deck.active_card.oponn_gamble_chance) {
-                dmg *= 2;
-                out_logs.push_back("【奥彭硬币反转!】攻势受命运眷顾，暴击翻倍!");
-            }
-        }
-
-        vic_actor.take_damage(dmg, DamageType::PhysicalPierce);
-        VfxSystem::spawn_hit_sparks(state, target_pos.sector, target_pos.coord, target_pos.elevation, false);
-        VfxSystem::spawn_floating_text(state, target_pos.sector, target_pos.coord, target_pos.elevation,
-                                       "-" + std::to_string(dmg), 255, 90, 90, 1.1f);
+        DamageOutcome outcome = CombatSystem::apply_damage(
+            DamageSpec{
+                .attacker = attacker,
+                .target = target,
+                .base_damage = dmg,
+                .multiplier = 1.0f,
+                .dmg_type = DamageType::PhysicalPierce,
+                .apply_armor_reduction = false,
+                .allow_oponn_crit = true,
+                .emit_vfx = true
+            },
+            reg, &state, &out_logs
+        );
+        dmg = outcome.final_damage;
         if (target == player_ent) {
             ScreenEffects::trigger_blood_flash(state.screen_fx, 0.35f);
         }

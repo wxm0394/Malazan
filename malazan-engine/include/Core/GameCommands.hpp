@@ -121,6 +121,72 @@ public:
     }
 
     // 按配方列表索引执行莫兰斯炼金合成（直接取 get_all_recipes()[idx].type，保证按键与菜单顺序严格一致）
+    // 按 spells.json 顺序施放指定编号法术（[1]..[4] 统一走此入口，支持敌/友/自身目标与伤害类型）
+    static bool cast_spell_index(size_t spell_idx, GameContext& ctx) {
+        if (ctx.show_game_over_modal) return false;
+        const auto& spells = WarrenSystem::ordered_spells();
+        if (spell_idx >= spells.size()) return false;
+        const SpellDefinition& def = spells[spell_idx];
+
+        DarujhistanMap& map = ctx.active_map();
+        SectorId cur_sec = ctx.world ? ctx.world->active_sector_id() : SectorId::PhoenixInnQuarter;
+        Entity caster = ctx.quick_ben;
+        Entity target_ent = NULL_ENTITY;
+        Vec2i target_coord = {10, 6};
+        ElevationLevel target_elev = ElevationLevel::Street;
+        SectorId target_sec = cur_sec;
+
+        if (def.target == SpellTargetType::Self) {
+            target_ent = caster;
+            if (caster != NULL_ENTITY && ctx.reg.has<PositionComponent>(caster)) {
+                auto cp = ctx.reg.get<PositionComponent>(caster);
+                target_coord = cp.coord;
+                target_elev = cp.elevation;
+                target_sec = cp.sector;
+            }
+        } else if (def.target == SpellTargetType::Ally) {
+            Entity ctrl = ctx.controlled();
+            if (ctx.selected_target != NULL_ENTITY && ctx.reg.has<ActorComponent>(ctx.selected_target) &&
+                ctx.reg.get<ActorComponent>(ctx.selected_target).faction == Faction::Bridgeburners &&
+                ctx.reg.get<ActorComponent>(ctx.selected_target).is_alive) {
+                target_ent = ctx.selected_target;
+            } else if (ctrl != NULL_ENTITY && ctx.reg.has<ActorComponent>(ctrl) &&
+                       ctx.reg.get<ActorComponent>(ctrl).hp < ctx.reg.get<ActorComponent>(ctrl).max_hp) {
+                target_ent = ctrl;
+            }
+            if (target_ent != NULL_ENTITY && ctx.reg.has<PositionComponent>(target_ent)) {
+                auto tp = ctx.reg.get<PositionComponent>(target_ent);
+                target_coord = tp.coord;
+                target_elev = tp.elevation;
+                target_sec = tp.sector;
+            }
+        } else {
+            target_ent = find_hostile_target(ctx, cur_sec);
+            if (target_ent != NULL_ENTITY && ctx.reg.has<PositionComponent>(target_ent)) {
+                auto tp = ctx.reg.get<PositionComponent>(target_ent);
+                target_coord = tp.coord;
+                target_elev = tp.elevation;
+                target_sec = tp.sector;
+            }
+        }
+
+        std::vector<std::string> cast_logs;
+        bool cast_ok = WarrenSystem::cast_spell_by_id(
+            caster, ctx.reg, ctx.state, def.id, target_coord, &cast_logs, true, target_ent
+        );
+        for (const auto& l : cast_logs) ctx.add_log(l);
+        if (cast_ok) {
+            ctx.state.audio.emit_sfx(SfxEvent::WarrenCast);
+            if (def.damage > 0 && def.damage_type == DamageType::WarrenFire) {
+                std::vector<std::string> haz_logs;
+                HazardSystem::check_and_detonate_gas(target_coord, target_elev, ctx.reg, map, ctx.state, haz_logs, target_sec);
+                for (const auto& hl : haz_logs) ctx.add_log(hl);
+            }
+            advance_turn(ctx);
+        }
+        return cast_ok;
+    }
+
     static bool craft_recipe_index(size_t recipe_idx, GameContext& ctx) {
         if (ctx.show_game_over_modal) return false;
         const auto recipes = MoranthCraftingSystem::get_all_recipes();
@@ -323,30 +389,7 @@ public:
             }
 
             case GameAction::CastWarren: {
-                Entity target = find_hostile_target(ctx, cur_sec);
-                Vec2i target_coord = {10, 6};
-                ElevationLevel target_elev = ElevationLevel::Street;
-                SectorId target_sec = cur_sec;
-                if (target != NULL_ENTITY && ctx.reg.has<PositionComponent>(target)) {
-                    auto tp = ctx.reg.get<PositionComponent>(target);
-                    target_coord = tp.coord;
-                    target_elev = tp.elevation;
-                    target_sec = tp.sector;
-                }
-                std::vector<std::string> cast_logs;
-                bool cast_ok = WarrenSystem::cast_spell_by_id(
-                    ctx.quick_ben, ctx.reg, ctx.state, "shadowfire_tempest",
-                    target_coord, &cast_logs, true
-                );
-                for (const auto& l : cast_logs) ctx.add_log(l);
-                if (cast_ok) {
-                    ctx.state.audio.emit_sfx(SfxEvent::WarrenCast);
-                    std::vector<std::string> haz_logs;
-                    HazardSystem::check_and_detonate_gas(target_coord, target_elev, ctx.reg, map, ctx.state, haz_logs, target_sec);
-                    for (const auto& hl : haz_logs) ctx.add_log(hl);
-                    action_took_turn = true;
-                }
-                break;
+                return cast_spell_index(0, ctx);
             }
 
             case GameAction::ThrowMoranth: {

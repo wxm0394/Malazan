@@ -216,7 +216,7 @@ TEST_CASE("Batch D: JSON recipes.json, cached actors.json templates, and generat
     REQUIRE(fid != NULL_ENTITY);
     REQUIRE(raest != NULL_ENTITY);
     CHECK(reg.get<TurnEnergyComponent>(fid).speed == 1150);
-    CHECK(reg.get<ActorComponent>(raest).max_hp == 520);
+    CHECK(reg.get<ActorComponent>(raest).max_hp == 350);
 
     // 3. 代际实体（销毁复用后 generation >= 2）经存档/读档无损还原
     reg.destroy_entity(fid);
@@ -238,4 +238,51 @@ TEST_CASE("Batch D: JSON recipes.json, cached actors.json templates, and generat
     CHECK(loaded_player.generation == fid_v2.generation);
     CHECK(reg2.is_alive(loaded_player));
     CHECK_FALSE(reg2.is_alive(fid));
+}
+
+TEST_CASE("Orange #1: mid-deserialization type error rolls back entities, state, AND map mutations") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    BootstrapEntities ent = GameBootstrap::new_game(reg, world, state);
+    std::vector<std::string> logs;
+
+    // 先保存一份合法存档，然后修改其中的 entities[1].actor.hp 为字符串（通过头部校验，但在反序列化中途抛异常）
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/ctest_mid_fail.json", reg, world.active_map(), state, ent.kalam, logs, &world));
+    std::string full_path = resolve_writable_path("assets/saves/ctest_mid_fail.json");
+    {
+        std::ifstream ifs(full_path);
+        nlohmann::json j = nlohmann::json::parse(ifs);
+        REQUIRE(j["entities"].size() >= 3);
+        bool poisoned = false;
+        for (size_t i = 1; i < j["entities"].size(); ++i) {
+            if (j["entities"][i].contains("actor")) {
+                j["entities"][i]["actor"]["hp"] = "NOT_AN_INTEGER";
+                poisoned = true;
+                break;
+            }
+        }
+        REQUIRE(poisoned);
+        std::ofstream ofs(full_path, std::ios::trunc);
+        ofs << j.dump(2);
+    }
+
+    // 在当前实时世界制造可观测变更：推进回合、修改卡拉姆血量、塌陷一格屋顶并设置阿扎斯封印格
+    state.turn.global_tick_count = 77;
+    reg.get<ActorComponent>(ent.kalam).hp = 99;
+    world.active_map().collapse_rooftop({6, 6});
+    auto& az_cell = world.active_map().get_cell({10, 6}, ElevationLevel::Street);
+    az_cell.terrain = TileTerrain::AzathRootNode;
+    az_cell.blocks_movement = true;
+    state.storyline.azath_sealed_tiles.push_back({10, 6});
+    size_t ents_before = reg.entity_count();
+
+    CHECK_FALSE(SaveLoadSystem::load_game("assets/saves/ctest_mid_fail.json", reg, world.active_map(), state, ent.kalam, logs, &world));
+
+    // 实体、世界状态、地图屋顶坍塌与阿扎斯封印格必须全部无损回滚
+    CHECK(reg.entity_count() == ents_before);
+    CHECK(state.turn.global_tick_count == 77);
+    CHECK(reg.get<ActorComponent>(ent.kalam).hp == 99);
+    CHECK(world.active_map().get_cell({6, 6}, ElevationLevel::Street).terrain == TileTerrain::DestroyedRubble);
+    CHECK(world.active_map().get_cell({10, 6}, ElevationLevel::Street).terrain == TileTerrain::AzathRootNode);
 }

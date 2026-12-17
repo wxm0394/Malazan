@@ -2,6 +2,7 @@
 #include "Core/Types.hpp"
 #include "Core/ECS.hpp"
 #include "Core/WorldState.hpp"
+#include "Core/DataLoader.hpp"
 #include "Components/Components.hpp"
 #include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
@@ -194,28 +195,46 @@ public:
 private:
     static void spawn_jaghut_tyrant(Registry& reg, DarujhistanMap& map, WorldState& state) {
         (void)map;
-        Entity boss = reg.create_entity();
+        Entity boss = DataLoader::spawn_actor_from_json(
+            reg, "assets/data/actors.json", "raest_tyrant", {11, 7}, ElevationLevel::Street
+        );
+        if (boss == NULL_ENTITY) {
+            boss = reg.create_entity();
+            reg.emplace<ActorComponent>(boss, ActorComponent{
+                .name = "贾格特暴君·雷斯特 (Raest)",
+                .faction = Faction::JaghutTyrantRaest,
+                .hp = 350,
+                .max_hp = 350,
+                .is_alive = true
+            });
+            reg.emplace<PositionComponent>(boss, PositionComponent{
+                .coord = {11, 7},
+                .elevation = ElevationLevel::Street,
+                .can_climb_roofs = false,
+                .sector = SectorId::PhoenixInnQuarter
+            });
+            reg.emplace<TurnEnergyComponent>(boss, TurnEnergyComponent{.energy = 500, .speed = 900});
+            reg.emplace<AIComponent>(boss, AIComponent{
+                .state = AIBehaviorState::Combat,
+                .target_interest_pos = {10, 6},
+                .sight_range = 10,
+                .hearing_range = 12,
+                .attack_range = 3,
+                .attack_power = 48,
+                .alert_meter = 100.0f,
+                .patrol_waypoints = {{10, 6}}
+            });
+        } else {
+            reg.get<PositionComponent>(boss).sector = SectorId::PhoenixInnQuarter;
+            reg.get<TurnEnergyComponent>(boss).energy = 500;
+            if (reg.has<AIComponent>(boss)) {
+                auto& ai = reg.get<AIComponent>(boss);
+                ai.state = AIBehaviorState::Combat;
+                ai.target_interest_pos = {10, 6};
+                ai.alert_meter = 100.0f;
+            }
+        }
         state.storyline.boss_raest_entity = boss;
-
-        reg.emplace<ActorComponent>(boss, ActorComponent{
-            .name = "贾格特暴君·雷斯特 (Raest)",
-            .faction = Faction::JaghutTyrantRaest,
-            .hp = 350,
-            .max_hp = 350,
-            .is_alive = true
-        });
-
-        reg.emplace<PositionComponent>(boss, PositionComponent{
-            .coord = {11, 7},
-            .elevation = ElevationLevel::Street,
-            .can_climb_roofs = false,
-            .sector = SectorId::PhoenixInnQuarter
-        });
-
-        reg.emplace<TurnEnergyComponent>(boss, TurnEnergyComponent{
-            .energy = 500,
-            .speed = 900
-        });
 
         bool weakened = state.quests.raest_finnest_weakened;
         reg.emplace<JaghutTyrantComponent>(boss, JaghutTyrantComponent{
@@ -227,17 +246,6 @@ private:
             .phase = BossPhase::Phase1_FrostBastion,
             .bulwark_cooldown = 0,
             .phase3_rift_opened = false
-        });
-
-        reg.emplace<AIComponent>(boss, AIComponent{
-            .state = AIBehaviorState::Combat,
-            .target_interest_pos = {10, 6},
-            .sight_range = 10,
-            .hearing_range = 12,
-            .attack_range = 3,
-            .attack_power = 48,
-            .alert_meter = 100.0f,
-            .patrol_waypoints = {{10, 6}}
         });
     }
 };

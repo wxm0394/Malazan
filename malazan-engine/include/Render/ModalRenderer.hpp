@@ -6,6 +6,7 @@
 #include "Components/InventoryComponent.hpp"
 #include "Components/DragnipurComponent.hpp"
 #include "Systems/MoranthCraftingSystem.hpp"
+#include "Systems/WarrenSystem.hpp"
 #include "Story/NarrativeSystem.hpp"
 #include "Render/Font8x8.hpp"
 #include "Render/ViewportState.hpp"
@@ -205,6 +206,53 @@ public:
         dy += 30.0f;
         FontRenderer::draw_text(renderer, "CLICK OR PRESS [8/X/ESC] TO CLOSE WAGON VIEW", dx, dy, 1.4f, {255, 215, 0, 255});
         vp.ui_buttons.push_back(UiHitBox{dx - 4.0f, dy - 2.0f, 380.0f, 24.0f, static_cast<uint32_t>(SDLK_ESCAPE), 0});
+    }
+
+    static void render_spell_modal(SDL_Renderer* renderer, ViewportState& vp, Registry& reg, const WorldState& state, Entity quick_ben) {
+        SDL_FRect box{150.0f, 110.0f, 700.0f, 470.0f};
+        SDL_SetRenderDrawColor(renderer, 16, 14, 28, 248);
+        SDL_RenderFillRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, 175, 110, 255, 255);
+        SDL_RenderRect(renderer, &box);
+
+        float cx = 180.0f;
+        float cy = 140.0f;
+        FontRenderer::draw_text(renderer, "=== QUICK BEN'S WARREN SPELLBOOK (spells.json) ===", cx, cy, 1.75f, {200, 145, 255, 255});
+        cy += 28.0f;
+        if (quick_ben != NULL_ENTITY && reg.has<WarrenChannelerComponent>(quick_ben)) {
+            const auto& wc = reg.get<WarrenChannelerComponent>(quick_ben);
+            std::string st = "Stress: " + std::to_string(static_cast<int32_t>(wc.current_stress)) + "/" +
+                             std::to_string(static_cast<int32_t>(wc.max_safe_stress)) +
+                             " | Azath Alert: " + std::to_string(static_cast<int32_t>(state.warren.azath_house_alertness)) + "%";
+            FontRenderer::draw_text(renderer, st, cx, cy, 1.35f, {150, 220, 255, 255});
+        }
+        cy += 34.0f;
+
+        const auto& spells = WarrenSystem::ordered_spells();
+        for (size_t i = 0; i < spells.size() && i < 4; ++i) {
+            const auto& sp = spells[i];
+            int32_t cd = 0;
+            auto cd_it = state.warren.spell_cooldowns.find(sp.id);
+            if (cd_it != state.warren.spell_cooldowns.end()) cd = cd_it->second;
+            bool ready = (cd <= 0);
+            std::string tgt = (sp.target == SpellTargetType::Self) ? "Self"
+                            : ((sp.target == SpellTargetType::Ally) ? "Ally" : "Enemy");
+            std::string title = "[" + std::to_string(i + 1) + "] " + sp.name +
+                                " | Tgt:" + tgt + " Rng:" + std::to_string(sp.range) +
+                                (ready ? " [READY]" : (" [CD:" + std::to_string(cd) + "]"));
+            SDL_FRect row_r{cx, cy - 2.0f, 640.0f, 62.0f};
+            SDL_SetRenderDrawColor(renderer, ready ? 32 : 22, ready ? 26 : 20, ready ? 52 : 30, 225);
+            SDL_RenderFillRect(renderer, &row_r);
+            SDL_SetRenderDrawColor(renderer, ready ? 185 : 80, ready ? 120 : 80, ready ? 255 : 95, 225);
+            SDL_RenderRect(renderer, &row_r);
+            SDL_Keycode rkey = (i == 0) ? SDLK_1 : ((i == 1) ? SDLK_2 : ((i == 2) ? SDLK_3 : SDLK_4));
+            vp.ui_buttons.push_back(UiHitBox{row_r.x, row_r.y, row_r.w, row_r.h, static_cast<uint32_t>(rkey), static_cast<int32_t>(i)});
+            FontRenderer::draw_text(renderer, title, cx + 10.0f, cy + 6.0f, 1.4f,
+                                    ready ? SDL_Color{255, 245, 255, 255} : SDL_Color{140, 140, 150, 255});
+            FontRenderer::draw_text(renderer, sp.description, cx + 10.0f, cy + 32.0f, 1.15f, {185, 195, 220, 255});
+            cy += 72.0f;
+        }
+        FontRenderer::draw_text(renderer, "Press [1]-[4] or Click to Cast | [ESC] Close", cx, cy + 8.0f, 1.3f, {160, 170, 195, 255});
     }
 
     static void render_crafting_modal(SDL_Renderer* renderer, ViewportState& vp, Registry& reg, Entity kalam) {
