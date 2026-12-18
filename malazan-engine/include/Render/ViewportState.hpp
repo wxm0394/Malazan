@@ -53,7 +53,9 @@ struct ViewportState {
     Entity active_dialogue_npc{NULL_ENTITY};
     DialogueNode current_dialogue;
 
-    // 鼠标交互、目标选择与路径预览状态 (Phase 7)
+    // 鼠标交互、悬停反馈、目标选择与路径预览状态
+    float mouse_x{-1.0f};
+    float mouse_y{-1.0f};
     std::optional<Vec2i> hovered_tile;
     Entity selected_target{NULL_ENTITY};
     std::vector<PathNode> active_mouse_path;
@@ -69,10 +71,22 @@ struct ViewportState {
     // 可选大世界区块管理器指针
     WorldManager* world{nullptr};
 
+    [[nodiscard]] bool is_hovered(const SDL_FRect& r) const {
+        return mouse_x >= r.x && mouse_x <= (r.x + r.w) &&
+               mouse_y >= r.y && mouse_y <= (r.y + r.h);
+    }
+
+    [[nodiscard]] bool has_blocking_modal() const {
+        return show_title_screen || show_help_modal ||
+               show_inventory || show_dragnipur_wagon || show_crafting_modal ||
+               show_spell_modal || show_chronicle_modal || show_epilogue_modal ||
+               show_game_over_modal || active_dialogue_npc != NULL_ENTITY;
+    }
+
     // 响应式布局计算：根据当前窗口尺寸动态分割左侧等距地图区与右侧 HUD 面板
     [[nodiscard]] float map_panel_width() const {
         float w = static_cast<float>(std::max(width, 640));
-        float hud_panel = std::clamp(w * 0.375f, 380.0f, 540.0f);
+        float hud_panel = std::clamp(w * 0.34f, 360.0f, 490.0f);
         return std::max(320.0f, w - hud_panel);
     }
 
@@ -93,6 +107,20 @@ struct ViewportState {
         return std::clamp(static_cast<float>(height) * 0.135f, 82.0f, 126.0f);
     }
 
+    // 底部战术技能栏几何（位于地图区底部、小地图右侧，零重叠）
+    [[nodiscard]] SDL_FRect hotbar_rect() const {
+        float map_w = map_panel_width();
+        float left_bound = show_minimap
+            ? (MinimapGeometry::PANEL_X + MinimapGeometry::PANEL_W + 12.0f)
+            : 16.0f;
+        float avail_w = std::max(240.0f, map_w - left_bound - 14.0f);
+        float bar_w = std::min(560.0f, avail_w);
+        float bar_x = left_bound + std::max(0.0f, (avail_w - bar_w) * 0.5f);
+        float bar_h = 58.0f;
+        float bar_y = static_cast<float>(height) - bar_h - 12.0f;
+        return SDL_FRect{bar_x, bar_y, bar_w, bar_h};
+    }
+
     void advance_tutorial(int next_step) {
         if (show_tutorial && tutorial_step < next_step) {
             tutorial_step = next_step;
@@ -105,7 +133,7 @@ struct ViewportState {
     void add_log(const std::string& msg) {
         std::cout << msg << "\n";
         logs.push_back(msg);
-        if (logs.size() > 14) {
+        if (logs.size() > 16) {
             logs.pop_front();
         }
     }

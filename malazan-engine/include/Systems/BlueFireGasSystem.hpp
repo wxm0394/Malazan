@@ -4,6 +4,7 @@
 #include "Components/InventoryComponent.hpp"
 #include "Components/BossComponent.hpp"
 #include "World/DarujhistanMap.hpp"
+#include "World/HazardSystem.hpp"
 #include "Systems/CombatSystem.hpp"
 #include <iostream>
 #include <cmath>
@@ -52,13 +53,16 @@ public:
                 Vec2i target{center.x + dx, center.y + dy};
                 if (!map.in_bounds(target)) continue;
 
-                // 距爆心 2 格内的屋顶直接震塌
+                // 距爆心 2 格内的屋顶直接震塌，并触发屋顶单位坠落与眩晕
                 if (center.manhattan_dist(target) <= 2) {
-                    map.collapse_rooftop(target);
+                    HazardSystem::collapse_rooftop_with_fall(target, reg, map, state, node.sector, out_logs, instigator);
                 }
             }
         }
         log_msg("    * 剧烈冲击波震碎附近建筑拱顶，瓦砾崩塌至小巷中！");
+        if (state) {
+            HazardSystem::spawn_fire(*state, center, node.elevation, 2, 18, node.sector);
+        }
 
         // 2. 波及同区块同高度层（街面殉爆可波及屋顶，不穿透地下墓穴与其他区块）的所有生物
         for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
@@ -162,7 +166,7 @@ public:
                 for (int32_t dx = -3; dx <= 3; ++dx) {
                     Vec2i target{target_coord.x + dx, target_coord.y + dy};
                     if (map.in_bounds(target)) {
-                        map.collapse_rooftop(target);
+                        HazardSystem::collapse_rooftop_with_fall(target, reg, map, state, throw_sector, out_logs, thrower);
                     }
                 }
             }

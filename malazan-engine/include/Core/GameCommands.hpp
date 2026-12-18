@@ -677,6 +677,10 @@ public:
         SideQuestSystem::update_quests(ctx.reg, ctx.state, ctrl, quest_logs);
         for (const auto& ql : quest_logs) ctx.add_log(ql);
 
+        std::vector<std::string> env_logs;
+        HazardSystem::update_environment(ctx.reg, active_m, ctx.state, env_logs, ctx.active_sector());
+        for (const auto& el : env_logs) ctx.add_log(el);
+
         std::vector<std::string> rift_logs;
         WarrenRiftSystem::update_rifts(ctx.reg, active_m, ctx.state, rift_logs);
         for (const auto& rl : rift_logs) ctx.add_log(rl);
@@ -693,6 +697,15 @@ public:
         CombatSystem::cleanup_expired_corpses(
             ctx.reg, ctx.state, static_cast<int32_t>(ctx.state.turn.global_tick_count), &ctx.selected_target
         );
+
+        // 若当前主控因屋顶坍塌坠落至街面，同步视口层级
+        if (ctrl != NULL_ENTITY && ctx.reg.has<PositionComponent>(ctrl)) {
+            const auto& cpos = ctx.reg.get<PositionComponent>(ctrl);
+            if (ctx.view_elevation == ElevationLevel::Rooftop && cpos.elevation == ElevationLevel::Street &&
+                active_m.in_bounds(cpos.coord) && active_m.get_cell(cpos.coord, ElevationLevel::Rooftop).roof_collapsed) {
+                ctx.view_elevation = ElevationLevel::Street;
+            }
+        }
 
         // 玩家阵亡判定
         if (ctx.kalam != NULL_ENTITY && ctx.reg.has<ActorComponent>(ctx.kalam) &&

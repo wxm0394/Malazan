@@ -106,10 +106,16 @@ public:
                 }
             }
 
+            SectorId active_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
             for (const auto& cloud : state.hazards.active_gas_clouds) {
-                if (cloud.elev == ElevationLevel::Underground) {
+                if (cloud.sector == active_sec && cloud.elev == ElevationLevel::Underground) {
                     IsometricRenderer::draw_iso_gas_cloud(renderer, static_cast<float>(cloud.pos.x), static_cast<float>(cloud.pos.y),
                                                          -1.0f, origin_x, origin_y, cloud.concentration, pulse);
+                }
+            }
+            for (const auto& fire : state.hazards.active_fires) {
+                if (fire.sector == active_sec && fire.elev == ElevationLevel::Underground && fire.turns_remaining > 0) {
+                    draw_blue_fire_tile(renderer, fire.pos, -1.0f, origin_x, origin_y, pulse);
                 }
             }
         } else {
@@ -167,10 +173,16 @@ public:
                     }
                 }
             }
+            SectorId active_sec = vp.world ? vp.world->active_sector_id() : SectorId::PhoenixInnQuarter;
             for (const auto& cloud : state.hazards.active_gas_clouds) {
-                if (cloud.elev == ElevationLevel::Street) {
+                if (cloud.sector == active_sec && cloud.elev == ElevationLevel::Street) {
                     IsometricRenderer::draw_iso_gas_cloud(renderer, static_cast<float>(cloud.pos.x), static_cast<float>(cloud.pos.y),
                                                          0.0f, origin_x, origin_y, cloud.concentration, pulse);
+                }
+            }
+            for (const auto& fire : state.hazards.active_fires) {
+                if (fire.sector == active_sec && fire.elev == ElevationLevel::Street && fire.turns_remaining > 0) {
+                    draw_blue_fire_tile(renderer, fire.pos, 0.0f, origin_x, origin_y, pulse);
                 }
             }
         }
@@ -492,6 +504,27 @@ public:
     }
 
 private:
+    static void draw_blue_fire_tile(
+        SDL_Renderer* renderer,
+        Vec2i tile,
+        float gz,
+        float origin_x,
+        float origin_y,
+        float pulse
+    ) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        float flick = 0.78f + 0.22f * std::sin(pulse * 7.5f + static_cast<float>(tile.x * 5 + tile.y * 3));
+        IsometricRenderer::draw_iso_tile(
+            renderer, static_cast<float>(tile.x), static_cast<float>(tile.y), gz, origin_x, origin_y,
+            {0.05f, 0.55f, 0.98f, 0.36f * flick}
+        );
+        SDL_FPoint c = IsometricRenderer::world_to_screen(static_cast<float>(tile.x), static_cast<float>(tile.y), gz, origin_x, origin_y);
+        float sway = std::sin(pulse * 6.0f + static_cast<float>(tile.x + tile.y)) * 3.0f;
+        IsometricRenderer::draw_filled_tri(renderer, {c.x - 9.0f, c.y + 1.0f}, {c.x - 1.0f, c.y + 1.0f}, {c.x - 5.0f + sway, c.y - 16.0f * flick}, {0.10f, 0.78f, 1.0f, 0.85f});
+        IsometricRenderer::draw_filled_tri(renderer, {c.x - 2.0f, c.y + 2.0f}, {c.x + 8.0f, c.y + 2.0f}, {c.x + 3.0f - sway, c.y - 20.0f * flick}, {0.35f, 0.90f, 1.0f, 0.90f});
+        IsometricRenderer::draw_filled_tri(renderer, {c.x - 4.0f, c.y + 1.0f}, {c.x + 4.0f, c.y + 1.0f}, {c.x + sway * 0.5f, c.y - 11.0f * flick}, {0.88f, 0.98f, 1.0f, 0.92f});
+    }
+
     static void classify_actor_visual(
         const ActorComponent& actor,
         SDL_FColor& color,

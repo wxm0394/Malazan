@@ -343,8 +343,17 @@ struct GasCloud {
     SectorId sector{SectorId::PhoenixInnQuarter};
 };
 
+struct BurningTile {
+    Vec2i pos{0, 0};
+    ElevationLevel elev{ElevationLevel::Street};
+    int32_t turns_remaining{3};
+    int32_t burn_damage{18};
+    SectorId sector{SectorId::PhoenixInnQuarter};
+};
+
 struct HazardState {
     std::vector<GasCloud> active_gas_clouds;
+    std::vector<BurningTile> active_fires;
 };
 
 // ============================================================================

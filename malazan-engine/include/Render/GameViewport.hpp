@@ -73,11 +73,7 @@ public:
         m_vp.add_log(atlas_ok
             ? "[精灵图集] 已加载 SDL3 原生像素图集 ([F3] 切换 像素图集 / 2.5D 矢量模式)"
             : "[精灵图集] 未找到 .bmp 图集，自动回退至 2.5D 矢量渲染模式");
-        m_vp.add_log("[F1] 操作指南 | [F2] 新手引导 | [F3] 图集/矢量切换 | [F4] 敌人视野扇区与巡逻意图");
-        m_vp.add_log("[P] 穿过附近金色传送门实现多区块无缝切图 (凤凰客栈 / 古墓 / 丘陵 / 西蒙迪庄园 / 蓝湖畔)");
-        m_vp.add_log("[TAB] 循环切换 街面 / 屋顶 / 地下墓穴 立体层级视口 | [G] 上下穿行下水道铁格栅梯");
-        m_vp.add_log("[F5] 全实体快速存档 | [F9] 全实体快速读档 | [E] NPC 对话 | [8/X] 德拉格尼普尔");
-        m_vp.add_log("[左键] 点击寻路/选目标/点选按钮与小地图 | [右键] 取消锁定 | [W,A,S,D] 移动/飞跃");
+        m_vp.add_log("提示：按 [F1] 查看完整操作指南，悬停地图格可查看地形与敌情提示卡。");
         return true;
     }
 
@@ -216,7 +212,7 @@ private:
             }
         } else {
             MinimapRenderer::render_minimap(m_renderer, m_vp, reg, map, state, kalam, pulse);
-            HudRenderer::render_hud(m_renderer, m_vp, reg, state, kalam, quick_ben, claw);
+            HudRenderer::render_hud(m_renderer, m_vp, reg, map, state, kalam, quick_ben, claw);
 
             if (m_vp.show_inventory) {
                 ModalRenderer::render_inventory_modal(m_renderer, m_vp, reg, kalam);

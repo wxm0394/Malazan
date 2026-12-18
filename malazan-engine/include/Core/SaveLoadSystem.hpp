@@ -399,6 +399,18 @@ public:
                 });
             }
             root["gas_clouds"] = gas_arr;
+            json fire_arr = json::array();
+            for (const auto& f : state.hazards.active_fires) {
+                fire_arr.push_back({
+                    {"x", f.pos.x},
+                    {"y", f.pos.y},
+                    {"elevation", static_cast<uint8_t>(f.elev)},
+                    {"turns_remaining", f.turns_remaining},
+                    {"burn_damage", f.burn_damage},
+                    {"sector", static_cast<uint8_t>(f.sector)}
+                });
+            }
+            root["burning_tiles"] = fire_arr;
 
             // 5. 沃伦裂隙状态
             root["local_planar_stress"] = state.rifts.local_planar_stress;
@@ -1049,6 +1061,19 @@ public:
                         .concentration = g.value("concentration", 80.0f),
                         .is_combustible = g.value("is_combustible", true),
                         .sector = static_cast<SectorId>(g.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
+                    });
+                }
+            }
+
+            state.hazards.active_fires.clear();
+            if (root.contains("burning_tiles")) {
+                for (const auto& f : root["burning_tiles"]) {
+                    state.hazards.active_fires.push_back(BurningTile{
+                        .pos = {f.value("x", 0), f.value("y", 0)},
+                        .elev = static_cast<ElevationLevel>(f.value("elevation", static_cast<uint8_t>(ElevationLevel::Street))),
+                        .turns_remaining = f.value("turns_remaining", 2),
+                        .burn_damage = f.value("burn_damage", 18),
+                        .sector = static_cast<SectorId>(f.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
                     });
                 }
             }
