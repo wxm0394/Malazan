@@ -138,6 +138,16 @@ public:
                 std::vector<std::string> pov_logs;
                 NarrativeSystem::cycle_pov(state, pov_logs);
                 for (const auto& l : pov_logs) vp.add_log(l);
+            } else if (key == SDLK_1 || key == SDLK_KP_1 ||
+                       key == SDLK_2 || key == SDLK_KP_2 ||
+                       key == SDLK_3 || key == SDLK_KP_3 ||
+                       key == SDLK_4 || key == SDLK_KP_4) {
+                NarrativePov target_pov = NarrativePov::Kalam_Bridgeburners;
+                if (key == SDLK_2 || key == SDLK_KP_2) target_pov = NarrativePov::Paran_AdjunctTrail;
+                else if (key == SDLK_3 || key == SDLK_KP_3) target_pov = NarrativePov::Crokus_PhoenixInn;
+                else if (key == SDLK_4 || key == SDLK_KP_4) target_pov = NarrativePov::Rake_MoonsSpawn;
+                state.narrative.active_pov = target_pov;
+                vp.add_log("【群像视角】已切换至：" + NarrativeSystem::pov_name(target_pov));
             }
             return;
         }
@@ -363,8 +373,14 @@ public:
     }
 
     static void handle_mouse_motion(float mx, float my, ViewportState& vp, const DarujhistanMap& map) {
-        if (vp.show_title_screen || vp.show_help_modal ||
-            mx >= vp.map_panel_width() || (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height))) {
+        vp.mouse_x = mx;
+        vp.mouse_y = my;
+        SDL_FRect hb = vp.hotbar_rect();
+        bool in_hotbar = (mx >= hb.x && mx <= hb.x + hb.w && my >= hb.y && my <= hb.y + hb.h);
+        if (vp.has_blocking_modal() ||
+            mx >= vp.map_panel_width() ||
+            (vp.show_minimap && MinimapGeometry::in_panel(mx, my, vp.height)) ||
+            in_hotbar) {
             vp.hovered_tile.reset();
             return;
         }
@@ -392,6 +408,21 @@ public:
             for (auto it = vp.ui_buttons.rbegin(); it != vp.ui_buttons.rend(); ++it) {
                 if (it->contains(mx, my)) {
                     state.audio.emit_sfx(SfxEvent::UiClick);
+                    if (it->action_key == static_cast<uint32_t>(SDLK_Y) && it->payload >= 1 && it->payload <= 3) {
+                        SquadMemberSlot target_slot = SquadMemberSlot::Kalam;
+                        Entity target_ent = kalam;
+                        if (it->payload == 2) { target_slot = SquadMemberSlot::QuickBen; target_ent = quick_ben; }
+                        else if (it->payload == 3) { target_slot = SquadMemberSlot::Fiddler; target_ent = state.squad.fiddler_entity; }
+                        if (target_ent != NULL_ENTITY && reg.has<ActorComponent>(target_ent) && reg.get<ActorComponent>(target_ent).is_alive) {
+                            state.squad.active_slot = target_slot;
+                            if (reg.has<PositionComponent>(target_ent)) {
+                                vp.view_elevation = reg.get<PositionComponent>(target_ent).elevation;
+                                vp.update_fov(reg, map, target_ent);
+                            }
+                            vp.add_log("【小队切人】当前主控切换为：" + reg.get<ActorComponent>(target_ent).name);
+                            return;
+                        }
+                    }
                     handle_key(static_cast<SDL_Keycode>(it->action_key), vp, reg, map, state, kalam, quick_ben, claw);
                     return;
                 }
