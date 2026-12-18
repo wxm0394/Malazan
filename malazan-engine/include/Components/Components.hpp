@@ -115,6 +115,11 @@ struct MoranthMunitionComponent {
     }
 };
 
+// OpenXcom 风格反应力组件（用于警戒伏击反应分数 = reactions * (energy / 1000)）
+struct ReactionComponent {
+    int32_t reactions{50};
+};
+
 // 高度优势战术修正
 struct TacticalElevationComponent {
     float high_ground_dmg_bonus{0.35f}; // 屋顶攻击街面目标的伤害加成 (+35%)

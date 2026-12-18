@@ -197,6 +197,11 @@ public:
                         .speed = t.value("speed", 1000)
                     });
 
+                    // ReactionComponent (OpenXcom 风格反应力，缺省 50)
+                    reg.emplace<ReactionComponent>(ent, ReactionComponent{
+                        .reactions = t.value("reactions", 50)
+                    });
+
                     // WarrenChannelerComponent
                     if (t.contains("warren_affinities")) {
                         WarrenChannelerComponent channeler;

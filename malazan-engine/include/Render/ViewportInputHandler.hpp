@@ -535,7 +535,7 @@ public:
                     for (const auto& al : atk_logs) vp.add_log(al);
                     vp.active_mouse_path.clear();
                     vp.advance_tutorial(2);
-                    advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw);
+                    advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw, 600);
                     return;
                 }
                 vp.add_log("【锁定目标】" + target_act.name + " (HP " + std::to_string(target_act.hp) +
@@ -560,7 +560,7 @@ public:
                        std::to_string(k_pos.coord.y) + ")，剩余 " +
                        std::to_string(vp.active_mouse_path.size() - 1) + " 步。");
             vp.advance_tutorial(1);
-            advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw);
+            advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw, 250);
         } else {
             vp.active_mouse_path.clear();
             vp.add_log("【鼠标寻路】目标坐标 (" + std::to_string(tile.x) + "," +
@@ -612,10 +612,11 @@ private:
 
     static void advance_via_commands(
         ViewportState& vp, Registry& reg, DarujhistanMap& map,
-        WorldState& state, Entity& kalam, Entity& quick_ben, Entity& claw
+        WorldState& state, Entity& kalam, Entity& quick_ben, Entity& claw,
+        int32_t action_cost = 1000
     ) {
         GameContext ctx = make_ctx(vp, reg, map, state, kalam, quick_ben, claw);
-        GameCommands::advance_turn(ctx);
+        GameCommands::consume_action_energy_and_maybe_advance(ctx, action_cost);
         sync_from_ctx(vp, ctx);
     }
 

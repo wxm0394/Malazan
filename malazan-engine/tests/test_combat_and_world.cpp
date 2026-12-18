@@ -380,9 +380,12 @@ TEST_CASE("Gameplay polish: non-hostile spell guard, stealth TTL & break, Act1 l
     ctx.selected_target = ent.claw_agent;
     REQUIRE(GameCommands::cast_spell_index(0, ctx)); // shadowfire_tempest
     CHECK_FALSE(reg.get<StealthComponent>(ent.quick_ben).in_stealth);
-    // 再推进 2 回合（卡拉姆隐匿从 2 -> 1 -> 0 到期解除）
+    // 按比例行动力：若施法未交出世界回合，隐匿剩余 3 回合需推进 3 次世界回合到期解除
     GameCommands::execute(GameAction::Wait, ctx);
     GameCommands::execute(GameAction::Wait, ctx);
+    if (reg.get<StealthComponent>(ent.kalam).in_stealth) {
+        GameCommands::execute(GameAction::Wait, ctx);
+    }
     CHECK_FALSE(reg.get<StealthComponent>(ent.kalam).in_stealth);
 
     // 3. just_cast_spell_id 存档往返保留
@@ -674,4 +677,144 @@ TEST_CASE("OpenXcom + BrogueCE: rooftop collapse fall+stun, gas diffusion, grate
     HazardSystem::spawn_gas_leak(state, {10, 4}, ElevationLevel::Street, 45.0f, SectorId::PhoenixInnQuarter);
     REQUIRE(HazardSystem::check_and_detonate_gas({10, 4}, ElevationLevel::Street, reg, map, state, logs, SectorId::PhoenixInnQuarter));
     CHECK(reg.get<ActorComponent>(alley_victim).hp == 120 - 65);
+}
+
+TEST_CASE("Proportional action energy cost allows chained light actions and skips AI on zero-cost UI") {
+    Registry reg;
+    WorldManager world = WorldManager::create_darujhistan_world();
+    WorldState state;
+    DataLoader::load_spells("assets/data/spells.json");
+
+    Entity kalam = reg.create_entity();
+    reg.emplace<ActorComponent>(kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 180, 180, true, "kalam_mekhar"});
+    reg.emplace<PositionComponent>(kalam, PositionComponent{
+        .coord = {1, 14}, .elevation = ElevationLevel::Street, .can_climb_roofs = true, .rooftop_jump_range = 3, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<TurnEnergyComponent>(kalam, TurnEnergyComponent{.energy = 1350, .speed = 1350});
+    reg.emplace<ReactionComponent>(kalam, ReactionComponent{.reactions = 70});
+
+    Entity qben = reg.create_entity();
+    reg.emplace<ActorComponent>(qben, ActorComponent{"快本·阿达汉", Faction::Bridgeburners, 120, 120, true, "quick_ben"});
+    reg.emplace<PositionComponent>(qben, PositionComponent{
+        .coord = {1, 13}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<TurnEnergyComponent>(qben, TurnEnergyComponent{.energy = 1100, .speed = 1100});
+    WarrenChannelerComponent wc;
+    wc.max_safe_stress = 110.0f;
+    wc.affinities[WarrenType::Telas] = 85.0f;
+    wc.affinities[WarrenType::Rashan] = 90.0f;
+    reg.emplace<WarrenChannelerComponent>(qben, std::move(wc));
+
+    Entity enemy = reg.create_entity();
+    reg.emplace<ActorComponent>(enemy, ActorComponent{"帝国爪牙特工", Faction::ImperialClaw, 110, 110, true, "claw_assassin"});
+    reg.emplace<PositionComponent>(enemy, PositionComponent{
+        .coord = {12, 14}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<TurnEnergyComponent>(enemy, TurnEnergyComponent{.energy = 0, .speed = 1000});
+    AIComponent ai;
+    ai.state = AIBehaviorState::Patrol;
+    ai.patrol_waypoints = {{12, 14}, {13, 14}};
+    reg.emplace<AIComponent>(enemy, std::move(ai));
+
+    state.squad.kalam_entity = kalam;
+    state.squad.quick_ben_entity = qben;
+    state.squad.active_slot = SquadMemberSlot::Kalam;
+
+    GameContext ctx{
+        .reg = reg, .world = &world, .fallback_map = &world.active_map(), .state = state,
+        .kalam = kalam, .quick_ben = qben, .claw = enemy, .selected_target = enemy,
+        .view_elevation = ElevationLevel::Street,
+        .show_game_over_modal = false, .show_epilogue_modal = false, .logs = {}
+    };
+
+    // 1. 0 消耗动作（切换视口层级）不扣能量也不推进世界 tick
+    uint64_t tick0 = state.turn.global_tick_count;
+    CHECK(GameCommands::action_cost(GameAction::ToggleElevation) == 0);
+    GameCommands::execute(GameAction::ToggleElevation, ctx);
+    CHECK(reg.get<TurnEnergyComponent>(kalam).energy == 1350);
+    CHECK(state.turn.global_tick_count == tick0);
+    ctx.view_elevation = ElevationLevel::Street;
+
+    // 2. 速度 1350、起始能量 1350：第一次移动 (-250 -> 1100 >= 1000) 不交出回合，AI 不动
+    REQUIRE(GameCommands::execute(GameAction::MoveEast, ctx));
+    CHECK(reg.get<TurnEnergyComponent>(kalam).energy == 1100);
+    CHECK(state.turn.global_tick_count == tick0);
+
+    // 3. 第二次移动 (-250 -> 850 < 1000) 交出回合，推进世界 tick 并重新充能回 >=1000
+    REQUIRE(GameCommands::execute(GameAction::MoveEast, ctx));
+    CHECK(state.turn.global_tick_count > tick0);
+    CHECK(reg.get<TurnEnergyComponent>(kalam).energy >= 1000);
+
+    // 4. 施法 (-600) 紧接移动 (-250)：验证累计扣能而非双倍扣 1000
+    reg.get<TurnEnergyComponent>(kalam).energy = 1900;
+    uint64_t tick_before_spell = state.turn.global_tick_count;
+    REQUIRE(GameCommands::cast_spell_index(2, ctx)); // rashan_veil -> 600 cost -> 1300 >= 1000
+    CHECK(reg.get<TurnEnergyComponent>(kalam).energy == 1300);
+    CHECK(state.turn.global_tick_count == tick_before_spell);
+    REQUIRE(GameCommands::execute(GameAction::MoveEast, ctx)); // 250 cost -> 1050 >= 1000
+    CHECK(reg.get<TurnEnergyComponent>(kalam).energy == 1050);
+    CHECK(state.turn.global_tick_count == tick_before_spell);
+}
+
+TEST_CASE("Reaction-score overwatch compares reactions*energy, honors stealth ambush, and preserves failed shots") {
+    Registry reg;
+    DarujhistanMap map(16, 16);
+    WorldState state;
+    std::vector<std::string> logs;
+
+    Entity kalam = reg.create_entity();
+    reg.emplace<ActorComponent>(kalam, ActorComponent{"卡拉姆·梅哈尔", Faction::Bridgeburners, 180, 180, true, "kalam_mekhar"});
+    reg.emplace<PositionComponent>(kalam, PositionComponent{
+        .coord = {4, 14}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<TurnEnergyComponent>(kalam, TurnEnergyComponent{.energy = 1000, .speed = 1350});
+    reg.emplace<ReactionComponent>(kalam, ReactionComponent{.reactions = 70});
+    reg.emplace<StealthComponent>(kalam, StealthComponent{.in_stealth = false, .stealth_power = 85.0f, .stealth_turns = 0});
+
+    Entity claw = reg.create_entity();
+    reg.emplace<ActorComponent>(claw, ActorComponent{"帝国爪牙特工", Faction::ImperialClaw, 120, 120, true, "claw_assassin"});
+    reg.emplace<PositionComponent>(claw, PositionComponent{
+        .coord = {6, 14}, .elevation = ElevationLevel::Street, .sector = SectorId::PhoenixInnQuarter
+    });
+    reg.emplace<TurnEnergyComponent>(claw, TurnEnergyComponent{.energy = 300, .speed = 1050});
+    reg.emplace<ReactionComponent>(claw, ReactionComponent{.reactions = 50});
+
+    // 1. 警戒方反应力 70 × 1.0 = 70 > 移动方 50 × 0.3 = 15 -> 拦截命中，消耗哨戒次数
+    REQUIRE(TacticalCombatSystem::enter_overwatch(kalam, SquadMemberSlot::Kalam, reg, state, logs));
+    int32_t hp0 = reg.get<ActorComponent>(claw).hp;
+    CHECK(TacticalCombatSystem::check_overwatch_triggers(claw, reg, map, state, logs));
+    CHECK(reg.get<ActorComponent>(claw).hp < hp0);
+    CHECK(state.tactics.active_overwatches.empty());
+
+    // 2. 警戒方低能量 (70 × 0.2 = 14) <= 移动方满能量 (65 × 1.0 = 65) -> 判定失败，哨戒保留且打印玩家提示
+    reg.get<TurnEnergyComponent>(kalam).energy = 200;
+    reg.get<TurnEnergyComponent>(claw).energy = 1000;
+    reg.get<ReactionComponent>(claw).reactions = 65;
+    REQUIRE(TacticalCombatSystem::enter_overwatch(kalam, SquadMemberSlot::Kalam, reg, state, logs));
+    int32_t hp1 = reg.get<ActorComponent>(claw).hp;
+    logs.clear();
+    CHECK_FALSE(TacticalCombatSystem::check_overwatch_triggers(claw, reg, map, state, logs));
+    CHECK(reg.get<ActorComponent>(claw).hp == hp1);
+    REQUIRE(state.tactics.active_overwatches.size() == 1);
+    CHECK(state.tactics.active_overwatches[0].shots_remaining == 1);
+    CHECK_FALSE(logs.empty());
+
+    // 3. 隐匿伏击例外：警戒方低能量但处于隐匿状态 -> 必定命中且破隐
+    reg.get<StealthComponent>(kalam).in_stealth = true;
+    reg.get<StealthComponent>(kalam).stealth_turns = 2;
+    CHECK(TacticalCombatSystem::check_overwatch_triggers(claw, reg, map, state, logs));
+    CHECK(reg.get<ActorComponent>(claw).hp < hp1);
+    CHECK_FALSE(reg.get<StealthComponent>(kalam).in_stealth);
+    CHECK(state.tactics.active_overwatches.empty());
+
+    // 4. ReactionComponent 存档往返校验
+    std::vector<std::string> slogs, llogs;
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/test_reaction_rt.json", reg, map, state, kalam, slogs, nullptr));
+    Registry fresh_reg;
+    WorldState fresh_state;
+    Entity rebuilt_k = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game("assets/saves/test_reaction_rt.json", fresh_reg, map, fresh_state, rebuilt_k, llogs, nullptr));
+    REQUIRE(rebuilt_k != NULL_ENTITY);
+    REQUIRE(fresh_reg.has<ReactionComponent>(rebuilt_k));
+    CHECK(fresh_reg.get<ReactionComponent>(rebuilt_k).reactions == 70);
 }

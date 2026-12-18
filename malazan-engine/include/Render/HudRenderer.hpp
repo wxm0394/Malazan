@@ -676,8 +676,12 @@ public:
             }
             SDL_RenderRect(renderer, &cr);
 
-            std::string line = std::string(active ? "★ " : "  ") + name_cn + " [" + elevation_cn(p.elevation) + "]  HP " +
+            std::string line = std::string(active ? "★ " : "  ") + name_cn + " [" + elevation_cn(p.elevation) + "] HP " +
                                std::to_string(a.hp) + "/" + std::to_string(a.max_hp);
+            if (reg.has<TurnEnergyComponent>(e)) {
+                int32_t ap_pct = std::max(0, reg.get<TurnEnergyComponent>(e).energy / 10);
+                line += " AP:" + std::to_string(ap_pct) + "%";
+            }
             if (reg.has<StealthComponent>(e) && reg.get<StealthComponent>(e).in_stealth) {
                 line += " 隐匿" + std::to_string(reg.get<StealthComponent>(e).stealth_turns);
             }

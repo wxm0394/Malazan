@@ -204,6 +204,10 @@ public:
                     };
                 }
 
+                if (reg.has<ReactionComponent>(ent)) {
+                    ej["reactions"] = reg.get<ReactionComponent>(ent).reactions;
+                }
+
                 if (reg.has<StealthComponent>(ent)) {
                     const auto& st = reg.get<StealthComponent>(ent);
                     ej["stealth"] = {
@@ -825,6 +829,14 @@ public:
                             }
                         }
                         reg.emplace<WarrenChannelerComponent>(ent, std::move(wc));
+                    }
+
+                    if (ej.contains("reactions")) {
+                        reg.emplace<ReactionComponent>(ent, ReactionComponent{
+                            .reactions = ej.value("reactions", 50)
+                        });
+                    } else if (ej.contains("actor")) {
+                        reg.emplace<ReactionComponent>(ent, ReactionComponent{.reactions = 50});
                     }
 
                     if (ej.contains("stealth")) {

@@ -549,7 +549,19 @@ public:
         return true;
     }
 
-    // 当敌方单位移动或行动时检测所有警戒哨戒并触发自动拦截
+    // OpenXcom 风格反应分数：反应力属性 × 当前剩余行动力占比 (energy / 1000)
+    [[nodiscard]] static float compute_reaction_score(Entity ent, Registry& reg) {
+        if (ent == NULL_ENTITY || !reg.has<TurnEnergyComponent>(ent)) return 0.0f;
+        int32_t base = reg.has<ReactionComponent>(ent)
+            ? reg.get<ReactionComponent>(ent).reactions : 50;
+        float ready_frac = std::clamp(
+            static_cast<float>(reg.get<TurnEnergyComponent>(ent).energy) / 1000.0f,
+            0.0f, 1.0f
+        );
+        return static_cast<float>(base) * ready_frac;
+    }
+
+    // 当敌方单位移动或行动时检测所有警戒哨戒并按反应分数比拼（隐匿伏击必中）触发拦截
     static bool check_overwatch_triggers(
         Entity mover,
         Registry& reg,
@@ -581,6 +593,24 @@ public:
                 wpos.coord.manhattan_dist(mpos.coord) <= it->range &&
                 check_line_of_sight(wpos.coord, wpos.elevation, mpos.coord, mpos.elevation, map).clear) {
 
+                bool is_ambush = reg.has<StealthComponent>(it->watcher) &&
+                                 reg.get<StealthComponent>(it->watcher).in_stealth;
+                float watcher_score = compute_reaction_score(it->watcher, reg);
+                float mover_score = compute_reaction_score(mover, reg);
+
+                if (!is_ambush && watcher_score <= mover_score) {
+                    if (wact.faction == Faction::Bridgeburners || mact.faction == Faction::Bridgeburners) {
+                        out_logs.push_back(
+                            "【警戒未触发】[" + wact.name + "] 反应分数(" +
+                            std::to_string(static_cast<int32_t>(std::lround(watcher_score))) +
+                            ") 未能压过 [" + mact.name + "](" +
+                            std::to_string(static_cast<int32_t>(std::lround(mover_score))) + ")，哨戒继续保留。"
+                        );
+                    }
+                    ++it;
+                    continue;
+                }
+
                 int32_t base_dmg = 38;
                 DamageType dtype = DamageType::PhysicalPierce;
                 StatusEffectType status = StatusEffectType::Poisoned;
@@ -600,9 +630,23 @@ public:
                     st_pot = 0;
                 }
 
-                out_logs.push_back("【警戒拦截触发!】[" + wact.name + "] 伏击截击移动中的 [" + mact.name + "]！");
+                if (is_ambush) {
+                    out_logs.push_back("【隐匿警戒伏击!】[" + wact.name + "] 自暗影暴起截击 [" + mact.name + "]！（无视反应判定）");
+                } else {
+                    out_logs.push_back(
+                        "【警戒拦截触发!】[" + wact.name + "] 反应压制(" +
+                        std::to_string(static_cast<int32_t>(std::lround(watcher_score))) + " > " +
+                        std::to_string(static_cast<int32_t>(std::lround(mover_score))) +
+                        ") 截击移动中的 [" + mact.name + "]！"
+                    );
+                }
+
                 execute_tactical_attack(it->watcher, mover, base_dmg, dtype, reg, map, state, out_logs,
                                         status, st_turns, st_pot);
+                if (is_ambush && reg.has<StealthComponent>(it->watcher)) {
+                    reg.get<StealthComponent>(it->watcher).in_stealth = false;
+                    reg.get<StealthComponent>(it->watcher).stealth_turns = 0;
+                }
                 state.tactics.total_overwatch_triggers++;
                 it->shots_remaining--;
                 triggered_any = true;

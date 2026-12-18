@@ -47,7 +47,7 @@ public:
         auto& p_energy = reg.get<TurnEnergyComponent>(player_ent);
         const auto& p_actor = reg.get<ActorComponent>(player_ent);
         const auto& p_pos = reg.get<PositionComponent>(player_ent);
-        p_energy.consume(player_action_cost);
+        if (player_action_cost > 0) p_energy.consume(player_action_cost);
 
         // 预先收集一次本区块活跃 AI 实体，避免每次 AI 行动都 O(n^2) 全表重建
         std::vector<Entity> sector_ai_entities;
@@ -256,11 +256,14 @@ private:
                 if (path.size() >= 2) {
                     pos.coord = path[1].pos;
                     pos.elevation = path[1].elev;
+                    energy.consume(250);
                     out_logs.push_back("[" + actor.name + "] 施展暗影步沿巷道绕行逼近 ("
                                        + std::to_string(pos.coord.x) + "," + std::to_string(pos.coord.y) + ")");
                     TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
+                    energy.consume(750);
+                } else {
+                    energy.consume(1000);
                 }
-                energy.consume(1000);
 
             } else if (ai_comp.state == AIBehaviorState::Suspicious) {
                 if (pos.coord == ai_comp.target_interest_pos) {
@@ -273,9 +276,12 @@ private:
                     if (path.size() >= 2) {
                         pos.coord = path[1].pos;
                         pos.elevation = path[1].elev;
+                        energy.consume(250);
                         TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
+                        energy.consume(750);
+                    } else {
+                        energy.consume(1000);
                     }
-                    energy.consume(1000);
                 }
             } else if (ai_comp.state == AIBehaviorState::Patrol) {
                 if (!ai_comp.patrol_waypoints.empty()) {
@@ -289,7 +295,10 @@ private:
                         if (path.size() >= 2) {
                             pos.coord = path[1].pos;
                             pos.elevation = path[1].elev;
+                            energy.consume(250);
                             TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
+                            energy.consume(750);
+                            return;
                         }
                     }
                 }
