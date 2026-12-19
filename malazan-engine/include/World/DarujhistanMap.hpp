@@ -280,6 +280,7 @@ private:
         Vec2i grate2{10, 14}; // 南区大道下水道口
         Vec2i grate3{10, 6};  // 中央街区下水道口
         for (const auto& g : {grate1, grate2, grate3}) {
+            if (!in_bounds(g)) continue;
             auto& sg = get_cell(g, ElevationLevel::Street);
             sg.terrain = TileTerrain::SewerGrateStairs;
             sg.blocks_movement = false;
