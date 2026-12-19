@@ -818,3 +818,148 @@ TEST_CASE("Reaction-score overwatch compares reactions*energy, honors stealth am
     REQUIRE(fresh_reg.has<ReactionComponent>(rebuilt_k));
     CHECK(fresh_reg.get<ReactionComponent>(rebuilt_k).reactions == 70);
 }
+
+TEST_CASE("MoraleSystem: damage, ally death, fire panic, bravery growth, panicked AI flee, and save/load") {
+    Registry reg;
+    DarujhistanMap map(16, 12);
+    for (int32_t y = 0; y < 12; ++y) {
+        for (int32_t x = 0; x < 16; ++x) {
+            auto& sc = map.get_cell({x, y}, ElevationLevel::Street);
+            sc.terrain = TileTerrain::OpenPaved;
+            sc.blocks_movement = false;
+            sc.blocks_sight = false;
+        }
+    }
+    WorldState state;
+    std::vector<std::string> logs;
+
+    Entity kalam = reg.create_entity();
+    reg.emplace<ActorComponent>(kalam, ActorComponent{.name = "卡拉姆", .faction = Faction::Bridgeburners, .hp = 180, .max_hp = 180, .is_alive = true, .actor_id = "kalam_mekhar"});
+    reg.emplace<PositionComponent>(kalam, PositionComponent{.coord = {5, 6}, .elevation = ElevationLevel::Street});
+    reg.emplace<TurnEnergyComponent>(kalam, TurnEnergyComponent{.energy = 1000, .speed = 1350});
+    reg.emplace<MoraleComponent>(kalam, MoraleComponent{.morale = 100, .bravery = 95, .bravery_exp = 0, .panicked_turns = 0});
+
+    Entity claw1 = reg.create_entity();
+    reg.emplace<ActorComponent>(claw1, ActorComponent{.name = "爪牙甲", .faction = Faction::ImperialClaw, .hp = 100, .max_hp = 100, .is_alive = true, .actor_id = "claw_assassin"});
+    reg.emplace<PositionComponent>(claw1, PositionComponent{.coord = {7, 6}, .elevation = ElevationLevel::Street});
+    reg.emplace<TurnEnergyComponent>(claw1, TurnEnergyComponent{.energy = 1000, .speed = 1000});
+    AIComponent ai1; ai1.state = AIBehaviorState::Combat; ai1.sight_range = 7; ai1.attack_range = 2; ai1.attack_power = 25;
+    reg.emplace<AIComponent>(claw1, std::move(ai1));
+    reg.emplace<MoraleComponent>(claw1, MoraleComponent{.morale = 100, .bravery = 20, .bravery_exp = 0, .panicked_turns = 0});
+
+    Entity claw2 = reg.create_entity();
+    reg.emplace<ActorComponent>(claw2, ActorComponent{.name = "爪牙乙", .faction = Faction::ImperialClaw, .hp = 30, .max_hp = 100, .is_alive = true, .actor_id = "claw_assassin"});
+    reg.emplace<PositionComponent>(claw2, PositionComponent{.coord = {8, 6}, .elevation = ElevationLevel::Street});
+    reg.emplace<TurnEnergyComponent>(claw2, TurnEnergyComponent{.energy = 0, .speed = 1000});
+    reg.emplace<MoraleComponent>(claw2, MoraleComponent{.morale = 100, .bravery = 40, .bravery_exp = 0, .panicked_turns = 0});
+
+    // 1. 队友阵亡 -> 同阵营同区块爪牙甲士气明显下滑
+    CombatSystem::apply_damage(kalam, claw2, 50, DamageType::PhysicalSlash, reg, &state, &logs, false, false);
+    CHECK_FALSE(reg.get<ActorComponent>(claw2).is_alive);
+    int32_t morale_after_ally_death = reg.get<MoraleComponent>(claw1).morale;
+    CHECK(morale_after_ally_death < 100);
+
+    // 2. 低勇气单位受蓝火灼烧 -> 士气再降并触发恐慌（Panicked）
+    CombatSystem::apply_damage(kalam, claw1, 25, DamageType::WarrenFire, reg, &state, &logs, false, false);
+    CHECK(reg.get<MoraleComponent>(claw1).morale < morale_after_ally_death);
+    // 确保即便随机 roll 恰好未触发，再低士气多次检定也会进入恐慌；对于 bravery=20 on_fire 概率为 0.95
+    if (reg.get<MoraleComponent>(claw1).panicked_turns == 0) {
+        MoraleSystem::roll_panic_check(claw1, true, reg, &state, &logs);
+    }
+    REQUIRE(reg.get<MoraleComponent>(claw1).panicked_turns > 0);
+    CHECK(reg.get<AIComponent>(claw1).state == AIBehaviorState::Panicked);
+
+    // 3. Panicked AI 回合：不攻击卡拉姆，而是向远离卡拉姆方向逃窜
+    int32_t kalam_hp_before = reg.get<ActorComponent>(kalam).hp;
+    int32_t dist_before = reg.get<PositionComponent>(claw1).coord.manhattan_dist(reg.get<PositionComponent>(kalam).coord);
+    AISystem::update_ai_turns(reg, map, state, kalam, logs);
+    CHECK(reg.get<ActorComponent>(kalam).hp == kalam_hp_before);
+    int32_t dist_after = reg.get<PositionComponent>(claw1).coord.manhattan_dist(reg.get<PositionComponent>(kalam).coord);
+    CHECK(dist_after > dist_before);
+
+    // 4. 高勇气单位（bravery >= 90）抵抗着火恐慌，累积 3 次 bravery_exp 触发勇气成长
+    reg.get<MoraleComponent>(kalam).bravery = 90;
+    reg.get<MoraleComponent>(kalam).bravery_exp = 0;
+    CHECK_FALSE(MoraleSystem::roll_panic_check(kalam, true, reg, &state, &logs));
+    CHECK(reg.get<MoraleComponent>(kalam).bravery_exp == 1);
+    CHECK_FALSE(MoraleSystem::roll_panic_check(kalam, true, reg, &state, &logs));
+    CHECK(reg.get<MoraleComponent>(kalam).bravery_exp == 2);
+    CHECK_FALSE(MoraleSystem::roll_panic_check(kalam, true, reg, &state, &logs));
+    CHECK(reg.get<MoraleComponent>(kalam).bravery == 95);
+    CHECK(reg.get<MoraleComponent>(kalam).bravery_exp == 0);
+
+    // 5. MoraleComponent 存档往返校验
+    std::vector<std::string> slogs, llogs;
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/test_morale_rt.json", reg, map, state, kalam, slogs, nullptr));
+    Registry fresh_reg;
+    WorldState fresh_state;
+    Entity rebuilt_k = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game("assets/saves/test_morale_rt.json", fresh_reg, map, fresh_state, rebuilt_k, llogs, nullptr));
+    REQUIRE(rebuilt_k != NULL_ENTITY);
+    REQUIRE(fresh_reg.has<MoraleComponent>(rebuilt_k));
+    CHECK(fresh_reg.get<MoraleComponent>(rebuilt_k).bravery == 95);
+}
+
+TEST_CASE("Cumulative Gas Obscuration: FOV, LOS, and AI detection across gas clouds") {
+    Registry reg;
+    DarujhistanMap map(16, 12);
+    for (int32_t y = 0; y < 12; ++y) {
+        for (int32_t x = 0; x < 16; ++x) {
+            auto& sc = map.get_cell({x, y}, ElevationLevel::Street);
+            sc.terrain = TileTerrain::OpenPaved;
+            sc.blocks_movement = false;
+            sc.blocks_sight = false;
+        }
+    }
+    WorldState state;
+    SectorId sec = SectorId::PhoenixInnQuarter;
+
+    // 1. 单格标准瓦斯云 (concentration=80 -> obscuration=52 < 100)：视线仍可穿透至后方目标
+    state.hazards.active_gas_clouds.push_back(GasCloud{
+        .pos = {6, 6}, .elev = ElevationLevel::Street, .concentration = 80.0f, .is_combustible = true, .sector = sec
+    });
+    auto los_thin = TacticalCombatSystem::check_line_of_sight(
+        {4, 6}, ElevationLevel::Street, {9, 6}, ElevationLevel::Street, map, &state, sec
+    );
+    CHECK(los_thin.clear);
+    CHECK_FALSE(los_thin.obscured_by_gas);
+    CHECK(los_thin.obscuration > 40.0f);
+    CHECK(los_thin.obscuration < FOVSystem::OBSCURATION_THRESHOLD);
+
+    std::vector<VisibilityState> fog;
+    FOVSystem::compute_fov({4, 6}, ElevationLevel::Street, 8, map, fog, &state, sec);
+    CHECK(fog[static_cast<size_t>(6 * 16 + 9)] == VisibilityState::Visible);
+
+    // 2. 再叠一格瓦斯云 (累计 obscuration=104 >= 100)：烟雾本身可见，但后方格位视野与 LOS 被截断
+    state.hazards.active_gas_clouds.push_back(GasCloud{
+        .pos = {7, 6}, .elev = ElevationLevel::Street, .concentration = 80.0f, .is_combustible = true, .sector = sec
+    });
+    auto los_thick = TacticalCombatSystem::check_line_of_sight(
+        {4, 6}, ElevationLevel::Street, {9, 6}, ElevationLevel::Street, map, &state, sec
+    );
+    CHECK_FALSE(los_thick.clear);
+    CHECK(los_thick.obscured_by_gas);
+    CHECK(los_thick.obscuration >= FOVSystem::OBSCURATION_THRESHOLD);
+
+    std::vector<VisibilityState> fog_thick;
+    FOVSystem::compute_fov({4, 6}, ElevationLevel::Street, 8, map, fog_thick, &state, sec);
+    CHECK(fog_thick[static_cast<size_t>(6 * 16 + 7)] == VisibilityState::Visible);
+    CHECK(fog_thick[static_cast<size_t>(6 * 16 + 9)] != VisibilityState::Visible);
+
+    // 3. AI 侦测受沿途累积瓦斯遮蔽阻断（距离在视距内但隔着两格浓瓦斯，无法进入 Combat）
+    Entity kalam = reg.create_entity();
+    reg.emplace<ActorComponent>(kalam, ActorComponent{.name = "卡拉姆", .faction = Faction::Bridgeburners, .hp = 180, .max_hp = 180, .is_alive = true});
+    reg.emplace<PositionComponent>(kalam, PositionComponent{.coord = {4, 6}, .elevation = ElevationLevel::Street, .sector = sec});
+    reg.emplace<TurnEnergyComponent>(kalam, TurnEnergyComponent{.energy = 1000, .speed = 1350});
+
+    Entity guard = reg.create_entity();
+    reg.emplace<ActorComponent>(guard, ActorComponent{.name = "爪牙哨兵", .faction = Faction::ImperialClaw, .hp = 100, .max_hp = 100, .is_alive = true});
+    reg.emplace<PositionComponent>(guard, PositionComponent{.coord = {9, 6}, .elevation = ElevationLevel::Street, .sector = sec});
+    reg.emplace<TurnEnergyComponent>(guard, TurnEnergyComponent{.energy = 1000, .speed = 1000});
+    AIComponent gai; gai.state = AIBehaviorState::Patrol; gai.sight_range = 7; gai.hearing_range = 2; gai.attack_range = 2;
+    reg.emplace<AIComponent>(guard, std::move(gai));
+
+    std::vector<std::string> logs;
+    AISystem::update_ai_turns(reg, map, state, kalam, logs);
+    CHECK(reg.get<AIComponent>(guard).state == AIBehaviorState::Patrol);
+}

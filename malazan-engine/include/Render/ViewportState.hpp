@@ -138,13 +138,13 @@ struct ViewportState {
         }
     }
 
-    void update_fov(Registry& reg, const DarujhistanMap& map, Entity kalam) {
+    void update_fov(Registry& reg, const DarujhistanMap& map, Entity kalam, const WorldState* state = nullptr) {
         if (kalam == NULL_ENTITY || !reg.has<PositionComponent>(kalam)) return;
         auto& pos = reg.get<PositionComponent>(kalam);
         uint16_t fog_key = static_cast<uint16_t>((static_cast<uint16_t>(pos.sector) << 4) |
                                                  static_cast<uint16_t>(pos.elevation));
         auto& grid = sector_fog_grids[fog_key];
-        FOVSystem::compute_fov(pos.coord, pos.elevation, 8, map, grid);
+        FOVSystem::compute_fov(pos.coord, pos.elevation, 8, map, grid, state, pos.sector);
         fog_grid = grid;
     }
 };

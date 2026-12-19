@@ -104,6 +104,7 @@ public:
             case AIBehaviorState::Suspicious: return "警觉调查";
             case AIBehaviorState::Combat:     return "全速接战";
             case AIBehaviorState::Flee:       return "重伤撤退";
+            case AIBehaviorState::Panicked:   return "士气恐慌";
             default:                          return "待命";
         }
     }
@@ -112,7 +113,8 @@ public:
         if (msg.find("阵亡") != std::string::npos || msg.find("爆燃") != std::string::npos ||
             msg.find("塌方") != std::string::npos || msg.find("警报") != std::string::npos ||
             msg.find("眩晕") != std::string::npos || msg.find("重创") != std::string::npos ||
-            msg.find("反噬") != std::string::npos || msg.find("灼烧") != std::string::npos) {
+            msg.find("反噬") != std::string::npos || msg.find("灼烧") != std::string::npos ||
+            msg.find("恐慌") != std::string::npos || msg.find("士气崩溃") != std::string::npos) {
             return {255, 118, 108, 255};
         }
         if (msg.find("沃伦") != std::string::npos || msg.find("法术") != std::string::npos ||
@@ -409,6 +411,9 @@ public:
                 std::string ai_line = std::string("状态：") + ai_state_cn(ai.state) +
                                       " | 攻击 " + std::to_string(ai.attack_power) +
                                       " | 射程 " + std::to_string(ai.attack_range);
+                if (reg.has<MoraleComponent>(hovered_ent)) {
+                    ai_line += " | 士气 " + std::to_string(reg.get<MoraleComponent>(hovered_ent).morale);
+                }
                 lines.push_back({ai_line, {255, 195, 130, 255}});
             }
             if (reg.has<StatusEffectComponent>(hovered_ent) && !reg.get<StatusEffectComponent>(hovered_ent).effects.empty()) {
@@ -681,6 +686,14 @@ public:
             if (reg.has<TurnEnergyComponent>(e)) {
                 int32_t ap_pct = std::max(0, reg.get<TurnEnergyComponent>(e).energy / 10);
                 line += " AP:" + std::to_string(ap_pct) + "%";
+            }
+            if (reg.has<MoraleComponent>(e)) {
+                const auto& mc = reg.get<MoraleComponent>(e);
+                if (mc.panicked_turns > 0) {
+                    line += " [恐慌!]";
+                } else if (mc.morale < 65) {
+                    line += " 士气:" + std::to_string(mc.morale);
+                }
             }
             if (reg.has<StealthComponent>(e) && reg.get<StealthComponent>(e).in_stealth) {
                 line += " 隐匿" + std::to_string(reg.get<StealthComponent>(e).stealth_turns);

@@ -160,6 +160,38 @@ private:
                 return;
             }
 
+            // OpenXcom 风格恐慌状态：弃战向远离玩家的方向仓皇逃窜（无法攻击或施放技能）
+            bool is_panicked = (ai_comp.state == AIBehaviorState::Panicked) ||
+                               (reg.has<MoraleComponent>(ai_ent) && reg.get<MoraleComponent>(ai_ent).panicked_turns > 0);
+            if (is_panicked && !reg.has<JaghutTyrantComponent>(ai_ent)) {
+                ai_comp.state = AIBehaviorState::Panicked;
+                static constexpr Vec2i kDirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                Vec2i best_tile = pos.coord;
+                int32_t best_dist = pos.coord.manhattan_dist(player_pos.coord);
+                for (Vec2i d : kDirs) {
+                    Vec2i cand{pos.coord.x + d.x, pos.coord.y + d.y};
+                    if (!map.in_bounds(cand)) continue;
+                    const Cell& c = map.get_cell(cand, pos.elevation);
+                    if (c.blocks_movement) continue;
+                    int32_t cd = cand.manhattan_dist(player_pos.coord);
+                    if (cd > best_dist) {
+                        best_dist = cd;
+                        best_tile = cand;
+                    }
+                }
+                if (best_tile != pos.coord) {
+                    pos.coord = best_tile;
+                    ai_comp.target_interest_pos = best_tile;
+                    out_logs.push_back("【士气恐慌】[" + actor.name + "] 陷入惊恐，弃战仓皇逃至 (" +
+                                       std::to_string(pos.coord.x) + "," + std::to_string(pos.coord.y) + ")！");
+                    TacticalCombatSystem::check_overwatch_triggers(ai_ent, reg, map, state, out_logs);
+                } else {
+                    out_logs.push_back("【士气恐慌】[" + actor.name + "] 陷入惊恐，蜷缩原地放弃攻击！");
+                }
+                energy.consume(1000);
+                return;
+            }
+
             // 0. 若是贾格特暴君 Boss，执行专属三阶段状态机与首领技能
             if (reg.has<JaghutTyrantComponent>(ai_ent)) {
                 execute_boss_raest_turn(ai_ent, player_ent, reg, map, state, out_logs);
@@ -209,7 +241,13 @@ private:
                         ? static_cast<float>(reg.get<InventoryComponent>(player_ent).get_total_stealth_bonus())
                         : 0.0f;
                     if (!player_stealthed || (player_stealth_val + stealth_bonus) < 50.0f) {
-                        can_see_player = true;
+                        // 沿途累积瓦斯/蓝火遮蔽度超过阈值时，敌人无法穿透浓雾锁定玩家
+                        LosResult sight_los = TacticalCombatSystem::check_line_of_sight(
+                            pos.coord, pos.elevation, player_pos.coord, player_pos.elevation, map, &state, pos.sector
+                        );
+                        if (!sight_los.obscured_by_gas) {
+                            can_see_player = true;
+                        }
                     }
                 }
             }

@@ -417,7 +417,7 @@ public:
                             state.squad.active_slot = target_slot;
                             if (reg.has<PositionComponent>(target_ent)) {
                                 vp.view_elevation = reg.get<PositionComponent>(target_ent).elevation;
-                                vp.update_fov(reg, map, target_ent);
+                                vp.update_fov(reg, map, target_ent, &state);
                             }
                             vp.add_log("【小队切人】当前主控切换为：" + reg.get<ActorComponent>(target_ent).name);
                             return;
@@ -554,7 +554,7 @@ public:
             k_pos.elevation = path[1].elev;
             vp.view_elevation = k_pos.elevation;
             vp.active_mouse_path.assign(path.begin() + 1, path.end());
-            vp.update_fov(reg, map, controlled);
+            vp.update_fov(reg, map, controlled, &state);
             state.audio.emit_sfx(SfxEvent::Footstep);
             vp.add_log("【鼠标寻路】移动至 (" + std::to_string(k_pos.coord.x) + "," +
                        std::to_string(k_pos.coord.y) + ")，剩余 " +
@@ -597,7 +597,7 @@ private:
         for (const auto& l : ctx.logs) vp.add_log(l);
         Entity ctrl = ctx.controlled();
         if (ctrl != NULL_ENTITY && ctx.reg.has<PositionComponent>(ctrl)) {
-            vp.update_fov(ctx.reg, ctx.active_map(), ctrl);
+            vp.update_fov(ctx.reg, ctx.active_map(), ctrl, &ctx.state);
         }
     }
 

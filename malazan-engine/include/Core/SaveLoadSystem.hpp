@@ -208,6 +208,16 @@ public:
                     ej["reactions"] = reg.get<ReactionComponent>(ent).reactions;
                 }
 
+                if (reg.has<MoraleComponent>(ent)) {
+                    const auto& mc = reg.get<MoraleComponent>(ent);
+                    ej["morale"] = {
+                        {"morale", mc.morale},
+                        {"bravery", mc.bravery},
+                        {"bravery_exp", mc.bravery_exp},
+                        {"panicked_turns", mc.panicked_turns}
+                    };
+                }
+
                 if (reg.has<StealthComponent>(ent)) {
                     const auto& st = reg.get<StealthComponent>(ent);
                     ej["stealth"] = {
@@ -837,6 +847,18 @@ public:
                         });
                     } else if (ej.contains("actor")) {
                         reg.emplace<ReactionComponent>(ent, ReactionComponent{.reactions = 50});
+                    }
+
+                    if (ej.contains("morale") && ej["morale"].is_object()) {
+                        const auto& mj = ej["morale"];
+                        reg.emplace<MoraleComponent>(ent, MoraleComponent{
+                            .morale = mj.value("morale", 100),
+                            .bravery = mj.value("bravery", 55),
+                            .bravery_exp = mj.value("bravery_exp", 0),
+                            .panicked_turns = mj.value("panicked_turns", 0)
+                        });
+                    } else if (ej.contains("actor")) {
+                        reg.emplace<MoraleComponent>(ent, MoraleComponent{});
                     }
 
                     if (ej.contains("stealth")) {

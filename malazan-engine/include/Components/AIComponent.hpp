@@ -8,7 +8,8 @@ enum class AIBehaviorState : uint8_t {
     Patrol,      // 常规警戒巡逻
     Suspicious,  // 听到异响/受击，调查疑似坐标
     Combat,      // 发现目标，全速接战并释放刺杀术
-    Flee         // 重伤或被沃伦巨力震慑，撤退寻求增援
+    Flee,        // 重伤或被沃伦巨力震慑，撤退寻求增援
+    Panicked     // 士气崩溃/烈焰惊恐：放弃攻击、本回合仓皇乱跑或失能
 };
 
 struct AIComponent {

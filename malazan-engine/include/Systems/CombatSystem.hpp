@@ -8,6 +8,7 @@
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
+#include "Systems/MoraleSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +119,11 @@ public:
             out.hp_damage = std::max(0, hp_before - target_act.hp);
         }
 
+        // 4b. 受创士气冲击（含蓝火灼烧着火恐慌检定）
+        if (out.hp_damage > 0 && target_act.is_alive && reg.has<MoraleComponent>(spec.target)) {
+            MoraleSystem::on_damage_taken(spec.target, out.hp_damage, spec.dmg_type, reg, state, out_logs);
+        }
+
         // 5. 命中火花与扣血浮字
         if (state && spec.emit_vfx && reg.has<PositionComponent>(spec.target)) {
             const auto& pos = reg.get<PositionComponent>(spec.target);
@@ -165,6 +171,8 @@ public:
             if (out_logs) {
                 for (const auto& kl : kill_logs) out_logs->push_back(kl);
             }
+            // 同区块同阵营友军阵亡触发士气受挫
+            MoraleSystem::on_ally_killed(spec.target, reg, state, out_logs);
         }
 
         return out;

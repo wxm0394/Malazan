@@ -11,6 +11,7 @@
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
 #include "Systems/CombatSystem.hpp"
+#include "Systems/FOVSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,8 @@ struct TacticalModifiers {
 struct LosResult {
     bool clear{true};
     bool elevated_over_obstacles{false};
+    bool obscured_by_gas{false};
+    float obscuration{0.0f};
     int32_t distance{0};
     Vec2i blocked_at{-1, -1};
 };
@@ -201,13 +204,15 @@ public:
     }
 
     // 4. 综合战术修正评估：高地压制 + 掩体减伤 + 多人夹击破掩体 + 潜行背刺
-    // 3b. 3D 视野线检测 (Bresenham Raycast)：屋顶高空视野可越过街面建筑墙与路灯
+    // 3b. 3D 视野线检测 (Bresenham Raycast)：屋顶高空视野可越过街面建筑墙与路灯，且沿途累积瓦斯/蓝火遮蔽度
     [[nodiscard]] static LosResult check_line_of_sight(
         Vec2i from,
         ElevationLevel from_elev,
         Vec2i to,
         ElevationLevel to_elev,
-        const DarujhistanMap& map
+        const DarujhistanMap& map,
+        const WorldState* state = nullptr,
+        SectorId sector = SectorId::PhoenixInnQuarter
     ) {
         LosResult res;
         res.distance = from.manhattan_dist(to);
@@ -257,6 +262,18 @@ public:
                     ? ElevationLevel::Underground : ElevationLevel::Street;
                 if (map.get_cell(cur, check_elev).blocks_sight) {
                     res.clear = false;
+                    res.blocked_at = cur;
+                    return res;
+                }
+            }
+
+            if (state) {
+                ElevationLevel obs_elev = rooftop_overwatch ? ElevationLevel::Rooftop :
+                    ((from_elev == ElevationLevel::Underground) ? ElevationLevel::Underground : ElevationLevel::Street);
+                res.obscuration += FOVSystem::tile_obscuration(cur, obs_elev, state, sector);
+                if (res.obscuration >= FOVSystem::OBSCURATION_THRESHOLD) {
+                    res.clear = false;
+                    res.obscured_by_gas = true;
                     res.blocked_at = cur;
                     return res;
                 }
@@ -483,15 +500,21 @@ public:
         int32_t max_range = (spos.elevation == ElevationLevel::Rooftop) ? 8 : 5;
         if (state.squad.formation == SquadFormation::RooftopOverwatch) max_range += 2;
 
-        LosResult los = check_line_of_sight(spos.coord, spos.elevation, tpos.coord, tpos.elevation, map);
+        LosResult los = check_line_of_sight(spos.coord, spos.elevation, tpos.coord, tpos.elevation, map, &state, spos.sector);
         if (los.distance > max_range) {
             out_logs.push_back("【狙击受阻】目标距离 " + std::to_string(los.distance) +
                                " 格超出当前狙击射程 (" + std::to_string(max_range) + " 格)。");
             return 0;
         }
         if (!los.clear) {
-            out_logs.push_back("【视线受阻】弹道被 (" + std::to_string(los.blocked_at.x) + "," +
-                               std::to_string(los.blocked_at.y) + ") 建筑掩体阻挡！可攀登屋顶或使用莫兰斯炸药爆破掩体。");
+            if (los.obscured_by_gas) {
+                out_logs.push_back("【瓦斯遮蔽】沿途浓重蓝火瓦斯/烟雾遮蔽度达 " +
+                                   std::to_string(static_cast<int32_t>(std::lround(los.obscuration))) +
+                                   "，无法锁定目标！");
+            } else {
+                out_logs.push_back("【视线受阻】弹道被 (" + std::to_string(los.blocked_at.x) + "," +
+                                   std::to_string(los.blocked_at.y) + ") 建筑掩体阻挡！可攀登屋顶或使用莫兰斯炸药爆破掩体。");
+            }
             return 0;
         }
 
@@ -591,7 +614,7 @@ public:
             if (wpos.sector == mpos.sector &&
                 FactionSystem::are_factions_hostile(wact.faction, mact.faction) &&
                 wpos.coord.manhattan_dist(mpos.coord) <= it->range &&
-                check_line_of_sight(wpos.coord, wpos.elevation, mpos.coord, mpos.elevation, map).clear) {
+                check_line_of_sight(wpos.coord, wpos.elevation, mpos.coord, mpos.elevation, map, &state, wpos.sector).clear) {
 
                 bool is_ambush = reg.has<StealthComponent>(it->watcher) &&
                                  reg.get<StealthComponent>(it->watcher).in_stealth;

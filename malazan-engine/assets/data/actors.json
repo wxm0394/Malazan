@@ -15,7 +15,8 @@
         "Burner": 2,
         "Smoker": 1
       },
-      "reactions": 70
+      "reactions": 70,
+      "bravery": 85
     },
     {
       "id": "quick_ben",
@@ -34,7 +35,8 @@
         "Denul": 60.0,
         "Tellann": 40.0
       },
-      "reactions": 55
+      "reactions": 55,
+      "bravery": 78
     },
     {
       "id": "claw_assassin",
@@ -70,7 +72,8 @@
           ]
         ]
       },
-      "reactions": 65
+      "reactions": 65,
+      "bravery": 60
     },
     {
       "id": "vorcan",
@@ -86,7 +89,8 @@
         "Rashan": 95.0,
         "Thyr": 70.0
       },
-      "reactions": 75
+      "reactions": 75,
+      "bravery": 85
     },
     {
       "id": "kruppe",
@@ -102,7 +106,8 @@
         "Meanas": 99.0,
         "Denul": 80.0
       },
-      "reactions": 45
+      "reactions": 45,
+      "bravery": 70
     },
     {
       "id": "crokus",
@@ -114,7 +119,8 @@
       "can_climb_roofs": true,
       "rooftop_jump_range": 4,
       "stealth_power": 90.0,
-      "reactions": 68
+      "reactions": 68,
+      "bravery": 48
     },
     {
       "id": "anomander_rake",
@@ -130,7 +136,8 @@
         "KuraldGalain": 100.0,
         "Tellann": 75.0
       },
-      "reactions": 80
+      "reactions": 80,
+      "bravery": 100
     },
     {
       "id": "city_watch_guard",
@@ -165,7 +172,8 @@
           ]
         ]
       },
-      "reactions": 35
+      "reactions": 35,
+      "bravery": 40
     },
     {
       "id": "tlan_imass_warrior",
@@ -204,7 +212,8 @@
           ]
         ]
       },
-      "reactions": 50
+      "reactions": 50,
+      "bravery": 95
     },
     {
       "id": "chaos_void_demon",
@@ -231,7 +240,8 @@
           ]
         ]
       },
-      "reactions": 60
+      "reactions": 60,
+      "bravery": 75
     },
     {
       "id": "fiddler",
@@ -247,7 +257,8 @@
         "Burner": 2,
         "Smoker": 2
       },
-      "reactions": 58
+      "reactions": 58,
+      "bravery": 82
     },
     {
       "id": "raest_tyrant",
@@ -274,7 +285,8 @@
           ]
         ]
       },
-      "reactions": 30
+      "reactions": 30,
+      "bravery": 95
     }
   ]
 }

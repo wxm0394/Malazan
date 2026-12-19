@@ -747,6 +747,10 @@ public:
         HazardSystem::update_environment(ctx.reg, active_m, ctx.state, env_logs, ctx.active_sector());
         for (const auto& el : env_logs) ctx.add_log(el);
 
+        std::vector<std::string> morale_logs;
+        MoraleSystem::tick_turn_morale(ctx.reg, ctx.state, ctx.active_sector(), morale_logs);
+        for (const auto& ml : morale_logs) ctx.add_log(ml);
+
         std::vector<std::string> rift_logs;
         WarrenRiftSystem::update_rifts(ctx.reg, active_m, ctx.state, rift_logs);
         for (const auto& rl : rift_logs) ctx.add_log(rl);
