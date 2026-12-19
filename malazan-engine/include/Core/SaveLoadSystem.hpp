@@ -421,10 +421,23 @@ public:
                     {"elevation", static_cast<uint8_t>(f.elev)},
                     {"turns_remaining", f.turns_remaining},
                     {"burn_damage", f.burn_damage},
-                    {"sector", static_cast<uint8_t>(f.sector)}
+                    {"sector", static_cast<uint8_t>(f.sector)},
+                    {"spread_generation", f.spread_generation}
                 });
             }
             root["burning_tiles"] = fire_arr;
+
+            json scorched_arr = json::array();
+            for (int32_t sy = 0; sy < map.height(); ++sy) {
+                for (int32_t sx = 0; sx < map.width(); ++sx) {
+                    for (ElevationLevel se : {ElevationLevel::Underground, ElevationLevel::Street, ElevationLevel::Rooftop}) {
+                        if (map.get_cell({sx, sy}, se).is_scorched) {
+                            scorched_arr.push_back({{"x", sx}, {"y", sy}, {"elevation", static_cast<uint8_t>(se)}});
+                        }
+                    }
+                }
+            }
+            root["scorched_tiles"] = scorched_arr;
 
             // 5. 沃伦裂隙状态
             root["local_planar_stress"] = state.rifts.local_planar_stress;
@@ -1107,8 +1120,19 @@ public:
                         .elev = static_cast<ElevationLevel>(f.value("elevation", static_cast<uint8_t>(ElevationLevel::Street))),
                         .turns_remaining = f.value("turns_remaining", 2),
                         .burn_damage = f.value("burn_damage", 18),
-                        .sector = static_cast<SectorId>(f.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
+                        .sector = static_cast<SectorId>(f.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter))),
+                        .spread_generation = f.value("spread_generation", 0)
                     });
+                }
+            }
+
+            if (root.contains("scorched_tiles") && root["scorched_tiles"].is_array()) {
+                for (const auto& sc : root["scorched_tiles"]) {
+                    Vec2i sp{sc.value("x", 0), sc.value("y", 0)};
+                    auto se = static_cast<ElevationLevel>(sc.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)));
+                    if (map.in_bounds(sp)) {
+                        map.get_cell(sp, se).is_scorched = true;
+                    }
                 }
             }
 

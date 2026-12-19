@@ -38,18 +38,47 @@ public:
         });
     }
 
+    static constexpr int32_t MAX_FIRE_SPREAD_GENERATION = 2;
+
+    // 生成不可燃烟雾云（由持续燃烧的火焰或烟雾弹产生，融入瓦斯累积遮蔽视野但不被引爆）
+    static void spawn_smoke(
+        WorldState& state,
+        Vec2i pos,
+        ElevationLevel elev,
+        float conc,
+        SectorId sector
+    ) {
+        for (auto& c : state.hazards.active_gas_clouds) {
+            if (c.pos == pos && c.elev == elev && c.sector == sector) {
+                if (!c.is_combustible) {
+                    c.concentration = std::min(85.0f, std::max(c.concentration, conc));
+                }
+                return;
+            }
+        }
+        state.hazards.active_gas_clouds.push_back(GasCloud{
+            .pos = pos,
+            .elev = elev,
+            .concentration = std::clamp(conc, 0.0f, 85.0f),
+            .is_combustible = false,
+            .sector = sector
+        });
+    }
+
     static void spawn_fire(
         WorldState& state,
         Vec2i pos,
         ElevationLevel elev,
         int32_t turns,
         int32_t burn_dmg,
-        SectorId sector
+        SectorId sector,
+        int32_t spread_gen = 0
     ) {
         for (auto& f : state.hazards.active_fires) {
             if (f.pos == pos && f.elev == elev && f.sector == sector) {
                 f.turns_remaining = std::max(f.turns_remaining, turns);
                 f.burn_damage = std::max(f.burn_damage, burn_dmg);
+                f.spread_generation = std::min(f.spread_generation, spread_gen);
                 return;
             }
         }
@@ -58,7 +87,8 @@ public:
             .elev = elev,
             .turns_remaining = turns,
             .burn_damage = burn_dmg,
-            .sector = sector
+            .sector = sector,
+            .spread_generation = spread_gen
         });
     }
 
@@ -135,7 +165,7 @@ public:
             }
             bool has_gas_or_fire = false;
             for (const auto& c : state.hazards.active_gas_clouds) {
-                if (c.sector == sector && c.elev == elev && c.pos == nb && c.concentration >= 25.0f) {
+                if (c.sector == sector && c.elev == elev && c.pos == nb && c.is_combustible && c.concentration >= 25.0f) {
                     has_gas_or_fire = true;
                     break;
                 }
@@ -167,7 +197,7 @@ public:
         std::vector<size_t> ignited_indices;
         for (size_t i = 0; i < clouds.size(); ++i) {
             const auto& cloud = clouds[i];
-            if (cloud.sector == sector && cloud.elev == elev &&
+            if (cloud.sector == sector && cloud.elev == elev && cloud.is_combustible &&
                 cloud.pos.manhattan_dist(spark_pos) <= 2 && cloud.concentration >= 30.0f) {
                 ignited_indices.push_back(i);
             }
@@ -213,8 +243,14 @@ public:
 
                 for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
                     if (!actor.is_alive) continue;
-                    if (pos.sector == sector && pos.elevation == elev && pos.coord.manhattan_dist(ig.pos) <= 2) {
-                        int32_t gas_dmg = std::max(1, static_cast<int32_t>(std::round(65.0f * state.deck.active_card.moranth_blast_mult)));
+                    if (pos.sector != sector) continue;
+                    bool elev_hit = (pos.elevation == elev) ||
+                                    (elev == ElevationLevel::Street && pos.elevation == ElevationLevel::Rooftop);
+                    if (!elev_hit || pos.coord.manhattan_dist(ig.pos) > 2) continue;
+                    int32_t gas_dmg = CombatSystem::compute_blast_damage(
+                        65, ig.pos, elev, pos.coord, pos.elevation, state.deck.active_card.moranth_blast_mult
+                    );
+                    if (gas_dmg > 0) {
                         CombatSystem::apply_damage(NULL_ENTITY, ent, gas_dmg, DamageType::MoranthExplosive, reg, &state, &out_logs);
                         out_logs.push_back("    * [" + actor.name + "] 遭受瓦斯云爆冲击！承受 " + std::to_string(gas_dmg) + " 点剧烈爆震伤害！(HP: "
                                            + std::to_string(actor.hp) + ")");
@@ -265,7 +301,7 @@ public:
                         .pos = nb,
                         .elev = c.elev,
                         .concentration = spread,
-                        .is_combustible = true,
+                        .is_combustible = c.is_combustible,
                         .sector = active_sector
                     });
                 }
@@ -279,7 +315,7 @@ public:
                             .pos = c.pos,
                             .elev = other_elev,
                             .concentration = c.concentration * 0.30f,
-                            .is_combustible = true,
+                            .is_combustible = c.is_combustible,
                             .sector = active_sector
                         });
                         seeped_notice = true;
@@ -338,7 +374,7 @@ public:
         for (const auto& sp : fire_sparks) {
             bool adjacent_gas = false;
             for (const auto& c : state.hazards.active_gas_clouds) {
-                if (c.sector == active_sector && c.elev == sp.second &&
+                if (c.sector == active_sector && c.elev == sp.second && c.is_combustible &&
                     c.pos.manhattan_dist(sp.first) <= 1 && c.concentration >= 30.0f) {
                     adjacent_gas = true;
                     break;
@@ -349,9 +385,17 @@ public:
             }
         }
 
+        // OpenXcom 风格持续蔓延火焰：每回合持续冒烟、向外蔓延 1 格未烧焦邻格、燃尽留下焦痕地格
         auto& fires = state.hazards.active_fires;
+        std::vector<BurningTile> spread_fires;
+        bool any_spread = false;
         for (auto& f : fires) {
             if (f.sector != active_sector || f.turns_remaining <= 0) continue;
+
+            // 1) 持续产生不可燃浓烟（遮蔽视野/LOS）
+            spawn_smoke(state, f.pos, f.elev, 42.0f, active_sector);
+
+            // 2) 灼烧停留其上的所有单位
             for (auto [ent, pos, actor] : reg.view<PositionComponent, ActorComponent>()) {
                 if (!actor.is_alive) continue;
                 if (pos.sector == active_sector && pos.elevation == f.elev && pos.coord == f.pos) {
@@ -360,11 +404,53 @@ public:
                                        + std::to_string(f.burn_damage) + " 点烈焰伤害！(HP: " + std::to_string(actor.hp) + ")");
                 }
             }
+
+            // 3) 每回合向 1 格可通行且尚未烧焦的邻格蔓延（最多蔓延 MAX_FIRE_SPREAD_GENERATION 代）
+            if (f.spread_generation < MAX_FIRE_SPREAD_GENERATION && f.turns_remaining >= 2) {
+                std::vector<Vec2i> spread_cands;
+                for (const Vec2i& d : dirs) {
+                    Vec2i nb = f.pos + d;
+                    if (!map.in_bounds(nb)) continue;
+                    const Cell& nc = map.get_cell(nb, f.elev);
+                    if (nc.blocks_movement || nc.is_scorched) continue;
+                    bool already_burning = false;
+                    for (const auto& ef : fires) {
+                        if (ef.sector == active_sector && ef.elev == f.elev && ef.pos == nb && ef.turns_remaining > 0) {
+                            already_burning = true;
+                            break;
+                        }
+                    }
+                    if (!already_burning) spread_cands.push_back(nb);
+                }
+                if (!spread_cands.empty()) {
+                    size_t pick = static_cast<size_t>(state.ai_rng() % spread_cands.size());
+                    spread_fires.push_back(BurningTile{
+                        .pos = spread_cands[pick],
+                        .elev = f.elev,
+                        .turns_remaining = std::max(1, f.turns_remaining - 1),
+                        .burn_damage = std::max(10, f.burn_damage - 3),
+                        .sector = active_sector,
+                        .spread_generation = f.spread_generation + 1
+                    });
+                    any_spread = true;
+                }
+            }
+
             f.turns_remaining--;
+            if (f.turns_remaining <= 0 && map.in_bounds(f.pos)) {
+                map.get_cell(f.pos, f.elev).is_scorched = true;
+            }
         }
         fires.erase(std::remove_if(fires.begin(), fires.end(), [](const BurningTile& f) {
             return f.turns_remaining <= 0;
         }), fires.end());
+
+        for (const auto& sf : spread_fires) {
+            spawn_fire(state, sf.pos, sf.elev, sf.turns_remaining, sf.burn_damage, sf.sector, sf.spread_generation);
+        }
+        if (any_spread) {
+            out_logs.push_back("[烈焰蔓延] 幽蓝火舌正沿街面扩散至相邻地格，浓烟四起遮蔽视线！");
+        }
     }
 };
 

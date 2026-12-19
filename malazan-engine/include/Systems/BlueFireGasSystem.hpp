@@ -40,7 +40,7 @@ public:
 
         Vec2i center = node.coord;
         int32_t radius = node.blast_radius;
-        int32_t blast_dmg = std::max(1, static_cast<int32_t>(std::round(static_cast<float>(node.blast_yield) * blast_mult)));
+        int32_t base_yield = node.blast_yield;
 
         // 管道泄压失效
         node.gas_pressure = 0.0f;
@@ -74,7 +74,9 @@ public:
 
             int32_t dist = pos.coord.manhattan_dist(center);
             if (dist <= radius) {
-                int32_t actual_dmg = blast_dmg - (dist * 12);
+                int32_t actual_dmg = CombatSystem::compute_blast_damage(
+                    base_yield, center, node.elevation, pos.coord, pos.elevation, blast_mult
+                );
                 if (actual_dmg > 0) {
                     log_msg("    * 幽蓝烈焰席卷 [" + actor.name + "]！造成 " 
                             + std::to_string(actual_dmg) + " 点莫兰斯/瓦斯爆炸混合伤害！");
@@ -170,12 +172,17 @@ public:
                     }
                 }
             }
+            if (state) {
+                HazardSystem::spawn_fire(*state, target_coord, throw_elev, 3, 20, throw_sector);
+            }
             for (auto [ent, pos, victim] : reg.view<PositionComponent, ActorComponent>()) {
                 if (pos.sector != throw_sector) continue;
                 if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 int32_t dist = pos.coord.manhattan_dist(target_coord);
                 if (dist <= 4 && victim.is_alive) {
-                    int32_t c_dmg = static_cast<int32_t>(std::round(static_cast<float>(160 - dist * 25) * blast_mult));
+                    int32_t c_dmg = CombatSystem::compute_blast_damage(
+                        160, target_coord, throw_elev, pos.coord, pos.elevation, blast_mult
+                    );
                     if (c_dmg > 0) {
                         // 暴君雷斯特破盾（卡瑟额外破甲 + 统一伤害/击杀结算）
                         if (reg.has<JaghutTyrantComponent>(ent)) {
@@ -191,16 +198,34 @@ public:
             return true;
         }
 
+        if (state && type == MoranthMunitionType::Burner) {
+            // 燃烧弹落地留下持续蔓延火源（落地瞬间不冒烟，下回合起扩散并持续生烟）
+            HazardSystem::spawn_fire(*state, target_coord, throw_elev, 3, 18, throw_sector);
+        } else if (state && type == MoranthMunitionType::Smoker) {
+            // 烟雾弹立即生成不可燃浓烟幕墙，接入沿途累积遮蔽度视野
+            const Vec2i sdirs[5] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (const Vec2i& sd : sdirs) {
+                Vec2i sp = target_coord + sd;
+                if (map.in_bounds(sp) && !map.get_cell(sp, throw_elev).blocks_movement) {
+                    HazardSystem::spawn_smoke(*state, sp, throw_elev, 65.0f, throw_sector);
+                }
+            }
+        }
+
         if (!detonated_gas) {
             log_msg("    * 莫兰斯炸药轰鸣炸裂，黑烟与炽烈破片扫荡四周！");
             for (auto [ent, pos, victim] : reg.view<PositionComponent, ActorComponent>()) {
                 if (pos.sector != throw_sector) continue;
                 if ((throw_elev == ElevationLevel::Underground) != (pos.elevation == ElevationLevel::Underground)) continue;
                 if (pos.coord.manhattan_dist(target_coord) <= 2 && victim.is_alive) {
-                    int32_t frag_dmg = std::max(1, static_cast<int32_t>(std::round(45.0f * blast_mult)));
-                    CombatSystem::apply_damage(thrower, ent, frag_dmg, DamageType::MoranthExplosive, reg, state, out_logs, state != nullptr, false);
-                    log_msg("      [" + victim.name + "] 被破片波及，受到 " + std::to_string(frag_dmg) + " 点伤害 (剩余 HP: "
-                            + std::to_string(victim.hp) + ")");
+                    int32_t frag_dmg = CombatSystem::compute_blast_damage(
+                        45, target_coord, throw_elev, pos.coord, pos.elevation, blast_mult
+                    );
+                    if (frag_dmg > 0) {
+                        CombatSystem::apply_damage(thrower, ent, frag_dmg, DamageType::MoranthExplosive, reg, state, out_logs, state != nullptr, false);
+                        log_msg("      [" + victim.name + "] 被破片波及，受到 " + std::to_string(frag_dmg) + " 点伤害 (剩余 HP: "
+                                + std::to_string(victim.hp) + ")");
+                    }
                 }
             }
         }

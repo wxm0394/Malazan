@@ -963,3 +963,89 @@ TEST_CASE("Cumulative Gas Obscuration: FOV, LOS, and AI detection across gas clo
     AISystem::update_ai_turns(reg, map, state, kalam, logs);
     CHECK(reg.get<AIComponent>(guard).state == AIBehaviorState::Patrol);
 }
+
+TEST_CASE("OpenXcom Blast Attenuation & Spreading Fire Tiles with Smoke and Scorch Marks") {
+    // 1. 统一 3D 爆炸衰减公式：水平每格 -10，高度层差每层 -15
+    CHECK(CombatSystem::compute_blast_damage(100, {5, 5}, ElevationLevel::Street, {5, 5}, ElevationLevel::Street) == 100);
+    CHECK(CombatSystem::compute_blast_damage(100, {5, 5}, ElevationLevel::Street, {7, 5}, ElevationLevel::Street) == 80);
+    CHECK(CombatSystem::compute_blast_damage(100, {5, 5}, ElevationLevel::Street, {5, 5}, ElevationLevel::Rooftop) == 85);
+    CHECK(CombatSystem::compute_blast_damage(100, {5, 5}, ElevationLevel::Street, {7, 5}, ElevationLevel::Rooftop) == 65);
+    CHECK(CombatSystem::compute_blast_damage(20, {5, 5}, ElevationLevel::Street, {8, 5}, ElevationLevel::Street) == 0);
+
+    // 2. 煤气节点殉爆：街面爆心炸同距离屋顶目标伤害低于街面目标
+    Registry reg;
+    DarujhistanMap map(16, 12);
+    for (int32_t y = 0; y < 12; ++y) {
+        for (int32_t x = 0; x < 16; ++x) {
+            auto& sc = map.get_cell({x, y}, ElevationLevel::Street);
+            sc.terrain = TileTerrain::OpenPaved;
+            sc.blocks_movement = false;
+            sc.blocks_sight = false;
+            sc.is_scorched = false;
+        }
+    }
+    WorldState state;
+    SectorId sec = SectorId::PhoenixInnQuarter;
+    std::vector<std::string> logs;
+
+    Entity street_target = reg.create_entity();
+    reg.emplace<ActorComponent>(street_target, ActorComponent{.name = "街面靶", .faction = Faction::ImperialClaw, .hp = 200, .max_hp = 200, .is_alive = true});
+    reg.emplace<PositionComponent>(street_target, PositionComponent{.coord = {8, 6}, .elevation = ElevationLevel::Street, .sector = sec});
+
+    Entity roof_target = reg.create_entity();
+    reg.emplace<ActorComponent>(roof_target, ActorComponent{.name = "屋顶靶", .faction = Faction::ImperialClaw, .hp = 200, .max_hp = 200, .is_alive = true});
+    reg.emplace<PositionComponent>(roof_target, PositionComponent{.coord = {8, 6}, .elevation = ElevationLevel::Rooftop, .sector = sec});
+
+    Entity node = reg.create_entity();
+    reg.emplace<BlueFireNodeComponent>(node, BlueFireNodeComponent{
+        .coord = {5, 6}, .gas_pressure = 100.0f, .is_lit = true, .is_leaking = false,
+        .blast_yield = 75, .blast_radius = 4, .sector = sec, .elevation = ElevationLevel::Street
+    });
+    BlueFireGasSystem::detonate_gas_node(node, reg, map, &logs, 1.0f, &state);
+    int32_t dmg_street = 200 - reg.get<ActorComponent>(street_target).hp;
+    int32_t dmg_roof = 200 - reg.get<ActorComponent>(roof_target).hp;
+    CHECK(dmg_street == 45); // 75 - 10*3 = 45
+    CHECK(dmg_roof == 30);   // 75 - 10*3 - 15*1 = 30
+    CHECK(dmg_roof < dmg_street);
+
+    // 3. 持续蔓延火焰 + 延后生烟 + 不可燃浓烟 + 燃尽焦痕 + 存档往返
+    state.hazards.active_gas_clouds.clear();
+    state.hazards.active_fires.clear();
+    Entity thrower = reg.create_entity();
+    reg.emplace<ActorComponent>(thrower, ActorComponent{.name = "费德勒", .faction = Faction::Bridgeburners, .hp = 135, .max_hp = 135, .is_alive = true});
+    reg.emplace<PositionComponent>(thrower, PositionComponent{.coord = {3, 3}, .elevation = ElevationLevel::Street, .sector = sec});
+
+    // 燃烧弹落地：产生火源但不立即冒烟
+    REQUIRE(BlueFireGasSystem::throw_moranth_munition(thrower, MoranthMunitionType::Burner, {5, 5}, reg, map, false, &logs, 1.0f, &state));
+    REQUIRE(state.hazards.active_fires.size() == 1);
+    CHECK(state.hazards.active_gas_clouds.empty());
+
+    // 第 1 回合推进：产生不可燃浓烟，并向外蔓延 1 格新火源
+    HazardSystem::update_environment(reg, map, state, logs, sec);
+    CHECK(state.hazards.active_fires.size() >= 2);
+    bool has_non_combustible_smoke = false;
+    for (const auto& c : state.hazards.active_gas_clouds) {
+        if (c.pos == Vec2i{5, 5} && !c.is_combustible && c.concentration > 0.0f) {
+            has_non_combustible_smoke = true;
+            break;
+        }
+    }
+    CHECK(has_non_combustible_smoke);
+    // 不可燃浓烟不会被明火引爆
+    CHECK_FALSE(HazardSystem::check_and_detonate_gas({5, 5}, ElevationLevel::Street, reg, map, state, logs, sec));
+
+    // 再推进 2 回合：原始起火格燃尽并留下焦痕地格
+    HazardSystem::update_environment(reg, map, state, logs, sec);
+    HazardSystem::update_environment(reg, map, state, logs, sec);
+    CHECK(map.get_cell({5, 5}, ElevationLevel::Street).is_scorched);
+
+    // 焦痕地格与火焰蔓延代数存档往返校验
+    std::vector<std::string> slogs, llogs;
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/test_fire_scorch_rt.json", reg, map, state, thrower, slogs, nullptr));
+    Registry fresh_reg;
+    DarujhistanMap fresh_map(16, 12);
+    WorldState fresh_state;
+    Entity rebuilt = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game("assets/saves/test_fire_scorch_rt.json", fresh_reg, fresh_map, fresh_state, rebuilt, llogs, nullptr));
+    CHECK(fresh_map.get_cell({5, 5}, ElevationLevel::Street).is_scorched);
+}

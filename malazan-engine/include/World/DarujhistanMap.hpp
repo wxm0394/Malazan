@@ -33,6 +33,7 @@ struct Cell {
     bool cover_destroyed{false};   // 掩体是否已被爆破摧毁
     TileTerrain original_street_terrain{TileTerrain::OpenPaved}; // 摧毁前街面地形（读档还原用）
     bool original_has_gas_lamp{false};                           // 摧毁前是否带煤气灯（读档还原用）
+    bool is_scorched{false};                                     // 烈焰燃尽后遗留的焦痕地格（阻止重复蔓延）
 };
 
 class DarujhistanMap {

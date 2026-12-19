@@ -107,8 +107,11 @@ public:
                     out_logs.push_back("=================================================================");
                     out_logs.push_back("【轰——! 定向破片雷引爆!】[" + actor.name + "] 踩中工兵死域地雷！");
 
-                    CombatSystem::apply_damage(NULL_ENTITY, ent, mine.damage, DamageType::MoranthExplosive, reg, &state, &out_logs, false);
-                    out_logs.push_back("    * 几丁质钢片撕裂血肉！承受 " + std::to_string(mine.damage)
+                    int32_t mine_dmg = CombatSystem::compute_blast_damage(
+                        mine.damage, mine.pos, mine.elev, pos.coord, pos.elevation, 1.0f
+                    );
+                    CombatSystem::apply_damage(NULL_ENTITY, ent, mine_dmg, DamageType::MoranthExplosive, reg, &state, &out_logs, false);
+                    out_logs.push_back("    * 几丁质钢片撕裂血肉！承受 " + std::to_string(mine_dmg)
                                        + " 点毁灭伤害！(剩余 HP: " + std::to_string(actor.hp) + ")");
 
                     ScreenEffects::add_trauma(state.screen_fx, 0.75f);

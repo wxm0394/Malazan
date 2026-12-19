@@ -349,13 +349,18 @@ public:
         for (const auto& gc : state.hazards.active_gas_clouds) {
             if (gc.sector == cur_sec && gc.pos == tile && gc.elev == vp.view_elevation && gc.concentration > 5.0f) {
                 bool confined = HazardSystem::is_confined_gas_cell(tile, vp.view_elevation, gc.concentration, map, state, cur_sec);
-                if (confined) {
+                if (!gc.is_combustible) {
+                    lines.push_back({"浓烟幕墙（不可燃）：累积遮蔽度阻断视野", {180, 195, 212, 255}});
+                } else if (confined) {
                     lines.push_back({"高压瓦斯(密闭)：遇火剧烈爆燃 + 屋顶塌方!", {255, 92, 86, 255}});
                 } else {
-                    lines.push_back({"蓝火瓦斯(开阔)：遇火转为 3 回合蓝火火墙", {255, 168, 78, 255}});
+                    lines.push_back({"蓝火瓦斯(开阔)：遇火转为持续蔓延蓝火墙", {255, 168, 78, 255}});
                 }
                 break;
             }
+        }
+        if (cell.is_scorched) {
+            lines.push_back({"焦痕地格（已燃尽，不再蔓延）", {150, 142, 138, 255}});
         }
         for (const auto& f : state.hazards.active_fires) {
             if (f.sector == cur_sec && f.pos == tile && f.elev == vp.view_elevation && f.turns_remaining > 0) {
