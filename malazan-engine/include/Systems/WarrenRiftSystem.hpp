@@ -157,6 +157,8 @@ public:
                     .energy = 0,
                     .speed = 1200
                 });
+                reg.emplace<ReactionComponent>(demon, ReactionComponent{.reactions = 60});
+                reg.emplace<MoraleComponent>(demon, MoraleComponent{.morale = 100, .bravery = 75});
                 reg.emplace<AIComponent>(demon, AIComponent{
                     .state = AIBehaviorState::Combat,
                     .target_interest_pos = rift.pos,

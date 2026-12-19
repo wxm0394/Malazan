@@ -427,17 +427,28 @@ public:
             }
             root["burning_tiles"] = fire_arr;
 
-            json scorched_arr = json::array();
-            for (int32_t sy = 0; sy < map.height(); ++sy) {
-                for (int32_t sx = 0; sx < map.width(); ++sx) {
-                    for (ElevationLevel se : {ElevationLevel::Underground, ElevationLevel::Street, ElevationLevel::Rooftop}) {
-                        if (map.get_cell({sx, sy}, se).is_scorched) {
-                            scorched_arr.push_back({{"x", sx}, {"y", sy}, {"elevation", static_cast<uint8_t>(se)}});
+            auto collect_scorched = [](const DarujhistanMap& m) {
+                json arr = json::array();
+                for (int32_t sy = 0; sy < m.height(); ++sy) {
+                    for (int32_t sx = 0; sx < m.width(); ++sx) {
+                        for (ElevationLevel se : {ElevationLevel::Underground, ElevationLevel::Street, ElevationLevel::Rooftop}) {
+                            if (m.get_cell({sx, sy}, se).is_scorched) {
+                                arr.push_back({{"x", sx}, {"y", sy}, {"elevation", static_cast<uint8_t>(se)}});
+                            }
                         }
                     }
                 }
+                return arr;
+            };
+            root["scorched_tiles"] = collect_scorched(map);
+            if (world) {
+                json sec_sc = json::object();
+                for (const auto& [sid, sec_ptr] : world->sectors()) {
+                    if (!sec_ptr) continue;
+                    sec_sc[std::to_string(static_cast<uint8_t>(sid))] = collect_scorched(sec_ptr->map());
+                }
+                root["sector_scorched_tiles"] = sec_sc;
             }
-            root["scorched_tiles"] = scorched_arr;
 
             // 5. 沃伦裂隙状态
             root["local_planar_stress"] = state.rifts.local_planar_stress;
@@ -1126,7 +1137,29 @@ public:
                 }
             }
 
-            if (root.contains("scorched_tiles") && root["scorched_tiles"].is_array()) {
+            // 读档前先清空全部焦痕地格，避免回退至起火前存档时残留焦痕与防火效果
+            map.clear_all_scorch_marks();
+            if (world) {
+                for (auto& [sid, sec_ptr] : world->sectors()) {
+                    (void)sid;
+                    if (sec_ptr) sec_ptr->map().clear_all_scorch_marks();
+                }
+            }
+            if (world && root.contains("sector_scorched_tiles") && root["sector_scorched_tiles"].is_object()) {
+                for (auto& [sid, sec_ptr] : world->sectors()) {
+                    if (!sec_ptr) continue;
+                    std::string key = std::to_string(static_cast<uint8_t>(sid));
+                    if (root["sector_scorched_tiles"].contains(key) && root["sector_scorched_tiles"][key].is_array()) {
+                        for (const auto& sc : root["sector_scorched_tiles"][key]) {
+                            Vec2i sp{sc.value("x", 0), sc.value("y", 0)};
+                            auto se = static_cast<ElevationLevel>(sc.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)));
+                            if (sec_ptr->map().in_bounds(sp)) {
+                                sec_ptr->map().get_cell(sp, se).is_scorched = true;
+                            }
+                        }
+                    }
+                }
+            } else if (root.contains("scorched_tiles") && root["scorched_tiles"].is_array()) {
                 for (const auto& sc : root["scorched_tiles"]) {
                     Vec2i sp{sc.value("x", 0), sc.value("y", 0)};
                     auto se = static_cast<ElevationLevel>(sc.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)));

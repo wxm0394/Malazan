@@ -156,6 +156,8 @@ public:
                     .energy = 0,
                     .speed = 1150
                 });
+                reg.emplace<ReactionComponent>(scout, ReactionComponent{.reactions = 62});
+                reg.emplace<MoraleComponent>(scout, MoraleComponent{.morale = 100, .bravery = 60});
                 reg.emplace<AIComponent>(scout, AIComponent{
                     .state = AIBehaviorState::Combat,
                     .target_interest_pos = {10, 14},
@@ -202,6 +204,8 @@ public:
                     .rooftop_jump_range = 0,
                     .sector = SectorId::MajestyHallEstate
                 });
+                reg.emplace<ReactionComponent>(baruk, ReactionComponent{.reactions = 45});
+                reg.emplace<MoraleComponent>(baruk, MoraleComponent{.morale = 100, .bravery = 75});
 
                 // 帝国女皇副官洛恩 (Adjunct Lorn) —— 持奥塔拉尔反魔铁剑
                 Entity lorn = reg.create_entity();
@@ -221,6 +225,8 @@ public:
                     .sector = SectorId::MajestyHallEstate
                 });
                 reg.emplace<TurnEnergyComponent>(lorn, TurnEnergyComponent{.energy = 0, .speed = 1150});
+                reg.emplace<ReactionComponent>(lorn, ReactionComponent{.reactions = 72});
+                reg.emplace<MoraleComponent>(lorn, MoraleComponent{.morale = 100, .bravery = 88});
                 reg.emplace<OtataralComponent>(lorn, OtataralComponent{.radius = 2.5f, .deaden_intensity = 0.85f, .is_active = true});
                 reg.emplace<AIComponent>(lorn, AIComponent{
                     .state = AIBehaviorState::Patrol,
@@ -268,6 +274,8 @@ public:
                     .rooftop_jump_range = 1,
                     .sector = SectorId::LakeAzurShore
                 });
+                reg.emplace<ReactionComponent>(paran, ReactionComponent{.reactions = 65});
+                reg.emplace<MoraleComponent>(paran, MoraleComponent{.morale = 100, .bravery = 82});
 
                 // 拉利克·诺姆 (Rallick Nom)
                 Entity rallick = reg.create_entity();
@@ -286,6 +294,8 @@ public:
                     .rooftop_jump_range = 2,
                     .sector = SectorId::LakeAzurShore
                 });
+                reg.emplace<ReactionComponent>(rallick, ReactionComponent{.reactions = 74});
+                reg.emplace<MoraleComponent>(rallick, MoraleComponent{.morale = 100, .bravery = 80});
 
                 // 阿普萨拉 / 遗憾 (Apsalar / Sorry)
                 Entity apsalar = reg.create_entity();
@@ -304,6 +314,8 @@ public:
                     .rooftop_jump_range = 3,
                     .sector = SectorId::LakeAzurShore
                 });
+                reg.emplace<ReactionComponent>(apsalar, ReactionComponent{.reactions = 78});
+                reg.emplace<MoraleComponent>(apsalar, MoraleComponent{.morale = 100, .bravery = 75});
 
                 // 暗影猎犬·基尔 (Hound of Shadow - Gear)
                 Entity hound = reg.create_entity();
@@ -323,6 +335,8 @@ public:
                     .sector = SectorId::LakeAzurShore
                 });
                 reg.emplace<TurnEnergyComponent>(hound, TurnEnergyComponent{.energy = 0, .speed = 1250});
+                reg.emplace<ReactionComponent>(hound, ReactionComponent{.reactions = 76});
+                reg.emplace<MoraleComponent>(hound, MoraleComponent{.morale = 100, .bravery = 90});
                 reg.emplace<AIComponent>(hound, AIComponent{
                     .state = AIBehaviorState::Combat,
                     .target_interest_pos = {10, 10},

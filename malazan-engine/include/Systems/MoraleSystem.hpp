@@ -66,6 +66,10 @@ public:
         if (ent == NULL_ENTITY || !reg.has<ActorComponent>(ent) || !reg.get<ActorComponent>(ent).is_alive) {
             return false;
         }
+        // 贾格特暴君首领不受恐慌状态影响，避免写入无人消费的 panicked_turns 残留值
+        if (reg.has<JaghutTyrantComponent>(ent)) {
+            return false;
+        }
         auto& mc = ensure_morale(ent, reg);
         const auto& act = reg.get<ActorComponent>(ent);
 

@@ -231,6 +231,13 @@ public:
         }
     }
 
+    // 读档前撤销全图各高度层的焦痕标记，避免回退旧时间线时残留防火焦痕
+    void clear_all_scorch_marks() {
+        for (auto& c : m_underground_layer) c.is_scorched = false;
+        for (auto& c : m_street_layer)      c.is_scorched = false;
+        for (auto& c : m_rooftop_layer)     c.is_scorched = false;
+    }
+
     // 挖掘地下墓道
     void carve_tunnel(Vec2i from, Vec2i to) {
         int32_t x0 = std::min(from.x, to.x);
