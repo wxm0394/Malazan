@@ -11,6 +11,7 @@
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
 #include "Systems/CombatSystem.hpp"
+#include "Systems/FOVSystem.hpp"
 #include "Render/ScreenEffects.hpp"
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,8 @@ struct TacticalModifiers {
 struct LosResult {
     bool clear{true};
     bool elevated_over_obstacles{false};
+    bool obscured_by_gas{false};
+    float obscuration{0.0f};
     int32_t distance{0};
     Vec2i blocked_at{-1, -1};
 };
@@ -201,13 +204,15 @@ public:
     }
 
     // 4. 综合战术修正评估：高地压制 + 掩体减伤 + 多人夹击破掩体 + 潜行背刺
-    // 3b. 3D 视野线检测 (Bresenham Raycast)：屋顶高空视野可越过街面建筑墙与路灯
+    // 3b. 3D 视野线检测 (Bresenham Raycast)：屋顶高空视野可越过街面建筑墙与路灯，且沿途累积瓦斯/蓝火遮蔽度
     [[nodiscard]] static LosResult check_line_of_sight(
         Vec2i from,
         ElevationLevel from_elev,
         Vec2i to,
         ElevationLevel to_elev,
-        const DarujhistanMap& map
+        const DarujhistanMap& map,
+        const WorldState* state = nullptr,
+        SectorId sector = SectorId::PhoenixInnQuarter
     ) {
         LosResult res;
         res.distance = from.manhattan_dist(to);
@@ -257,6 +262,18 @@ public:
                     ? ElevationLevel::Underground : ElevationLevel::Street;
                 if (map.get_cell(cur, check_elev).blocks_sight) {
                     res.clear = false;
+                    res.blocked_at = cur;
+                    return res;
+                }
+            }
+
+            if (state) {
+                ElevationLevel obs_elev = rooftop_overwatch ? ElevationLevel::Rooftop :
+                    ((from_elev == ElevationLevel::Underground) ? ElevationLevel::Underground : ElevationLevel::Street);
+                res.obscuration += FOVSystem::tile_obscuration(cur, obs_elev, state, sector);
+                if (res.obscuration >= FOVSystem::OBSCURATION_THRESHOLD) {
+                    res.clear = false;
+                    res.obscured_by_gas = true;
                     res.blocked_at = cur;
                     return res;
                 }
@@ -483,15 +500,21 @@ public:
         int32_t max_range = (spos.elevation == ElevationLevel::Rooftop) ? 8 : 5;
         if (state.squad.formation == SquadFormation::RooftopOverwatch) max_range += 2;
 
-        LosResult los = check_line_of_sight(spos.coord, spos.elevation, tpos.coord, tpos.elevation, map);
+        LosResult los = check_line_of_sight(spos.coord, spos.elevation, tpos.coord, tpos.elevation, map, &state, spos.sector);
         if (los.distance > max_range) {
             out_logs.push_back("【狙击受阻】目标距离 " + std::to_string(los.distance) +
                                " 格超出当前狙击射程 (" + std::to_string(max_range) + " 格)。");
             return 0;
         }
         if (!los.clear) {
-            out_logs.push_back("【视线受阻】弹道被 (" + std::to_string(los.blocked_at.x) + "," +
-                               std::to_string(los.blocked_at.y) + ") 建筑掩体阻挡！可攀登屋顶或使用莫兰斯炸药爆破掩体。");
+            if (los.obscured_by_gas) {
+                out_logs.push_back("【瓦斯遮蔽】沿途浓重蓝火瓦斯/烟雾遮蔽度达 " +
+                                   std::to_string(static_cast<int32_t>(std::lround(los.obscuration))) +
+                                   "，无法锁定目标！");
+            } else {
+                out_logs.push_back("【视线受阻】弹道被 (" + std::to_string(los.blocked_at.x) + "," +
+                                   std::to_string(los.blocked_at.y) + ") 建筑掩体阻挡！可攀登屋顶或使用莫兰斯炸药爆破掩体。");
+            }
             return 0;
         }
 
@@ -549,7 +572,19 @@ public:
         return true;
     }
 
-    // 当敌方单位移动或行动时检测所有警戒哨戒并触发自动拦截
+    // OpenXcom 风格反应分数：反应力属性 × 当前剩余行动力占比 (energy / 1000)
+    [[nodiscard]] static float compute_reaction_score(Entity ent, Registry& reg) {
+        if (ent == NULL_ENTITY || !reg.has<TurnEnergyComponent>(ent)) return 0.0f;
+        int32_t base = reg.has<ReactionComponent>(ent)
+            ? reg.get<ReactionComponent>(ent).reactions : 50;
+        float ready_frac = std::clamp(
+            static_cast<float>(reg.get<TurnEnergyComponent>(ent).energy) / 1000.0f,
+            0.0f, 1.0f
+        );
+        return static_cast<float>(base) * ready_frac;
+    }
+
+    // 当敌方单位移动或行动时检测所有警戒哨戒并按反应分数比拼（隐匿伏击必中）触发拦截
     static bool check_overwatch_triggers(
         Entity mover,
         Registry& reg,
@@ -579,7 +614,25 @@ public:
             if (wpos.sector == mpos.sector &&
                 FactionSystem::are_factions_hostile(wact.faction, mact.faction) &&
                 wpos.coord.manhattan_dist(mpos.coord) <= it->range &&
-                check_line_of_sight(wpos.coord, wpos.elevation, mpos.coord, mpos.elevation, map).clear) {
+                check_line_of_sight(wpos.coord, wpos.elevation, mpos.coord, mpos.elevation, map, &state, wpos.sector).clear) {
+
+                bool is_ambush = reg.has<StealthComponent>(it->watcher) &&
+                                 reg.get<StealthComponent>(it->watcher).in_stealth;
+                float watcher_score = compute_reaction_score(it->watcher, reg);
+                float mover_score = compute_reaction_score(mover, reg);
+
+                if (!is_ambush && watcher_score <= mover_score) {
+                    if (wact.faction == Faction::Bridgeburners || mact.faction == Faction::Bridgeburners) {
+                        out_logs.push_back(
+                            "【警戒未触发】[" + wact.name + "] 反应分数(" +
+                            std::to_string(static_cast<int32_t>(std::lround(watcher_score))) +
+                            ") 未能压过 [" + mact.name + "](" +
+                            std::to_string(static_cast<int32_t>(std::lround(mover_score))) + ")，哨戒继续保留。"
+                        );
+                    }
+                    ++it;
+                    continue;
+                }
 
                 int32_t base_dmg = 38;
                 DamageType dtype = DamageType::PhysicalPierce;
@@ -600,9 +653,23 @@ public:
                     st_pot = 0;
                 }
 
-                out_logs.push_back("【警戒拦截触发!】[" + wact.name + "] 伏击截击移动中的 [" + mact.name + "]！");
+                if (is_ambush) {
+                    out_logs.push_back("【隐匿警戒伏击!】[" + wact.name + "] 自暗影暴起截击 [" + mact.name + "]！（无视反应判定）");
+                } else {
+                    out_logs.push_back(
+                        "【警戒拦截触发!】[" + wact.name + "] 反应压制(" +
+                        std::to_string(static_cast<int32_t>(std::lround(watcher_score))) + " > " +
+                        std::to_string(static_cast<int32_t>(std::lround(mover_score))) +
+                        ") 截击移动中的 [" + mact.name + "]！"
+                    );
+                }
+
                 execute_tactical_attack(it->watcher, mover, base_dmg, dtype, reg, map, state, out_logs,
                                         status, st_turns, st_pot);
+                if (is_ambush && reg.has<StealthComponent>(it->watcher)) {
+                    reg.get<StealthComponent>(it->watcher).in_stealth = false;
+                    reg.get<StealthComponent>(it->watcher).stealth_turns = 0;
+                }
                 state.tactics.total_overwatch_triggers++;
                 it->shots_remaining--;
                 triggered_any = true;

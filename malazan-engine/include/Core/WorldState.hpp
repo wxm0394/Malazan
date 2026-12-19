@@ -349,6 +349,7 @@ struct BurningTile {
     int32_t turns_remaining{3};
     int32_t burn_damage{18};
     SectorId sector{SectorId::PhoenixInnQuarter};
+    int32_t spread_generation{0}; // 蔓延代数（0=起火点，最多向外扩散 2 代避免烧穿整张地图）
 };
 
 struct HazardState {

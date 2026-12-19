@@ -108,7 +108,73 @@ struct GameContext {
 
 class GameCommands {
 public:
-    // 返回本次动作是否消耗了回合（或状态变更）
+    // OpenXcom 思路按比例行动力消耗表（以 1000 能量 = 1 次完整行动为基准）
+    static constexpr int32_t action_cost(GameAction action) {
+        switch (action) {
+            case GameAction::MoveNorth:
+            case GameAction::MoveSouth:
+            case GameAction::MoveWest:
+            case GameAction::MoveEast:
+                return 250;
+            case GameAction::PickupLoot:
+            case GameAction::ClimbGrate:
+            case GameAction::CycleSquad:
+            case GameAction::CycleFormation:
+            case GameAction::Overwatch:
+                return 300;
+            case GameAction::ToggleElevation:
+            case GameAction::QuickSave:
+            case GameAction::QuickLoad:
+            case GameAction::ReloadAutosave:
+            case GameAction::None:
+                return 0;
+            case GameAction::ThrowCusser:
+                return 700;
+            case GameAction::Wait:
+            case GameAction::PlungingAmbush:
+            case GameAction::SquadCombo:
+            case GameAction::TriggerSkirmish:
+            case GameAction::PortalTravel:
+            case GameAction::AzathSeal:
+            case GameAction::DragnipurExecution:
+                return 1000;
+            default:
+                return 600;
+        }
+    }
+
+    // 按动作代价扣除能量：若主控仍 can_act() (energy >= 1000) 则保留主动权（但即时刷新主线/支线与阵亡状态），否则推进世界回合
+    static bool consume_action_energy_and_maybe_advance(GameContext& ctx, int32_t cost, bool force_yield = false) {
+        if (cost <= 0 && !force_yield) return false;
+        Entity ctrl = ctx.controlled();
+        if (ctrl != NULL_ENTITY && ctx.reg.has<TurnEnergyComponent>(ctrl)) {
+            auto& en = ctx.reg.get<TurnEnergyComponent>(ctrl);
+            if (force_yield && en.energy >= 1000) {
+                en.consume(std::max(cost, en.energy - 999));
+            } else {
+                en.consume(cost);
+            }
+            if (!force_yield && en.can_act()) {
+                DarujhistanMap& active_m = ctx.active_map();
+                std::vector<std::string> story_logs;
+                StorylineSystem::check_progression(ctx.reg, active_m, ctx.state, story_logs);
+                for (const auto& l : story_logs) ctx.add_log(l);
+                std::vector<std::string> quest_logs;
+                SideQuestSystem::update_quests(ctx.reg, ctx.state, ctrl, quest_logs);
+                for (const auto& ql : quest_logs) ctx.add_log(ql);
+                if (ctx.kalam != NULL_ENTITY && ctx.reg.has<ActorComponent>(ctx.kalam) &&
+                    !ctx.reg.get<ActorComponent>(ctx.kalam).is_alive && !ctx.show_game_over_modal) {
+                    ctx.show_game_over_modal = true;
+                    ctx.state.audio.emit_sfx(SfxEvent::BossRoar);
+                    ctx.add_log("【任务失败】卡拉姆已阵亡！请按 [F9] 读档或 [R] 读取自动存档重开。");
+                }
+                return false;
+            }
+        }
+        advance_turn(ctx);
+        return true;
+    }
+
     // 执行对话分支选择（统一通过 GameCommands 保持参数顺序与回合推进一致，便于无头测试覆盖）
     static bool choose_dialogue(Entity npc, int choice_idx, GameContext& ctx) {
         if (ctx.show_game_over_modal || npc == NULL_ENTITY) return false;
@@ -116,7 +182,7 @@ public:
         std::vector<std::string> d_logs;
         DialogueSystem::apply_dialogue_choice(npc, ctrl, choice_idx, ctx.reg, ctx.state, d_logs);
         for (const auto& l : d_logs) ctx.add_log(l);
-        advance_turn(ctx);
+        consume_action_energy_and_maybe_advance(ctx, 300);
         return true;
     }
 
@@ -186,7 +252,7 @@ public:
                 HazardSystem::check_and_detonate_gas(target_coord, target_elev, ctx.reg, map, ctx.state, haz_logs, target_sec);
                 for (const auto& hl : haz_logs) ctx.add_log(hl);
             }
-            advance_turn(ctx);
+            consume_action_energy_and_maybe_advance(ctx, 600);
         }
         return cast_ok;
     }
@@ -651,7 +717,7 @@ public:
         }
 
         if (action_took_turn) {
-            advance_turn(ctx);
+            consume_action_energy_and_maybe_advance(ctx, action_cost(action), action == GameAction::Wait);
         }
         return action_took_turn;
     }
@@ -661,7 +727,7 @@ public:
         Entity ctrl = ctx.controlled();
 
         std::vector<std::string> ai_logs;
-        AISystem::advance_energy_scheduled_turns(ctx.reg, active_m, ctx.state, ctrl, ai_logs);
+        AISystem::advance_energy_scheduled_turns(ctx.reg, active_m, ctx.state, ctrl, ai_logs, 0);
         WarrenSystem::tick_stress_decay(ctx.reg, ctx.state, 14.0f);
         TacticalCombatSystem::tick_all_status_effects(ctx.reg, active_m, ctx.state, ai_logs);
         SkirmishSystem::advance_skirmishes(ctx.reg, ctx.state, ai_logs);
@@ -680,6 +746,10 @@ public:
         std::vector<std::string> env_logs;
         HazardSystem::update_environment(ctx.reg, active_m, ctx.state, env_logs, ctx.active_sector());
         for (const auto& el : env_logs) ctx.add_log(el);
+
+        std::vector<std::string> morale_logs;
+        MoraleSystem::tick_turn_morale(ctx.reg, ctx.state, ctx.active_sector(), morale_logs);
+        for (const auto& ml : morale_logs) ctx.add_log(ml);
 
         std::vector<std::string> rift_logs;
         WarrenRiftSystem::update_rifts(ctx.reg, active_m, ctx.state, rift_logs);

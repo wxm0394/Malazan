@@ -115,6 +115,19 @@ struct MoranthMunitionComponent {
     }
 };
 
+// OpenXcom 风格反应力组件（用于警戒伏击反应分数 = reactions * (energy / 1000)）
+struct ReactionComponent {
+    int32_t reactions{50};
+};
+
+// OpenXcom 风格士气与恐慌组件（独立于沃伦压力，驱动战斗心理、恐慌状态与勇气成长）
+struct MoraleComponent {
+    int32_t morale{100};         // 当前士气 (0 ~ 100)
+    int32_t bravery{55};         // 勇气属性 (10 ~ 100)
+    int32_t bravery_exp{0};      // 成功抵抗恐慌累积的勇气经验
+    int32_t panicked_turns{0};   // 剩余恐慌回合数
+};
+
 // 高度优势战术修正
 struct TacticalElevationComponent {
     float high_ground_dmg_bonus{0.35f}; // 屋顶攻击街面目标的伤害加成 (+35%)

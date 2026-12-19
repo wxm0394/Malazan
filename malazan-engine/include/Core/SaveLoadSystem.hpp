@@ -204,6 +204,20 @@ public:
                     };
                 }
 
+                if (reg.has<ReactionComponent>(ent)) {
+                    ej["reactions"] = reg.get<ReactionComponent>(ent).reactions;
+                }
+
+                if (reg.has<MoraleComponent>(ent)) {
+                    const auto& mc = reg.get<MoraleComponent>(ent);
+                    ej["morale"] = {
+                        {"morale", mc.morale},
+                        {"bravery", mc.bravery},
+                        {"bravery_exp", mc.bravery_exp},
+                        {"panicked_turns", mc.panicked_turns}
+                    };
+                }
+
                 if (reg.has<StealthComponent>(ent)) {
                     const auto& st = reg.get<StealthComponent>(ent);
                     ej["stealth"] = {
@@ -407,10 +421,23 @@ public:
                     {"elevation", static_cast<uint8_t>(f.elev)},
                     {"turns_remaining", f.turns_remaining},
                     {"burn_damage", f.burn_damage},
-                    {"sector", static_cast<uint8_t>(f.sector)}
+                    {"sector", static_cast<uint8_t>(f.sector)},
+                    {"spread_generation", f.spread_generation}
                 });
             }
             root["burning_tiles"] = fire_arr;
+
+            json scorched_arr = json::array();
+            for (int32_t sy = 0; sy < map.height(); ++sy) {
+                for (int32_t sx = 0; sx < map.width(); ++sx) {
+                    for (ElevationLevel se : {ElevationLevel::Underground, ElevationLevel::Street, ElevationLevel::Rooftop}) {
+                        if (map.get_cell({sx, sy}, se).is_scorched) {
+                            scorched_arr.push_back({{"x", sx}, {"y", sy}, {"elevation", static_cast<uint8_t>(se)}});
+                        }
+                    }
+                }
+            }
+            root["scorched_tiles"] = scorched_arr;
 
             // 5. 沃伦裂隙状态
             root["local_planar_stress"] = state.rifts.local_planar_stress;
@@ -827,6 +854,26 @@ public:
                         reg.emplace<WarrenChannelerComponent>(ent, std::move(wc));
                     }
 
+                    if (ej.contains("reactions")) {
+                        reg.emplace<ReactionComponent>(ent, ReactionComponent{
+                            .reactions = ej.value("reactions", 50)
+                        });
+                    } else if (ej.contains("actor")) {
+                        reg.emplace<ReactionComponent>(ent, ReactionComponent{.reactions = 50});
+                    }
+
+                    if (ej.contains("morale") && ej["morale"].is_object()) {
+                        const auto& mj = ej["morale"];
+                        reg.emplace<MoraleComponent>(ent, MoraleComponent{
+                            .morale = mj.value("morale", 100),
+                            .bravery = mj.value("bravery", 55),
+                            .bravery_exp = mj.value("bravery_exp", 0),
+                            .panicked_turns = mj.value("panicked_turns", 0)
+                        });
+                    } else if (ej.contains("actor")) {
+                        reg.emplace<MoraleComponent>(ent, MoraleComponent{});
+                    }
+
                     if (ej.contains("stealth")) {
                         const auto& st = ej["stealth"];
                         bool loaded_stealth = st.value("in_stealth", false);
@@ -1073,8 +1120,19 @@ public:
                         .elev = static_cast<ElevationLevel>(f.value("elevation", static_cast<uint8_t>(ElevationLevel::Street))),
                         .turns_remaining = f.value("turns_remaining", 2),
                         .burn_damage = f.value("burn_damage", 18),
-                        .sector = static_cast<SectorId>(f.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter)))
+                        .sector = static_cast<SectorId>(f.value("sector", static_cast<uint8_t>(SectorId::PhoenixInnQuarter))),
+                        .spread_generation = f.value("spread_generation", 0)
                     });
+                }
+            }
+
+            if (root.contains("scorched_tiles") && root["scorched_tiles"].is_array()) {
+                for (const auto& sc : root["scorched_tiles"]) {
+                    Vec2i sp{sc.value("x", 0), sc.value("y", 0)};
+                    auto se = static_cast<ElevationLevel>(sc.value("elevation", static_cast<uint8_t>(ElevationLevel::Street)));
+                    if (map.in_bounds(sp)) {
+                        map.get_cell(sp, se).is_scorched = true;
+                    }
                 }
             }
 

@@ -149,6 +149,10 @@ public:
                         else if (street_cell.terrain == TileTerrain::SewerGrateStairs) tid = TileSpriteId::SewerGrate;
                         else if (street_cell.terrain == TileTerrain::DestroyedRubble || street_cell.cover_destroyed) tid = TileSpriteId::Rubble;
                         SpriteAtlas::draw_tile(renderer, tid, pt.x, pt.y, shade, 255);
+                        if (street_cell.is_scorched) {
+                            IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
+                                                             0.0f, origin_x, origin_y, {0.06f, 0.05f, 0.05f, 0.55f});
+                        }
                     } else {
                         SDL_FColor street_col = checker
                             ? SDL_FColor{0.14f, 0.16f, 0.20f, 1.0f}
@@ -162,6 +166,11 @@ public:
                             street_col.r *= 0.28f;
                             street_col.g *= 0.28f;
                             street_col.b *= 0.28f;
+                        }
+                        if (street_cell.is_scorched) {
+                            street_col.r *= 0.45f;
+                            street_col.g *= 0.42f;
+                            street_col.b *= 0.42f;
                         }
                         IsometricRenderer::draw_iso_tile(renderer, static_cast<float>(x), static_cast<float>(y),
                                                         0.0f, origin_x, origin_y, street_col);

@@ -94,9 +94,9 @@ public:
             } else if (ev.ai_state == AIBehaviorState::Combat) {
                 fill_col = {0.94f, 0.18f, 0.20f, 0.23f * breathe};
                 edge_col = {255, 70, 70, 125};
-            } else if (ev.ai_state == AIBehaviorState::Flee) {
-                fill_col = {0.55f, 0.45f, 0.95f, 0.18f * breathe};
-                edge_col = {155, 130, 255, 95};
+            } else if (ev.ai_state == AIBehaviorState::Flee || ev.ai_state == AIBehaviorState::Panicked) {
+                fill_col = {0.72f, 0.35f, 0.96f, 0.22f * breathe};
+                edge_col = {215, 120, 255, 115};
             }
 
             float gz = IsoPicking::elevation_to_z(ev.elev);
@@ -229,9 +229,9 @@ public:
                 } else if (ev.ai_state == AIBehaviorState::Combat) {
                     pcol = {255, 72, 72, static_cast<Uint8>(235.0f * glow)};
                     ftri = {1.0f, 0.28f, 0.28f, 0.95f};
-                } else if (ev.ai_state == AIBehaviorState::Flee) {
-                    pcol = {160, 135, 255, 200};
-                    ftri = {0.62f, 0.52f, 1.0f, 0.85f};
+                } else if (ev.ai_state == AIBehaviorState::Flee || ev.ai_state == AIBehaviorState::Panicked) {
+                    pcol = {215, 125, 255, 210};
+                    ftri = {0.82f, 0.46f, 1.0f, 0.90f};
                 }
 
                 for (size_t pi = 0; pi + 1 < ev.intent_path.size(); ++pi) {

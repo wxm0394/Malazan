@@ -8,6 +8,7 @@
 #include "Systems/FactionSystem.hpp"
 #include "Systems/LootSystem.hpp"
 #include "Systems/VfxSystem.hpp"
+#include "Systems/MoraleSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,33 @@ struct DamageOutcome {
 // 修正倍率/护甲减伤/奥彭暴击 -> 暴君坚冰护甲吸收 -> 生命扣减 -> 阵营声望 -> 敌对掉落 -> 视觉特效
 class CombatSystem {
 public:
+    // OpenXcom 风格统一 3D 爆炸衰减参数：威力 = 最大威力 - 10*水平距离 - 15*高度层差
+    static constexpr int32_t BLAST_HORIZ_FALLOFF_PER_TILE = 10;
+    static constexpr int32_t BLAST_ELEV_FALLOFF_PER_LEVEL = 15;
+
+    [[nodiscard]] static int32_t elevation_level_rank(ElevationLevel elev) {
+        if (elev == ElevationLevel::Underground) return 0;
+        if (elev == ElevationLevel::Street) return 1;
+        return 2; // Rooftop
+    }
+
+    [[nodiscard]] static int32_t compute_blast_damage(
+        int32_t max_power,
+        Vec2i center,
+        ElevationLevel center_elev,
+        Vec2i target,
+        ElevationLevel target_elev,
+        float mult = 1.0f,
+        int32_t horiz_falloff = BLAST_HORIZ_FALLOFF_PER_TILE,
+        int32_t elev_falloff = BLAST_ELEV_FALLOFF_PER_LEVEL
+    ) {
+        int32_t h_dist = center.manhattan_dist(target);
+        int32_t z_diff = std::abs(elevation_level_rank(center_elev) - elevation_level_rank(target_elev));
+        int32_t raw = max_power - horiz_falloff * h_dist - elev_falloff * z_diff;
+        if (raw <= 0) return 0;
+        return std::max(0, static_cast<int32_t>(std::lround(static_cast<float>(raw) * mult)));
+    }
+
     static DamageOutcome apply_damage(
         const DamageSpec& spec,
         Registry& reg,
@@ -118,6 +146,11 @@ public:
             out.hp_damage = std::max(0, hp_before - target_act.hp);
         }
 
+        // 4b. 受创士气冲击（含蓝火灼烧着火恐慌检定）
+        if (out.hp_damage > 0 && target_act.is_alive && reg.has<MoraleComponent>(spec.target)) {
+            MoraleSystem::on_damage_taken(spec.target, out.hp_damage, spec.dmg_type, reg, state, out_logs);
+        }
+
         // 5. 命中火花与扣血浮字
         if (state && spec.emit_vfx && reg.has<PositionComponent>(spec.target)) {
             const auto& pos = reg.get<PositionComponent>(spec.target);
@@ -165,6 +198,8 @@ public:
             if (out_logs) {
                 for (const auto& kl : kill_logs) out_logs->push_back(kl);
             }
+            // 同区块同阵营友军阵亡触发士气受挫
+            MoraleSystem::on_ally_killed(spec.target, reg, state, out_logs);
         }
 
         return out;

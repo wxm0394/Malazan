@@ -99,7 +99,7 @@ public:
             NarrativeSystem::seed_opening_chronicle(state, ologs);
             for (const auto& ol : ologs) m_vp.add_log(ol);
         }
-        m_vp.update_fov(reg, m_vp.world->active_map(), player_kalam);
+        m_vp.update_fov(reg, m_vp.world->active_map(), player_kalam, &state);
 
         while (running) {
             pulse_timer += 0.05f;
@@ -142,7 +142,7 @@ public:
         SDL_Event event;
         float pulse_timer = 0.0f;
 
-        m_vp.update_fov(reg, map, player_kalam);
+        m_vp.update_fov(reg, map, player_kalam, &state);
 
         while (running) {
             pulse_timer += 0.05f;

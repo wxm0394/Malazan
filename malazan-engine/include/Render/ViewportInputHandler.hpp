@@ -417,7 +417,7 @@ public:
                             state.squad.active_slot = target_slot;
                             if (reg.has<PositionComponent>(target_ent)) {
                                 vp.view_elevation = reg.get<PositionComponent>(target_ent).elevation;
-                                vp.update_fov(reg, map, target_ent);
+                                vp.update_fov(reg, map, target_ent, &state);
                             }
                             vp.add_log("【小队切人】当前主控切换为：" + reg.get<ActorComponent>(target_ent).name);
                             return;
@@ -535,7 +535,7 @@ public:
                     for (const auto& al : atk_logs) vp.add_log(al);
                     vp.active_mouse_path.clear();
                     vp.advance_tutorial(2);
-                    advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw);
+                    advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw, 600);
                     return;
                 }
                 vp.add_log("【锁定目标】" + target_act.name + " (HP " + std::to_string(target_act.hp) +
@@ -554,13 +554,13 @@ public:
             k_pos.elevation = path[1].elev;
             vp.view_elevation = k_pos.elevation;
             vp.active_mouse_path.assign(path.begin() + 1, path.end());
-            vp.update_fov(reg, map, controlled);
+            vp.update_fov(reg, map, controlled, &state);
             state.audio.emit_sfx(SfxEvent::Footstep);
             vp.add_log("【鼠标寻路】移动至 (" + std::to_string(k_pos.coord.x) + "," +
                        std::to_string(k_pos.coord.y) + ")，剩余 " +
                        std::to_string(vp.active_mouse_path.size() - 1) + " 步。");
             vp.advance_tutorial(1);
-            advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw);
+            advance_via_commands(vp, reg, map, state, kalam, quick_ben, claw, 250);
         } else {
             vp.active_mouse_path.clear();
             vp.add_log("【鼠标寻路】目标坐标 (" + std::to_string(tile.x) + "," +
@@ -597,7 +597,7 @@ private:
         for (const auto& l : ctx.logs) vp.add_log(l);
         Entity ctrl = ctx.controlled();
         if (ctrl != NULL_ENTITY && ctx.reg.has<PositionComponent>(ctrl)) {
-            vp.update_fov(ctx.reg, ctx.active_map(), ctrl);
+            vp.update_fov(ctx.reg, ctx.active_map(), ctrl, &ctx.state);
         }
     }
 
@@ -612,10 +612,11 @@ private:
 
     static void advance_via_commands(
         ViewportState& vp, Registry& reg, DarujhistanMap& map,
-        WorldState& state, Entity& kalam, Entity& quick_ben, Entity& claw
+        WorldState& state, Entity& kalam, Entity& quick_ben, Entity& claw,
+        int32_t action_cost = 1000
     ) {
         GameContext ctx = make_ctx(vp, reg, map, state, kalam, quick_ben, claw);
-        GameCommands::advance_turn(ctx);
+        GameCommands::consume_action_energy_and_maybe_advance(ctx, action_cost);
         sync_from_ctx(vp, ctx);
     }
 

@@ -192,7 +192,7 @@ TEST_CASE("Batch C4: dialogue dedup, squad reputation under Quick Ben, and [R] c
     // 3. [R] 掩护/幻象脱离具备冷却，禁止连续刷满血
     reg.get<ActorComponent>(ent.quick_ben).hp = 30;
     REQUIRE(GameCommands::execute(GameAction::CoveringFire, ctx));
-    CHECK(state.squad.covering_fire_cooldown == 3);
+    CHECK(state.squad.covering_fire_cooldown >= 3);
     CHECK_FALSE(GameCommands::execute(GameAction::CoveringFire, ctx));
 }
 

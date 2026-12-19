@@ -33,6 +33,7 @@ struct Cell {
     bool cover_destroyed{false};   // 掩体是否已被爆破摧毁
     TileTerrain original_street_terrain{TileTerrain::OpenPaved}; // 摧毁前街面地形（读档还原用）
     bool original_has_gas_lamp{false};                           // 摧毁前是否带煤气灯（读档还原用）
+    bool is_scorched{false};                                     // 烈焰燃尽后遗留的焦痕地格（阻止重复蔓延）
 };
 
 class DarujhistanMap {
@@ -279,6 +280,7 @@ private:
         Vec2i grate2{10, 14}; // 南区大道下水道口
         Vec2i grate3{10, 6};  // 中央街区下水道口
         for (const auto& g : {grate1, grate2, grate3}) {
+            if (!in_bounds(g)) continue;
             auto& sg = get_cell(g, ElevationLevel::Street);
             sg.terrain = TileTerrain::SewerGrateStairs;
             sg.blocks_movement = false;

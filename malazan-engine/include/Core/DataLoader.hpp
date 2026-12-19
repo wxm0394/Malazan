@@ -197,6 +197,19 @@ public:
                         .speed = t.value("speed", 1000)
                     });
 
+                    // ReactionComponent (OpenXcom 风格反应力，缺省 50)
+                    reg.emplace<ReactionComponent>(ent, ReactionComponent{
+                        .reactions = t.value("reactions", 50)
+                    });
+
+                    // MoraleComponent (OpenXcom 风格士气与勇气，缺省士气 100 / 勇气 55)
+                    reg.emplace<MoraleComponent>(ent, MoraleComponent{
+                        .morale = 100,
+                        .bravery = t.value("bravery", 55),
+                        .bravery_exp = 0,
+                        .panicked_turns = 0
+                    });
+
                     // WarrenChannelerComponent
                     if (t.contains("warren_affinities")) {
                         WarrenChannelerComponent channeler;

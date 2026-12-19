@@ -133,7 +133,7 @@ public:
                 if (state.squad.formation == SquadFormation::RooftopOverwatch) max_range += 2;
 
                 LosResult los = TacticalCombatSystem::check_line_of_sight(
-                    lpos.coord, lpos.elevation, tpos.coord, tpos.elevation, map);
+                    lpos.coord, lpos.elevation, tpos.coord, tpos.elevation, map, &state, active_sector);
 
                 snap.sniper_line.active = true;
                 snap.sniper_line.from = lpos.coord;
@@ -146,7 +146,7 @@ public:
                     (lpos.elevation == ElevationLevel::Rooftop && tpos.elevation == ElevationLevel::Street && los.clear);
 
                 if (!los.clear) {
-                    snap.sniper_line.label = "掩体阻挡";
+                    snap.sniper_line.label = los.obscured_by_gas ? "瓦斯遮蔽" : "掩体阻挡";
                 } else if (!snap.sniper_line.in_range) {
                     snap.sniper_line.label = "超出射程";
                 } else if (snap.sniper_line.is_high_ground_snipe) {
@@ -221,6 +221,10 @@ public:
                     ov.intent_goal = ai.target_interest_pos;
                     ov.has_intent_goal = true;
                 }
+            } else if (ai.state == AIBehaviorState::Panicked) {
+                ov.intent_tag = "恐慌";
+                ov.intent_goal = ai.target_interest_pos;
+                ov.has_intent_goal = (ov.intent_goal != pos.coord && map.in_bounds(ov.intent_goal));
             } else {
                 ov.intent_tag = "撤退";
                 ov.intent_goal = ai.target_interest_pos;
@@ -276,7 +280,7 @@ public:
                     if (c.terrain == TileTerrain::BuildingWall || c.terrain == TileTerrain::CatacombWall) continue;
 
                     LosResult los = TacticalCombatSystem::check_line_of_sight(
-                        pos.coord, pos.elevation, cand, pos.elevation, map);
+                        pos.coord, pos.elevation, cand, pos.elevation, map, &state, active_sector);
                     if (los.clear) {
                         ov.vision_tiles.push_back(cand);
                     }

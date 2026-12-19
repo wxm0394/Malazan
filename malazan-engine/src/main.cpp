@@ -1270,6 +1270,9 @@ int main(int argc, char* argv[]) {
         t_reg.get<PositionComponent>(t_fiddler).coord = {9, 10};
         t_reg.get<PositionComponent>(t_enemy).coord = {13, 10};
 
+        t_reg.get<TurnEnergyComponent>(t_fiddler).energy = 1000;
+        t_reg.get<TurnEnergyComponent>(t_qben).energy = 1000;
+        t_reg.get<TurnEnergyComponent>(t_enemy).energy = 500;
         require(TacticalCombatSystem::enter_overwatch(t_fiddler, SquadMemberSlot::Fiddler, t_reg, t_state, t_logs),
                 "费德勒应成功进入 4 格警戒伏击姿态");
         require(TacticalCombatSystem::enter_overwatch(t_qben, SquadMemberSlot::QuickBen, t_reg, t_state, t_logs),
