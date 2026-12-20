@@ -192,6 +192,8 @@ private:
         reg.emplace<ActorComponent>(e, std::move(ac));
 
         reg.emplace<TurnEnergyComponent>(e, TurnEnergyComponent{1000, speed});
+        reg.emplace<ReactionComponent>(e, ReactionComponent{.reactions = 55});
+        reg.emplace<MoraleComponent>(e, MoraleComponent{.morale = 100, .bravery = 60});
 
         AIComponent ai;
         ai.state = AIBehaviorState::Combat;

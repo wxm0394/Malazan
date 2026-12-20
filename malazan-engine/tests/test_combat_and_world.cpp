@@ -1049,3 +1049,69 @@ TEST_CASE("OpenXcom Blast Attenuation & Spreading Fire Tiles with Smoke and Scor
     REQUIRE(SaveLoadSystem::load_game("assets/saves/test_fire_scorch_rt.json", fresh_reg, fresh_map, fresh_state, rebuilt, llogs, nullptr));
     CHECK(fresh_map.get_cell({5, 5}, ElevationLevel::Street).is_scorched);
 }
+
+TEST_CASE("Review fixes: manual actor spawns have morale/reactions, load clears scorch marks, boss never panics") {
+    Registry reg;
+    WorldState state;
+    std::vector<std::string> logs;
+
+    Entity kalam = reg.create_entity();
+    reg.emplace<ActorComponent>(kalam, ActorComponent{.name = "卡拉姆", .faction = Faction::Bridgeburners, .hp = 180, .max_hp = 180, .is_alive = true});
+    reg.emplace<PositionComponent>(kalam, PositionComponent{.coord = {4, 4}, .elevation = ElevationLevel::Street});
+    reg.emplace<TurnEnergyComponent>(kalam, TurnEnergyComponent{.energy = 1000, .speed = 1350});
+    reg.emplace<ReactionComponent>(kalam, ReactionComponent{.reactions = 70});
+    reg.emplace<MoraleComponent>(kalam, MoraleComponent{.morale = 100, .bravery = 85});
+
+    // 1. 遭遇战与支线手写生成的角色自带 ReactionComponent 与 MoraleComponent，受伤立即扣士气
+    REQUIRE(SkirmishSystem::trigger_skirmish(SkirmishId::RooftopGuildAmbush, reg, state, logs));
+    Entity sk_unit = NULL_ENTITY;
+    int32_t sk_count = 0;
+    for (auto [ent, act] : reg.view<ActorComponent>()) {
+        if (ent == kalam) continue;
+        CHECK(reg.has<ReactionComponent>(ent));
+        CHECK(reg.has<MoraleComponent>(ent));
+        sk_unit = ent;
+        sk_count++;
+    }
+    REQUIRE(sk_count > 0);
+    REQUIRE(sk_unit != NULL_ENTITY);
+    CombatSystem::apply_damage(NULL_ENTITY, sk_unit, 30, DamageType::PhysicalSlash, reg, &state, &logs, false, false);
+    CHECK(reg.get<MoraleComponent>(sk_unit).morale < 100);
+
+    SideQuestSystem::on_sector_entered(SectorId::GadrobiHillsBarrow, reg, state, kalam, logs);
+    SideQuestSystem::on_sector_entered(SectorId::MajestyHallEstate, reg, state, kalam, logs);
+    SideQuestSystem::on_sector_entered(SectorId::LakeAzurShore, reg, state, kalam, logs);
+    int32_t named_checked = 0;
+    for (auto [ent, act] : reg.view<ActorComponent>()) {
+        if (act.actor_id == "hill_shadow_scout" || act.actor_id == "baruk" ||
+            act.actor_id == "adjunct_lorn" || act.actor_id == "ganos_paran" ||
+            act.actor_id == "rallick_nom" || act.actor_id == "apsalar" ||
+            act.actor_id == "shadow_hound") {
+            CHECK(reg.has<ReactionComponent>(ent));
+            CHECK(reg.has<MoraleComponent>(ent));
+            named_checked++;
+        }
+    }
+    CHECK(named_checked == 7);
+
+    // 2. 回退读取起火前的旧存档时，当前地图残留的焦痕必须被彻底清除
+    DarujhistanMap map(20, 16);
+    CHECK_FALSE(map.get_cell({5, 5}, ElevationLevel::Street).is_scorched);
+    std::vector<std::string> slogs, llogs;
+    REQUIRE(SaveLoadSystem::save_game("assets/saves/test_pre_scorch.json", reg, map, state, kalam, slogs, nullptr));
+
+    // 在当前时间线烧焦 (5,5)，然后回退读取起火前存档
+    map.get_cell({5, 5}, ElevationLevel::Street).is_scorched = true;
+    REQUIRE(map.get_cell({5, 5}, ElevationLevel::Street).is_scorched);
+    Entity rebuilt_k = NULL_ENTITY;
+    REQUIRE(SaveLoadSystem::load_game("assets/saves/test_pre_scorch.json", reg, map, state, rebuilt_k, llogs, nullptr));
+    CHECK_FALSE(map.get_cell({5, 5}, ElevationLevel::Street).is_scorched);
+
+    // 3. 贾格特暴君 Boss 免疫恐慌检定，不写入无人消费的 panicked_turns
+    Entity boss = reg.create_entity();
+    reg.emplace<ActorComponent>(boss, ActorComponent{.name = "暴君雷斯特", .faction = Faction::JaghutTyrantRaest, .hp = 350, .max_hp = 350, .is_alive = true});
+    reg.emplace<JaghutTyrantComponent>(boss, JaghutTyrantComponent{});
+    reg.emplace<MoraleComponent>(boss, MoraleComponent{.morale = 5, .bravery = 20, .bravery_exp = 0, .panicked_turns = 0});
+    CHECK_FALSE(MoraleSystem::roll_panic_check(boss, true, reg, &state, &logs));
+    CHECK(reg.get<MoraleComponent>(boss).panicked_turns == 0);
+}

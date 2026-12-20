@@ -217,6 +217,8 @@ private:
                 .sector = SectorId::PhoenixInnQuarter
             });
             reg.emplace<TurnEnergyComponent>(boss, TurnEnergyComponent{.energy = 500, .speed = 900});
+            reg.emplace<ReactionComponent>(boss, ReactionComponent{.reactions = 30});
+            reg.emplace<MoraleComponent>(boss, MoraleComponent{.morale = 100, .bravery = 95});
             reg.emplace<AIComponent>(boss, AIComponent{
                 .state = AIBehaviorState::Combat,
                 .target_interest_pos = {10, 6},

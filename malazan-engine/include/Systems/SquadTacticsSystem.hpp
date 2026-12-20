@@ -401,6 +401,8 @@ public:
                     .hp = 135, .max_hp = 135, .is_alive = true, .actor_id = "fiddler"
                 });
                 reg.emplace<TurnEnergyComponent>(fid, TurnEnergyComponent{1000, 1150});
+                reg.emplace<ReactionComponent>(fid, ReactionComponent{.reactions = 58});
+                reg.emplace<MoraleComponent>(fid, MoraleComponent{.morale = 100, .bravery = 82});
             } else {
                 reg.get<PositionComponent>(fid).sector = spawn_sec;
                 reg.get<TurnEnergyComponent>(fid).energy = 1000;
