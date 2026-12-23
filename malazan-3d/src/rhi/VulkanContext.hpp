@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets/ProceduralTextures.hpp"
 #include "core/Types.hpp"
 #include "scene/ProceduralMesh.hpp"
 
@@ -27,6 +28,7 @@ struct GpuImage {
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0;
     uint32_t height = 0;
+    uint32_t mip_levels = 1;
 };
 
 class VulkanContext {
@@ -43,6 +45,7 @@ public:
     void shutdown();
 
     void request_resize() { framebuffer_resized_ = true; }
+    void mark_shadows_dirty() { shadow_dirty_ = true; }
     bool draw_frame(const SceneUBO& ubo, const ParticleComputePush& particle_pc, const PostProcessPush& post_pc);
 
     [[nodiscard]] VkExtent2D swapchain_extent() const { return swapchain_extent_; }
@@ -56,6 +59,7 @@ private:
     bool create_command_pool();
     bool create_swapchain();
     bool create_shadow_resources();
+    bool create_material_textures();
     bool create_offscreen_targets();
     bool create_render_passes();
     bool create_framebuffers();
@@ -73,8 +77,9 @@ private:
     uint32_t find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags properties) const;
     bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, GpuBuffer& out, bool map_memory = false);
     void destroy_buffer(GpuBuffer& buf);
-    bool create_image(uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect, GpuImage& out);
+    bool create_image(uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect, GpuImage& out, uint32_t mip_levels = 1);
     void destroy_image(GpuImage& img);
+    bool upload_texture_with_mipmaps(const TextureImageData& tex, GpuImage& out);
     VkShaderModule load_shader_module(const std::filesystem::path& path);
     bool upload_buffer_via_staging(const void* data, VkDeviceSize size, VkBuffer dst_buffer);
 
@@ -90,6 +95,8 @@ private:
     uint32_t present_queue_family_ = UINT32_MAX;
     VkQueue graphics_queue_ = VK_NULL_HANDLE;
     VkQueue present_queue_ = VK_NULL_HANDLE;
+    bool anisotropy_enabled_ = false;
+    float max_anisotropy_ = 1.0f;
 
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> command_buffers_;
@@ -100,11 +107,21 @@ private:
     std::vector<VkImage> swapchain_images_;
     std::vector<VkImageView> swapchain_views_;
 
-    // 2048x2048 Real-Time Shadow Map
+    // 2048x2048 Real-Time Shadow Map (lazy-rendered only when light/static geometry changes)
     GpuImage shadow_depth_;
     VkSampler shadow_sampler_ = VK_NULL_HANDLE;
     VkRenderPass shadow_render_pass_ = VK_NULL_HANDLE;
     VkFramebuffer shadow_framebuffer_ = VK_NULL_HANDLE;
+    bool shadow_dirty_ = true;
+    glm::mat4 last_light_vp_{0.0f};
+
+    // Pre-baked Mipmapped PBR & Volumetric Noise Textures (~3 MB VRAM total)
+    GpuImage noise_atlas_tex_;
+    GpuImage cobble_albedo_tex_;
+    GpuImage cobble_normal_tex_;
+    GpuImage stone_albedo_tex_;
+    GpuImage stone_normal_tex_;
+    VkSampler repeat_sampler_ = VK_NULL_HANDLE;
 
     // Offscreen HDR + Depth + Half-Res Bloom Ping-Pong
     GpuImage hdr_color_;
@@ -124,7 +141,7 @@ private:
 
     // Descriptors
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0: SceneUBO, 1: ParticleSSBO, 2: ShadowMap
+    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0:UBO, 1:SSBO, 2:Shadow, 3..7:Textures
     VkDescriptorSetLayout compute_set_layout_ = VK_NULL_HANDLE;    // 0: ParticleSSBO
     VkDescriptorSetLayout single_tex_set_layout_ = VK_NULL_HANDLE; // 0: sampler2D
     VkDescriptorSetLayout tonemap_set_layout_ = VK_NULL_HANDLE;    // 0: HDR, 1: Bloom

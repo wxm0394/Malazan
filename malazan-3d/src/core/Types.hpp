@@ -6,8 +6,9 @@
 namespace malazan3d {
 
 inline constexpr uint32_t kMaxDynamicLights = 16;
-// 65,536 hybrid GPU particles: 50% volumetric FBM gas/flame plumes + 50% curl-noise sparks/embers
-inline constexpr uint32_t kDefaultParticleCount = 65536;
+// 32,768 hybrid GPU particles: 4,096 texture-backed volumetric gas plumes (6.4x less overdraw) + 28,672 sparks
+inline constexpr uint32_t kDefaultParticleCount = 32768;
+inline constexpr uint32_t kGasParticleCount = 4096;
 inline constexpr uint32_t kShadowMapSize = 2048;
 
 enum class WarrenSpellPreset : uint32_t {
@@ -22,6 +23,7 @@ struct Vertex {
     glm::vec2 uv{0.0f};
     glm::vec4 base_color{1.0f};
     // x = roughness, y = metallic, z = emissive_strength, w = material_tag
+    // material_tag: 0 = default/glTF PBR, 1 = wet medieval cobble, 2 = weathered gothic limestone, 3 = warren rift emissive
     glm::vec4 material_params{0.7f, 0.0f, 0.0f, 0.0f};
 };
 

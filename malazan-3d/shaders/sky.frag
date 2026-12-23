@@ -22,37 +22,15 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     DynamicLight lights[16];
 } ubo;
 
+layout(set = 0, binding = 3) uniform sampler2D uNoiseAtlas;
+
 float hash21(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
     p += dot(p, p + 34.5);
     return fract(p.x * p.y);
 }
 
-float noise2(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-    for (int i = 0; i < 5; ++i) {
-        v += a * noise2(p);
-        p = rot * p * 2.04 + vec2(13.1, 7.7);
-        a *= 0.5;
-    }
-    return v;
-}
-
 void main() {
-    // Reconstruct world ray direction from fullscreen UV via inverse view-proj
     vec2 ndc = inUV * 2.0 - 1.0;
     vec4 farPt = ubo.inv_view_proj * vec4(ndc, 1.0, 1.0);
     vec3 rayDir = normalize(farPt.xyz / farPt.w - ubo.camera_pos_time.xyz);
@@ -81,17 +59,16 @@ void main() {
         sky += vec3(0.75, 0.85, 1.0) * star * 1.8;
     }
 
-    // Drifting FBM storm clouds silver-lined by moonlight & city blue-fire glow
+    // Texture-backed drifting storm clouds (2 hardware fetches vs 10-octave runtime FBM)
     if (rayDir.y > 0.02) {
-        vec2 cloudUV = rayDir.xz / (rayDir.y + 0.16) * 1.35 + vec2(t * 0.012, -t * 0.008);
-        float c1 = fbm(cloudUV);
-        float c2 = fbm(cloudUV * 2.1 - vec2(t * 0.018, t * 0.010));
-        float cloud = smoothstep(0.42, 0.78, c1 * 0.72 + c2 * 0.28);
-        float silverEdge = smoothstep(0.38, 0.56, c1) * (1.0 - smoothstep(0.56, 0.78, c1));
+        vec2 cloudUV = rayDir.xz / (rayDir.y + 0.16) * 0.24 + vec2(t * 0.003, -t * 0.002);
+        float c1 = texture(uNoiseAtlas, cloudUV).r;
+        float c2 = texture(uNoiseAtlas, cloudUV * 2.15 - vec2(t * 0.004, t * 0.0025)).g;
+        float cloud = smoothstep(0.40, 0.76, c1 * 0.72 + c2 * 0.28);
+        float silverEdge = smoothstep(0.36, 0.54, c1) * (1.0 - smoothstep(0.54, 0.76, c1));
 
         vec3 darkCloud = vec3(0.014, 0.024, 0.045);
         vec3 litEdge = vec3(0.35, 0.52, 0.80) * (0.25 + 0.95 * pow(moonCos, 6.0));
-        // Subtle blue-fire city bounce on low clouds
         vec3 cityBounce = vec3(0.04, 0.18, 0.28) * (1.0 - elev) * 0.65;
         vec3 cloudCol = darkCloud + litEdge * silverEdge + cityBounce;
         sky = mix(sky, cloudCol, cloud * smoothstep(0.02, 0.18, rayDir.y) * 0.88);
@@ -107,7 +84,6 @@ void main() {
         float topEdge = 0.022 + 0.014 * cos(msLocal.x * 22.0) + jagged;
         float botEdge = -0.055 + abs(msLocal.x) * 0.72 + 0.008 * sin(msLocal.x * 95.0);
         if (abs(msLocal.x) < 0.095 && msLocal.y < topEdge && msLocal.y > botEdge) {
-            // Obsidian fortress silhouette with faint emerald/azure rim
             float rim = smoothstep(0.012, 0.0, abs(msLocal.y - topEdge));
             sky = vec3(0.006, 0.009, 0.016) + vec3(0.18, 0.34, 0.55) * rim * 0.35;
         }
