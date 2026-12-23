@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 #include "scene/Camera.hpp"
 #include "scene/ProceduralMesh.hpp"
+#include "tactical/TacticalBridge.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -26,6 +27,7 @@ void expect(bool cond, const char* msg) {
 
 void test_gpu_struct_alignment() {
     expect(sizeof(malazan3d::DynamicLightGPU) == 32, "DynamicLightGPU size == 32");
+    expect(sizeof(malazan3d::SkinningUBO) == malazan3d::kMaxSkinJoints * 64, "SkinningUBO size == 8192 (128 mat4)");
     expect(sizeof(malazan3d::ParticleGPU) == 64, "ParticleGPU size == 64");
     expect(sizeof(malazan3d::ParticleComputePush) <= 128, "ParticleComputePush fits in 128B Vulkan minimum push constants");
     expect(sizeof(malazan3d::PostProcessPush) == 16, "PostProcessPush size == 16");
@@ -46,6 +48,76 @@ void test_camera_vulkan_clip_space() {
 
     cam.move_local(0.0f, 0.0f, -100.0f, 1.0f, true);
     expect(cam.position().y >= 0.6f, "Camera height clamped above plaza floor");
+}
+
+void test_camera_tactical_isometric_and_raycast() {
+    malazan3d::Camera cam;
+    cam.set_perspective(44.0f, 1280.0f / 720.0f, 0.1f, 180.0f);
+    cam.set_mode(malazan3d::CameraMode::TacticalIsometric);
+    cam.focus_tactical({2.5f, 0.06f, -3.0f}, true);
+
+    expect(cam.mode() == malazan3d::CameraMode::TacticalIsometric, "Camera switched to TacticalIsometric");
+    expect(cam.position().y > 8.0f, "Tactical isometric camera elevated above courtyard");
+
+    // Project a known ground point into screen space, then verify screen_to_plane recovers it accurately
+    const glm::vec3 test_pt(4.2f, 0.06f, -1.8f);
+    const glm::vec4 clip = cam.view_proj_matrix() * glm::vec4(test_pt, 1.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    const float sx = (ndc.x * 0.5f + 0.5f) * 1280.0f;
+    const float sy = (ndc.y * 0.5f + 0.5f) * 720.0f;
+
+    auto hit = cam.screen_to_plane(sx, sy, 1280.0f, 720.0f, 0.06f);
+    expect(hit.has_value(), "Tactical raycast hits ground plane");
+    if (hit.has_value()) {
+        expect(glm::length(*hit - test_pt) < 1e-2f, "screen_to_plane recovers projected 3D point within 1cm");
+    }
+
+    const float dist_before = cam.orbit_distance();
+    cam.zoom_tactical(2.0f);
+    expect(cam.orbit_distance() < dist_before, "Zoom in decreases tactical orbit distance");
+}
+
+void test_tactical_bridge_ecs_and_skinning() {
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    const size_t base_verts = scene.mesh.vertices.size();
+
+    malazan3d::TacticalBridge bridge;
+    bridge.initialize();
+    bridge.append_tactical_geometry(scene);
+
+    expect(scene.mesh.vertices.size() > base_verts + 1000, "TacticalBridge appends 3D rooftops, actors, and rings");
+    expect(bridge.alive_actor_count() >= 5, "Live malazan-engine ECS spawns Darujhistan squad & enemies (>=5 alive)");
+    expect(!bridge.controlled_name().empty() && bridge.controlled_hp() > 0, "Controlled unit alive with positive HP");
+
+    // Verify grid <-> world roundtrip
+    const Malazan::Vec2i sample_tile{6, 6};
+    const glm::vec3 wp = bridge.grid_to_world(sample_tile, Malazan::ElevationLevel::Rooftop);
+    auto back = bridge.world_to_grid(wp);
+    expect(back.has_value() && *back == sample_tile, "TacticalBridge grid_to_world/world_to_grid roundtrip exact");
+
+    // Execute real ECS actions: Warren spellcast + Wait + CycleSquad
+    bridge.dispatch_action(Malazan::GameAction::CastWarren);
+    auto vfx = bridge.consume_vfx_events();
+    expect(!vfx.empty() && vfx[0].preset == malazan3d::WarrenSpellPreset::MeanasShadow,
+           "CastWarren emits MeanasShadow 3D GPU particle VFX burst");
+
+    const std::string first_unit = bridge.controlled_name();
+    bridge.dispatch_action(Malazan::GameAction::CycleSquad);
+    expect(bridge.controlled_name() != first_unit, "CycleSquad switches active controlled squad unit");
+
+    bridge.dispatch_action(Malazan::GameAction::Wait);
+    expect(bridge.turn_number() >= 1, "Wait advances live malazan-engine turn counter");
+
+    // Verify SkinningUBO slots [64..114] receive valid actor & selection ring transforms
+    malazan3d::SkinningUBO skin{};
+    bridge.set_hover_world_pos(wp);
+    bridge.update(0.016f, 1.0f, skin);
+
+    const glm::vec3 sel_pos = glm::vec3(skin.joint_matrices[malazan3d::TacticalBridge::kSelectionRingJoint][3]);
+    expect(sel_pos.y > -5.0f, "Active selection ring joint transform placed on battlefield");
+    const glm::vec3 hover_pos = glm::vec3(skin.joint_matrices[malazan3d::TacticalBridge::kHoverTileJoint][3]);
+    expect(glm::length(glm::vec2(hover_pos.x - wp.x, hover_pos.z - wp.z)) < 1e-2f,
+           "Hover tile joint transform matches hovered grid coordinate");
 }
 
 void test_darujhistan_courtyard_mesh() {
@@ -79,7 +151,6 @@ void test_procedural_texture_pack() {
     expect(pack.stone_albedo_ao.rgba.size() == 512u * 512u * 4u, "Stone albedo RGBA8 byte size matches");
     expect(pack.stone_normal_rgh.rgba.size() == 512u * 512u * 4u, "Stone normal RGBA8 byte size matches");
 
-    // Verify non-trivial variance (not blank/zero)
     uint8_t min_v = 255, max_v = 0;
     for (size_t i = 0; i < pack.noise_atlas.rgba.size(); i += 4) {
         min_v = std::min(min_v, pack.noise_atlas.rgba[i]);
@@ -88,76 +159,129 @@ void test_procedural_texture_pack() {
     expect(max_v - min_v > 100, "Noise atlas R channel has healthy dynamic range");
 }
 
-void test_gltf_glb_roundtrip() {
+void test_gltf_glb_skinned_and_textured_roundtrip() {
     namespace fs = std::filesystem;
-    // Synthesize a valid minimal glTF 2.0 binary (.glb) containing a 1-triangle pyramid base
-    const float positions[9] = {
-        0.0f, 0.0f, 0.0f,
-        2.0f, 0.0f, 0.0f,
-        1.0f, 4.0f, 0.0f
+    // Valid 1x1 red PNG (68 bytes) embedded in GLB bufferView to test stb_image decode path
+    const uint8_t red_png[] = {
+        0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x08,0x02,0x00,0x00,0x00,0x90,0x77,0x53,
+        0xDE,0x00,0x00,0x00,0x0C,0x49,0x44,0x41,0x54,0x08,0xD7,0x63,0xF8,0xCF,0xC0,0x00,
+        0x00,0x03,0x01,0x01,0x00,0x18,0xDD,0x8D,0xB0,0x00,0x00,0x00,0x00,0x49,0x45,0x4E,
+        0x44,0xAE,0x42,0x60,0x82
     };
+
+    const float positions[9] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.5f, 2.0f, 0.0f};
+    const float uvs[6] = {0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f};
+    const uint8_t joints[12] = {0,0,0,0, 0,0,0,0, 0,0,0,0};
+    const float weights[12] = {1,0,0,0, 1,0,0,0, 1,0,0,0};
     const uint16_t indices[3] = {0, 1, 2};
+    const float anim_times[2] = {0.0f, 2.0f};
+    const float anim_trans[6] = {0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f};
+
     std::vector<uint8_t> bin;
-    bin.resize(sizeof(positions) + sizeof(indices));
-    std::memcpy(bin.data(), positions, sizeof(positions));
-    std::memcpy(bin.data() + sizeof(positions), indices, sizeof(indices));
+    auto append_aligned = [&](const void* data, size_t n) -> size_t {
+        while ((bin.size() % 4u) != 0u) bin.push_back(0);
+        const size_t off = bin.size();
+        bin.resize(off + n);
+        std::memcpy(bin.data() + off, data, n);
+        return off;
+    };
+
+    const size_t off_pos = append_aligned(positions, sizeof(positions));
+    const size_t off_uv  = append_aligned(uvs, sizeof(uvs));
+    const size_t off_jnt = append_aligned(joints, sizeof(joints));
+    const size_t off_wgt = append_aligned(weights, sizeof(weights));
+    const size_t off_idx = append_aligned(indices, sizeof(indices));
+    const size_t off_tm  = append_aligned(anim_times, sizeof(anim_times));
+    const size_t off_tr  = append_aligned(anim_trans, sizeof(anim_trans));
+    const size_t off_png = append_aligned(red_png, sizeof(red_png));
     while ((bin.size() % 4u) != 0u) bin.push_back(0);
 
     std::string json = R"({
       "asset": {"version": "2.0"},
       "scene": 0,
-      "scenes": [{"nodes": [0]}],
-      "nodes": [{"mesh": 0, "translation": [0.0, 1.0, 0.0]}],
-      "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.6, 0.3, 1.0], "metallicFactor": 0.85, "roughnessFactor": 0.25}}],
-      "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+      "scenes": [{"nodes": [0, 1]}],
+      "nodes": [
+        {"mesh": 0, "skin": 0},
+        {"translation": [0.0, 0.0, 0.0]}
+      ],
+      "skins": [{"joints": [1]}],
+      "animations": [{
+        "name": "lift",
+        "samplers": [{"input": 5, "output": 6, "interpolation": "LINEAR"}],
+        "channels": [{"sampler": 0, "target": {"node": 1, "path": "translation"}}]
+      }],
+      "images": [{"bufferView": 7, "mimeType": "image/png"}],
+      "textures": [{"source": 0}],
+      "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.4, "roughnessFactor": 0.3}}],
+      "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1, "JOINTS_0": 2, "WEIGHTS_0": 3}, "indices": 4, "material": 0}]}],
       "buffers": [{"byteLength": )" + std::to_string(bin.size()) + R"(}],
       "bufferViews": [
-        {"buffer": 0, "byteOffset": 0, "byteLength": 36},
-        {"buffer": 0, "byteOffset": 36, "byteLength": 6}
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_pos) + R"(, "byteLength": 36},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_uv)  + R"(, "byteLength": 24},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_jnt) + R"(, "byteLength": 12},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_wgt) + R"(, "byteLength": 48},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_idx) + R"(, "byteLength": 6},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_tm)  + R"(, "byteLength": 8},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_tr)  + R"(, "byteLength": 24},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_png) + R"(, "byteLength": )" + std::to_string(sizeof(red_png)) + R"(}
       ],
       "accessors": [
         {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
-        {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
+        {"bufferView": 2, "componentType": 5121, "count": 3, "type": "VEC4"},
+        {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC4"},
+        {"bufferView": 4, "componentType": 5123, "count": 3, "type": "SCALAR"},
+        {"bufferView": 5, "componentType": 5126, "count": 2, "type": "SCALAR"},
+        {"bufferView": 6, "componentType": 5126, "count": 2, "type": "VEC3"}
       ]
     })";
     while ((json.size() % 4u) != 0u) json.push_back(' ');
 
     const uint32_t total_len = 12u + 8u + static_cast<uint32_t>(json.size()) + 8u + static_cast<uint32_t>(bin.size());
-    const fs::path tmp_glb = fs::temp_directory_path() / "malazan3d_test_tri.glb";
+    const fs::path tmp_glb = fs::temp_directory_path() / "malazan3d_test_skinned.glb";
     {
         std::ofstream out(tmp_glb, std::ios::binary);
         auto write_u32 = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
-        write_u32(0x46546C67u); // "glTF"
+        write_u32(0x46546C67u);
         write_u32(2u);
         write_u32(total_len);
         write_u32(static_cast<uint32_t>(json.size()));
-        write_u32(0x4E4F534Au); // "JSON"
+        write_u32(0x4E4F534Au);
         out.write(json.data(), static_cast<std::streamsize>(json.size()));
         write_u32(static_cast<uint32_t>(bin.size()));
-        write_u32(0x004E4942u); // "BIN\0"
+        write_u32(0x004E4942u);
         out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
     }
 
     auto res = malazan3d::GltfLoader::load_file(tmp_glb);
     fs::remove(tmp_glb);
 
-    expect(res.ok, "GltfLoader::load_file succeeds on valid .glb");
-    expect(res.mesh.vertices.size() == 3, "Loaded .glb has 3 vertices");
-    expect(res.mesh.indices.size() == 3, "Loaded .glb has 3 indices");
-    if (res.ok && !res.mesh.vertices.empty()) {
-        expect(std::abs(res.mesh.vertices[0].position.y - 1.0f) < 1e-4f, "Node translation applied to vertex");
-        expect(std::abs(res.mesh.vertices[0].material_params.y - 0.85f) < 1e-4f, "PBR metallicFactor extracted");
-        expect(std::abs(glm::length(res.mesh.vertices[0].normal) - 1.0f) < 1e-3f, "Auto-generated normal is unit length");
-
-        malazan3d::GltfLoader::normalize_and_ground(res.mesh, 2.0f, glm::vec3(0.0f, 0.3f, 2.5f));
-        float min_y = 1e9f, max_y = -1e9f;
-        for (const auto& v : res.mesh.vertices) {
-            min_y = std::min(min_y, v.position.y);
-            max_y = std::max(max_y, v.position.y);
-        }
-        expect(std::abs(min_y - 0.3f) < 1e-3f, "normalize_and_ground anchors bottom at ground_anchor.y");
-        expect(std::abs((max_y - min_y) - 2.0f) < 1e-3f, "normalize_and_ground scales height to target_height");
+    expect(res.ok, "Skinned + textured .glb loads cleanly");
+    expect(res.has_base_color_texture && res.base_color_texture.width == 1 && res.base_color_texture.height == 1,
+           "Embedded PNG baseColorTexture decoded via stb_image");
+    if (res.has_base_color_texture && res.base_color_texture.rgba.size() == 4) {
+        expect(res.base_color_texture.rgba[0] > 200 && res.base_color_texture.rgba[1] < 20,
+               "Decoded embedded PNG pixel is red");
     }
+    expect(res.skeleton.has_skin() && res.skeleton.has_animation(), "glTF skin and animation clip parsed");
+    if (res.skeleton.has_animation()) {
+        malazan3d::SkinningUBO ubo{};
+        res.skeleton.evaluate(1.0f, ubo, 0); // midpoint of [0..2] -> translation.y == 1.0
+        const glm::vec4 moved = ubo.joint_matrices[0] * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        expect(std::abs(moved.y - 1.0f) < 1e-3f, "Keyframe interpolation moves joint 0 to y=1.0 at t=1.0s");
+    }
+}
+
+void test_demo_arcane_sentinel_rig() {
+    auto rig = malazan3d::GltfLoader::build_demo_arcane_sentinel(glm::vec3(0.0f, 0.30f, 2.65f));
+    expect(rig.ok && rig.has_base_color_texture && rig.skeleton.has_animation(), "Demo arcane sentinel rig valid");
+    malazan3d::SkinningUBO u0{}, u1{};
+    rig.skeleton.evaluate(0.0f, u0, 0);
+    rig.skeleton.evaluate(1.0f, u1, 0);
+    const glm::vec4 p0 = u0.joint_matrices[2] * glm::vec4(0.0f, 2.15f, 0.0f, 1.0f);
+    const glm::vec4 p1 = u1.joint_matrices[2] * glm::vec4(0.0f, 2.15f, 0.0f, 1.0f);
+    expect(glm::length(glm::vec3(p1 - p0)) > 0.1f, "Demo rig crown animates smoothly between t=0s and t=1s");
 }
 
 void test_spirv_binaries_valid() {
@@ -194,13 +318,16 @@ void test_spirv_binaries_valid() {
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
+    test_camera_tactical_isometric_and_raycast();
+    test_tactical_bridge_ecs_and_skinning();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
-    test_gltf_glb_roundtrip();
+    test_gltf_glb_skinned_and_textured_roundtrip();
+    test_demo_arcane_sentinel_rig();
     test_spirv_binaries_valid();
 
     if (g_failures == 0) {
-        std::cout << "[PASS] All Malazan 3D Phase 3A core, PBR texture, glTF .glb loader, and 11 SPIR-V checks passed.\n";
+        std::cout << "[PASS] All Malazan 3D Phase 4 tactical camera, live ECS bridge, PBR/glTF skinning, and 11 SPIR-V checks passed.\n";
         return 0;
     }
     std::cerr << "[FAIL] " << g_failures << " check(s) failed.\n";

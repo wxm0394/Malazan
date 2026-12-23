@@ -6,6 +6,7 @@
 namespace malazan3d {
 
 inline constexpr uint32_t kMaxDynamicLights = 16;
+inline constexpr uint32_t kMaxSkinJoints = 128;
 // 32,768 hybrid GPU particles: 4,096 texture-backed volumetric gas plumes (6.4x less overdraw) + 28,672 sparks
 inline constexpr uint32_t kDefaultParticleCount = 32768;
 inline constexpr uint32_t kGasParticleCount = 4096;
@@ -23,8 +24,11 @@ struct Vertex {
     glm::vec2 uv{0.0f};
     glm::vec4 base_color{1.0f};
     // x = roughness, y = metallic, z = emissive_strength, w = material_tag
-    // material_tag: 0 = default/glTF PBR, 1 = wet medieval cobble, 2 = weathered gothic limestone, 3 = warren rift emissive
+    // material_tag: 0 = untextured PBR/glTF, 1 = wet cobble, 2 = gothic limestone, 3 = warren rift emissive, 4 = textured glTF PBR
     glm::vec4 material_params{0.7f, 0.0f, 0.0f, 0.0f};
+    // Phase 3B GPU skeletal skinning attributes (weights sum == 0 => static unskinned vertex)
+    glm::uvec4 joints{0u, 0u, 0u, 0u};
+    glm::vec4 weights{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 struct alignas(16) DynamicLightGPU {
@@ -44,6 +48,16 @@ struct alignas(16) SceneUBO {
     glm::vec4 fog_color_density{0.012f, 0.022f, 0.044f, 0.020f};
     glm::uvec4 light_count_preset{0, 0, 0, 0}; // x = active dynamic lights, y = active spell preset
     DynamicLightGPU lights[kMaxDynamicLights];
+};
+
+struct alignas(16) SkinningUBO {
+    glm::mat4 joint_matrices[kMaxSkinJoints];
+
+    SkinningUBO() {
+        for (uint32_t i = 0; i < kMaxSkinJoints; ++i) {
+            joint_matrices[i] = glm::mat4(1.0f);
+        }
+    }
 };
 
 // std430 GPU particle layout (64 bytes, 16-byte aligned)
@@ -71,6 +85,7 @@ struct alignas(16) PostProcessPush {
 };
 
 static_assert(sizeof(DynamicLightGPU) == 32, "DynamicLightGPU must match std140/std430 32-byte stride");
+static_assert(sizeof(SkinningUBO) == kMaxSkinJoints * 64, "SkinningUBO must match std140 mat4[128] layout");
 static_assert(sizeof(ParticleGPU) == 64, "ParticleGPU must match std430 64-byte stride");
 static_assert(sizeof(ParticleComputePush) == 48, "ParticleComputePush must fit in 128-byte push constants");
 static_assert(sizeof(PostProcessPush) == 16, "PostProcessPush must be 16 bytes");

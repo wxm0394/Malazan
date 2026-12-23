@@ -32,6 +32,7 @@ layout(set = 0, binding = 4) uniform sampler2D uCobbleAlbedo; // sRGB albedo + m
 layout(set = 0, binding = 5) uniform sampler2D uCobbleNormal; // tangent normal XY + roughness + puddle
 layout(set = 0, binding = 6) uniform sampler2D uStoneAlbedo;  // sRGB limestone + crevice AO
 layout(set = 0, binding = 7) uniform sampler2D uStoneNormal;  // tangent normal XY + roughness + wear
+layout(set = 0, binding = 9) uniform sampler2D uGltfAlbedo;   // glTF 2.0 baseColor sRGB texture
 
 layout(location = 0) out vec4 outFragColor;
 
@@ -163,7 +164,15 @@ void main() {
         vec3 B = cross(N, T);
         N = normalize(N + T * nXY.x + B * nXY.y);
     }
-    // 3. Imported glTF 2.0 / Hero PBR assets (tag == 0): subtle micro-grain detail for next-gen tactile feel
+    // 3. Textured glTF 2.0 PBR assets (tag == 4): hardware mipmapped baseColor sampling
+    else if (abs(tag - 4.0) < 0.25) {
+        vec4 texCol = texture(uGltfAlbedo, inUV);
+        albedo *= texCol.rgb;
+        float micro = texture(uNoiseAtlas, inWorldPos.xz * 0.65 + inWorldPos.y * 0.45).b;
+        roughness = clamp(roughness + (micro - 0.5) * 0.06, 0.05, 0.98);
+        ao *= mix(0.90, 1.0, micro);
+    }
+    // 4. Untextured glTF 2.0 / Hero PBR assets (tag == 0): subtle micro-grain detail
     else if (tag < 0.25) {
         float micro = texture(uNoiseAtlas, inWorldPos.xz * 0.65 + inWorldPos.y * 0.45).b;
         roughness = clamp(roughness + (micro - 0.5) * 0.08, 0.05, 0.98);
