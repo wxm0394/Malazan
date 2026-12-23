@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(malazan_3d VERSION 0.3.0 LANGUAGES CXX)
+project(malazan_3d VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,6 +83,7 @@ add_library(malazan3d_core STATIC
     src/assets/ProceduralTextures.cpp
     src/scene/Camera.cpp
     src/scene/ProceduralMesh.cpp
+    src/tactical/TacticalBridge.cpp
 )
 target_include_directories(malazan3d_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -92,7 +93,11 @@ target_include_directories(malazan3d_core SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
 )
 target_link_libraries(malazan3d_core PUBLIC glm::glm)
-target_compile_definitions(malazan3d_core PUBLIC GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
+target_compile_definitions(malazan3d_core PUBLIC
+    GLM_FORCE_RADIANS
+    GLM_FORCE_DEPTH_ZERO_TO_ONE
+    MALAZAN_HEADLESS_ONLY
+)
 
 if(MSVC)
     target_compile_options(malazan3d_core PRIVATE /W4 /utf-8)
@@ -145,5 +150,5 @@ if(MALAZAN3D_BUILD_TESTS)
     else()
         target_compile_options(malazan3d_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME malazan3d_core_and_spirv COMMAND malazan3d_tests)
+    add_test(NAME malazan3d_core_and_spirv COMMAND malazan3d_tests WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
 endif()

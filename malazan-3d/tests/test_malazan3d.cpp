@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 #include "scene/Camera.hpp"
 #include "scene/ProceduralMesh.hpp"
+#include "tactical/TacticalBridge.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -47,6 +48,76 @@ void test_camera_vulkan_clip_space() {
 
     cam.move_local(0.0f, 0.0f, -100.0f, 1.0f, true);
     expect(cam.position().y >= 0.6f, "Camera height clamped above plaza floor");
+}
+
+void test_camera_tactical_isometric_and_raycast() {
+    malazan3d::Camera cam;
+    cam.set_perspective(44.0f, 1280.0f / 720.0f, 0.1f, 180.0f);
+    cam.set_mode(malazan3d::CameraMode::TacticalIsometric);
+    cam.focus_tactical({2.5f, 0.06f, -3.0f}, true);
+
+    expect(cam.mode() == malazan3d::CameraMode::TacticalIsometric, "Camera switched to TacticalIsometric");
+    expect(cam.position().y > 8.0f, "Tactical isometric camera elevated above courtyard");
+
+    // Project a known ground point into screen space, then verify screen_to_plane recovers it accurately
+    const glm::vec3 test_pt(4.2f, 0.06f, -1.8f);
+    const glm::vec4 clip = cam.view_proj_matrix() * glm::vec4(test_pt, 1.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    const float sx = (ndc.x * 0.5f + 0.5f) * 1280.0f;
+    const float sy = (ndc.y * 0.5f + 0.5f) * 720.0f;
+
+    auto hit = cam.screen_to_plane(sx, sy, 1280.0f, 720.0f, 0.06f);
+    expect(hit.has_value(), "Tactical raycast hits ground plane");
+    if (hit.has_value()) {
+        expect(glm::length(*hit - test_pt) < 1e-2f, "screen_to_plane recovers projected 3D point within 1cm");
+    }
+
+    const float dist_before = cam.orbit_distance();
+    cam.zoom_tactical(2.0f);
+    expect(cam.orbit_distance() < dist_before, "Zoom in decreases tactical orbit distance");
+}
+
+void test_tactical_bridge_ecs_and_skinning() {
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    const size_t base_verts = scene.mesh.vertices.size();
+
+    malazan3d::TacticalBridge bridge;
+    bridge.initialize();
+    bridge.append_tactical_geometry(scene);
+
+    expect(scene.mesh.vertices.size() > base_verts + 1000, "TacticalBridge appends 3D rooftops, actors, and rings");
+    expect(bridge.alive_actor_count() >= 5, "Live malazan-engine ECS spawns Darujhistan squad & enemies (>=5 alive)");
+    expect(!bridge.controlled_name().empty() && bridge.controlled_hp() > 0, "Controlled unit alive with positive HP");
+
+    // Verify grid <-> world roundtrip
+    const Malazan::Vec2i sample_tile{6, 6};
+    const glm::vec3 wp = bridge.grid_to_world(sample_tile, Malazan::ElevationLevel::Rooftop);
+    auto back = bridge.world_to_grid(wp);
+    expect(back.has_value() && *back == sample_tile, "TacticalBridge grid_to_world/world_to_grid roundtrip exact");
+
+    // Execute real ECS actions: Warren spellcast + Wait + CycleSquad
+    bridge.dispatch_action(Malazan::GameAction::CastWarren);
+    auto vfx = bridge.consume_vfx_events();
+    expect(!vfx.empty() && vfx[0].preset == malazan3d::WarrenSpellPreset::MeanasShadow,
+           "CastWarren emits MeanasShadow 3D GPU particle VFX burst");
+
+    const std::string first_unit = bridge.controlled_name();
+    bridge.dispatch_action(Malazan::GameAction::CycleSquad);
+    expect(bridge.controlled_name() != first_unit, "CycleSquad switches active controlled squad unit");
+
+    bridge.dispatch_action(Malazan::GameAction::Wait);
+    expect(bridge.turn_number() >= 1, "Wait advances live malazan-engine turn counter");
+
+    // Verify SkinningUBO slots [64..114] receive valid actor & selection ring transforms
+    malazan3d::SkinningUBO skin{};
+    bridge.set_hover_world_pos(wp);
+    bridge.update(0.016f, 1.0f, skin);
+
+    const glm::vec3 sel_pos = glm::vec3(skin.joint_matrices[malazan3d::TacticalBridge::kSelectionRingJoint][3]);
+    expect(sel_pos.y > -5.0f, "Active selection ring joint transform placed on battlefield");
+    const glm::vec3 hover_pos = glm::vec3(skin.joint_matrices[malazan3d::TacticalBridge::kHoverTileJoint][3]);
+    expect(glm::length(glm::vec2(hover_pos.x - wp.x, hover_pos.z - wp.z)) < 1e-2f,
+           "Hover tile joint transform matches hovered grid coordinate");
 }
 
 void test_darujhistan_courtyard_mesh() {
@@ -247,6 +318,8 @@ void test_spirv_binaries_valid() {
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
+    test_camera_tactical_isometric_and_raycast();
+    test_tactical_bridge_ecs_and_skinning();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();
@@ -254,7 +327,7 @@ int main() {
     test_spirv_binaries_valid();
 
     if (g_failures == 0) {
-        std::cout << "[PASS] All Malazan 3D Phase 3B core, PBR texture, glTF PNG+skinning+animation, and 11 SPIR-V checks passed.\n";
+        std::cout << "[PASS] All Malazan 3D Phase 4 tactical camera, live ECS bridge, PBR/glTF skinning, and 11 SPIR-V checks passed.\n";
         return 0;
     }
     std::cerr << "[FAIL] " << g_failures << " check(s) failed.\n";
