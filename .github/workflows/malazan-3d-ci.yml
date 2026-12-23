@@ -54,7 +54,7 @@ jobs:
           ctest --test-dir build-3d --output-on-failure
 
   macos-moltenvk:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install SDL3, MoltenVK, Vulkan Headers/Loader, glslang & GLM via Homebrew
