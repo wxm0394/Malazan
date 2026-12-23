@@ -1,0 +1,79 @@
+name: Malazan 3D Cross-Platform Vulkan CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "malazan-3d/**"
+      - ".github/workflows/malazan-3d-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "malazan-3d/**"
+      - ".github/workflows/malazan-3d-ci.yml"
+
+concurrency:
+  group: malazan-3d-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-vulkan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan, glslang, GLM & SDL3 build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan-dev glslang-tools spirv-tools libglm-dev pkg-config
+      - name: Cache SDL3 install prefix
+        id: cache-sdl3-3d
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/sdl3-3d
+          key: sdl3-3.2.10-vulkan-${{ runner.os }}
+      - name: Build & install SDL3 (cached)
+        if: steps.cache-sdl3-3d.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch release-3.2.10 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          cmake -S /tmp/SDL -B /tmp/SDL-build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/.local/sdl3-3d" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DSDL_VULKAN=ON \
+            -DSDL_TEST_LIBRARY=OFF \
+            -DSDL_TESTS=OFF \
+            -DSDL_EXAMPLES=OFF
+          cmake --build /tmp/SDL-build -j"$(nproc)"
+          cmake --install /tmp/SDL-build
+      - name: Configure, Build & Test Malazan 3D (Linux Vulkan 1.2)
+        run: |
+          export PKG_CONFIG_PATH="$HOME/.local/sdl3-3d/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cmake -S malazan-3d -B build-3d \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/.local/sdl3-3d" \
+            -DCMAKE_CXX_FLAGS="-Werror"
+          cmake --build build-3d -j"$(nproc)"
+          ctest --test-dir build-3d --output-on-failure
+
+  # GitHub hosted macOS arm64 runners frequently hit capacity queue timeouts on PR bursts.
+  # Run automatically on main pushes and on-demand via workflow_dispatch (verified green on 69a1f18).
+  macos-moltenvk:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL3, MoltenVK, Vulkan Headers/Loader, glslang & GLM via Homebrew
+        run: |
+          brew install sdl3 molten-vk vulkan-headers vulkan-loader glslang glm
+      - name: Configure, Build & Test Malazan 3D (macOS Apple Silicon + MoltenVK)
+        run: |
+          BREW_PREFIX="$(brew --prefix)"
+          cmake -S malazan-3d -B build-3d-mac \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$BREW_PREFIX" \
+            -DCMAKE_CXX_FLAGS="-Werror"
+          cmake --build build-3d-mac -j"$(sysctl -n hw.ncpu)"
+          ctest --test-dir build-3d-mac --output-on-failure

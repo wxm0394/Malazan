@@ -1,0 +1,230 @@
+#version 450
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct Particle {
+    vec4 pos_life;   // xyz = world pos, w = remaining life [0..1]
+    vec4 vel_size;   // xyz = velocity, w = base billboard size
+    vec4 color_seed; // rgb = linear HDR color, w = random seed / spin angle
+    vec4 misc;       // x = max_life, y = emitter_index, z = curl_weight, w = kind (0=volumetric_gas, 1=spark_ember)
+};
+
+layout(std430, set = 0, binding = 0) buffer ParticleBuffer {
+    Particle particles[];
+};
+
+layout(push_constant) uniform ComputePush {
+    vec4 emitter_origin_dt;   // xyz = rift origin, w = dt
+    vec4 burst_origin_power;  // xyz = spell burst origin, w = burst strength (>0 triggers shockwave)
+    float time;
+    uint particle_count;
+    uint spell_preset;
+    float curl_strength;
+} pc;
+
+vec3 hash33(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+float valueNoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float n000 = hash33(i + vec3(0,0,0)).x;
+    float n100 = hash33(i + vec3(1,0,0)).x;
+    float n010 = hash33(i + vec3(0,1,0)).x;
+    float n110 = hash33(i + vec3(1,1,0)).x;
+    float n001 = hash33(i + vec3(0,0,1)).x;
+    float n101 = hash33(i + vec3(1,0,1)).x;
+    float n011 = hash33(i + vec3(0,1,1)).x;
+    float n111 = hash33(i + vec3(1,1,1)).x;
+
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+}
+
+// 3-component vector potential using 2-octave 3D Value Noise for organic chaotic eddies
+vec3 potential3(vec3 p) {
+    vec3 a = vec3(
+        valueNoise3(p),
+        valueNoise3(p + vec3(17.3, 31.7, 11.1)),
+        valueNoise3(p + vec3(43.1, 7.9, 29.3))
+    );
+    vec3 b = vec3(
+        valueNoise3(p * 2.13 + vec3(5.2, 9.1, 13.7)),
+        valueNoise3(p * 2.13 + vec3(23.1, 41.3, 19.2)),
+        valueNoise3(p * 2.13 + vec3(51.7, 14.2, 37.8))
+    );
+    return a * 0.68 + b * 0.32;
+}
+
+// True divergence-free 3D Curl Noise (nabla x psi) — creates organic rolling gas & flame vortices
+vec3 trueCurlNoise(vec3 p, float t) {
+    vec3 q = p * 0.42 + vec3(t * 0.18, -t * 0.55, -t * 0.14);
+    const float e = 0.08;
+    vec3 dx = potential3(q + vec3(e, 0, 0)) - potential3(q - vec3(e, 0, 0));
+    vec3 dy = potential3(q + vec3(0, e, 0)) - potential3(q - vec3(0, e, 0));
+    vec3 dz = potential3(q + vec3(0, 0, e)) - potential3(q - vec3(0, 0, e));
+
+    float cx = (dy.z - dz.y);
+    float cy = (dz.x - dx.z);
+    float cz = (dx.y - dy.x);
+    return vec3(cx, cy, cz) / (2.0 * e);
+}
+
+vec3 paletteForPreset(uint preset, float tone, bool isSpark) {
+    if (preset == 1u) {
+        // Meanas Shadow: dark indigo smoke -> vivid violet/crimson arcane filaments
+        vec3 a = isSpark ? vec3(0.75, 0.18, 1.00) : vec3(0.14, 0.03, 0.42);
+        vec3 b = isSpark ? vec3(1.00, 0.25, 0.65) : vec3(0.48, 0.08, 0.85);
+        return mix(a, b, tone) * (isSpark ? 3.2 : 1.35);
+    } else if (preset == 2u) {
+        // Telas Firestorm: smoky crimson-orange gas -> molten amber sparks
+        vec3 a = isSpark ? vec3(1.00, 0.35, 0.05) : vec3(0.55, 0.08, 0.02);
+        vec3 b = isSpark ? vec3(1.00, 0.82, 0.28) : vec3(1.00, 0.36, 0.06);
+        return mix(a, b, tone) * (isSpark ? 3.4 : 1.45);
+    }
+    // Darujhistan Blue-Fire Gas: deep cobalt-teal pressurized gas -> luminous cyan plasma
+    vec3 a = isSpark ? vec3(0.12, 0.62, 1.00) : vec3(0.03, 0.18, 0.48);
+    vec3 b = isSpark ? vec3(0.40, 0.96, 1.00) : vec3(0.08, 0.68, 0.98);
+    return mix(a, b, tone) * (isSpark ? 3.0 : 1.30);
+}
+
+void respawnParticle(uint idx, inout Particle p) {
+    vec3 r1 = hash33(vec3(float(idx) * 0.0173, pc.time * 0.71, 1.37));
+    vec3 r2 = hash33(vec3(float(idx) * 0.0319, pc.time * 1.13, 9.41));
+
+    // 40% large volumetric swirling gas plumes (kind=0), 60% fine ember/arc sparks (kind=1)
+    bool isSpark = (idx % 5u) >= 2u;
+
+    vec3 origin = pc.emitter_origin_dt.xyz;
+    float emitterIdx = 0.0;
+    if (r1.x > 0.76) {
+        int corner = int(floor(r1.y * 4.0)) % 4;
+        vec2 offsets[4] = vec2[4](
+            vec2(-5.8, -5.8), vec2(5.8, -5.8), vec2(5.8, 5.8), vec2(-5.8, 5.8)
+        );
+        origin = vec3(offsets[corner].x, 3.88, offsets[corner].y);
+        emitterIdx = float(corner + 1);
+    }
+
+    // Asymmetric turbulent vent jetting instead of a uniform circular cone
+    float angle = r1.z * 6.2831853 + 0.65 * sin(pc.time * 1.3 + r2.x * 6.28);
+    float radial = (emitterIdx < 0.5)
+        ? (0.08 + pow(r2.x, 1.3) * (isSpark ? 1.45 : 1.90))
+        : (0.03 + r2.x * 0.18);
+    vec3 spawnOffset = vec3(cos(angle) * radial, (r2.y - 0.4) * 0.42, sin(angle) * radial);
+
+    // Non-uniform gusty jet direction + tangential shear
+    vec3 gust = vec3(sin(pc.time * 0.7 + emitterIdx), 0.0, cos(pc.time * 0.53 - emitterIdx)) * 0.85;
+    vec3 tangent = vec3(-sin(angle), 0.0, cos(angle));
+    float swirl = (emitterIdx < 0.5) ? (0.8 + r2.z * 2.2) : (0.15 + r2.z * 0.55);
+    float lift = isSpark
+        ? ((emitterIdx < 0.5) ? (1.2 + r1.y * 3.8) : (0.6 + r1.y * 1.4))
+        : ((emitterIdx < 0.5) ? (0.9 + r1.y * 2.4) : (0.45 + r1.y * 1.1));
+
+    float baseSize = isSpark
+        ? mix(0.018, 0.048, r2.y)
+        : ((emitterIdx < 0.5) ? mix(0.42, 1.15, r2.y) : mix(0.22, 0.58, r2.y));
+
+    p.pos_life = vec4(origin + spawnOffset, 1.0);
+    p.vel_size = vec4(tangent * swirl + gust + vec3(0.0, lift, 0.0), baseSize);
+    p.color_seed = vec4(paletteForPreset(pc.spell_preset, r2.z, isSpark), r1.z * 6.2831853);
+    p.misc = vec4(
+        isSpark ? mix(1.0, 3.2, r1.y) : mix(1.8, 4.6, r1.y),
+        emitterIdx,
+        mix(0.85, 1.85, r2.x),
+        isSpark ? 1.0 : 0.0
+    );
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.particle_count) return;
+
+    Particle p = particles[idx];
+    float dt = clamp(pc.emitter_origin_dt.w, 0.0005, 0.05);
+
+    // Interactive Spell Cast Burst (Space)
+    if (pc.burst_origin_power.w > 0.01 && (idx % 3u) == 0u) {
+        vec3 r = hash33(vec3(float(idx) * 0.071, pc.time * 2.3, 4.7));
+        bool isSpark = (idx % 5u) >= 2u;
+        float phi = r.x * 6.2831853;
+        float cosTheta = r.y * 2.0 - 1.0;
+        float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+        vec3 dir = vec3(sinTheta * cos(phi), abs(cosTheta) * 0.78 + 0.12, sinTheta * sin(phi));
+        float spd = (isSpark ? mix(4.5, 13.0, r.z) : mix(1.8, 6.2, r.z)) * pc.burst_origin_power.w;
+        p.pos_life = vec4(pc.burst_origin_power.xyz + dir * 0.25, 1.0);
+        p.vel_size = vec4(dir * spd, isSpark ? mix(0.025, 0.065, r.x) : mix(0.55, 1.35, r.x));
+        p.color_seed = vec4(paletteForPreset(pc.spell_preset, r.z, isSpark) * 1.45, r.y * 6.2831853);
+        p.misc = vec4(isSpark ? mix(0.9, 2.4, r.y) : mix(1.4, 3.2, r.y), 0.0, 1.65, isSpark ? 1.0 : 0.0);
+    }
+
+    float maxLife = max(p.misc.x, 0.5);
+    p.pos_life.w -= dt / maxLife;
+
+    if (p.pos_life.w <= 0.0) {
+        respawnParticle(idx, p);
+        particles[idx] = p;
+        return;
+    }
+
+    bool isSpark = p.misc.w > 0.5;
+    vec3 pos = p.pos_life.xyz;
+    vec3 vel = p.vel_size.xyz;
+
+    // 1. True 3D divergence-free Curl Noise (chaotic billowing gas eddies & erratic spark paths)
+    vec3 curl = trueCurlNoise(pos, pc.time) * pc.curl_strength * p.misc.z * (isSpark ? 1.25 : 0.95);
+
+    // 2. Intermittent night breeze across the courtyard (breaks radial symmetry)
+    vec3 wind = vec3(
+        0.55 + 0.45 * sin(pc.time * 0.43 + pos.y * 0.3),
+        0.0,
+        -0.35 + 0.35 * cos(pc.time * 0.37 + pos.x * 0.25)
+    );
+
+    // 3. Soft central Warren thermal draft (only near rift, lets gas billow & dissipate naturally)
+    vec3 toCenter = pc.emitter_origin_dt.xyz - pos;
+    float hDist = length(toCenter.xz);
+    vec3 draft = vec3(0.0);
+    if (p.misc.y < 0.5 && hDist > 0.12 && hDist < 7.5) {
+        vec2 radIn = toCenter.xz / hDist;
+        vec2 swirlDir = vec2(-radIn.y, radIn.x);
+        float falloff = smoothstep(7.5, 0.6, hDist);
+        draft = vec3(radIn.x * 0.55 + swirlDir.x * 1.45, 0.75, radIn.y * 0.55 + swirlDir.y * 1.45) * falloff;
+    }
+
+    // Gas plumes rise & expand gently; sparks have lighter buoyancy or ember gravity in Telas
+    float buoy = isSpark
+        ? ((pc.spell_preset == 2u) ? -1.8 : 0.45)
+        : ((pc.spell_preset == 1u) ? 0.25 : 0.85);
+
+    vel += (curl + wind + draft + vec3(0.0, buoy, 0.0)) * dt;
+    vel *= exp((isSpark ? -0.65 : -1.15) * dt); // gas experiences stronger viscous air drag
+    pos += vel * dt;
+
+    // 4. Wet cobblestone ground interaction
+    if (pos.y < 0.05) {
+        pos.y = 0.05;
+        if (isSpark) {
+            vel.y = abs(vel.y) * 0.45 + 0.25;
+            vel.xz *= 0.80;
+        } else {
+            // Gas spreads out along the cold wet flagstones instead of bouncing
+            vel.y = abs(vel.y) * 0.10;
+            vel.xz *= 1.08;
+        }
+    }
+
+    // Slowly rotate gas wisp texture phase
+    p.color_seed.w += dt * (isSpark ? 0.0 : (0.45 * (fract(float(idx) * 0.31) - 0.5)));
+    p.pos_life.xyz = pos;
+    p.vel_size.xyz = vel;
+    particles[idx] = p;
+}
