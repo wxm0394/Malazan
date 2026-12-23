@@ -55,6 +55,7 @@ private:
     bool create_logical_device();
     bool create_command_pool();
     bool create_swapchain();
+    bool create_shadow_resources();
     bool create_offscreen_targets();
     bool create_render_passes();
     bool create_framebuffers();
@@ -99,6 +100,12 @@ private:
     std::vector<VkImage> swapchain_images_;
     std::vector<VkImageView> swapchain_views_;
 
+    // 2048x2048 Real-Time Shadow Map
+    GpuImage shadow_depth_;
+    VkSampler shadow_sampler_ = VK_NULL_HANDLE;
+    VkRenderPass shadow_render_pass_ = VK_NULL_HANDLE;
+    VkFramebuffer shadow_framebuffer_ = VK_NULL_HANDLE;
+
     // Offscreen HDR + Depth + Half-Res Bloom Ping-Pong
     GpuImage hdr_color_;
     GpuImage depth_image_;
@@ -117,10 +124,10 @@ private:
 
     // Descriptors
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // binding 0: SceneUBO, binding 1: ParticleSSBO
-    VkDescriptorSetLayout compute_set_layout_ = VK_NULL_HANDLE;    // binding 0: ParticleSSBO
-    VkDescriptorSetLayout single_tex_set_layout_ = VK_NULL_HANDLE; // binding 0: sampler2D
-    VkDescriptorSetLayout tonemap_set_layout_ = VK_NULL_HANDLE;    // binding 0: HDR, binding 1: Bloom
+    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0: SceneUBO, 1: ParticleSSBO, 2: ShadowMap
+    VkDescriptorSetLayout compute_set_layout_ = VK_NULL_HANDLE;    // 0: ParticleSSBO
+    VkDescriptorSetLayout single_tex_set_layout_ = VK_NULL_HANDLE; // 0: sampler2D
+    VkDescriptorSetLayout tonemap_set_layout_ = VK_NULL_HANDLE;    // 0: HDR, 1: Bloom
 
     std::vector<VkDescriptorSet> scene_sets_;
     VkDescriptorSet compute_set_ = VK_NULL_HANDLE;
@@ -130,6 +137,12 @@ private:
     VkDescriptorSet tonemap_set_ = VK_NULL_HANDLE;
 
     // Pipelines
+    VkPipelineLayout shadow_pipeline_layout_ = VK_NULL_HANDLE;
+    VkPipeline shadow_pipeline_ = VK_NULL_HANDLE;
+
+    VkPipelineLayout sky_pipeline_layout_ = VK_NULL_HANDLE;
+    VkPipeline sky_pipeline_ = VK_NULL_HANDLE;
+
     VkPipelineLayout pbr_pipeline_layout_ = VK_NULL_HANDLE;
     VkPipeline pbr_pipeline_ = VK_NULL_HANDLE;
 

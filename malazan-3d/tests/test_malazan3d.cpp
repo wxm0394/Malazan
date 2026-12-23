@@ -33,16 +33,13 @@ void test_camera_vulkan_clip_space() {
     cam.look_at({0.0f, 5.0f, 15.0f}, {0.0f, 2.0f, 0.0f});
 
     const glm::mat4 p = cam.proj_matrix();
-    // Vulkan Y-flip must invert proj[1][1] < 0
     expect(p[1][1] < 0.0f, "Camera proj_matrix Y-flipped for Vulkan NDC");
 
-    // Target point in front of camera must map into Vulkan depth [0, 1]
     const glm::vec4 clip = cam.view_proj_matrix() * glm::vec4(0.0f, 2.0f, 0.0f, 1.0f);
     expect(clip.w > 0.0f, "Clip W positive for point in front of camera");
     const float ndc_z = clip.z / clip.w;
     expect(ndc_z >= 0.0f && ndc_z <= 1.0f, "NDC depth in [0, 1] for Vulkan RH_ZO");
 
-    // Move forward & verify ground floor clamp
     cam.move_local(0.0f, 0.0f, -100.0f, 1.0f, true);
     expect(cam.position().y >= 0.6f, "Camera height clamped above plaza floor");
 }
@@ -69,6 +66,8 @@ void test_spirv_binaries_valid() {
     namespace fs = std::filesystem;
     const fs::path shader_dir = fs::path(MALAZAN3D_SHADER_BIN_DIR);
     const std::vector<const char*> expected = {
+        "shadow.vert.spv",
+        "sky.frag.spv",
         "pbr_scene.vert.spv",
         "pbr_scene.frag.spv",
         "magic_particles.comp.spv",
@@ -101,7 +100,7 @@ int main() {
     test_spirv_binaries_valid();
 
     if (g_failures == 0) {
-        std::cout << "[PASS] All Malazan 3D core math, courtyard mesh, alignment, and SPIR-V checks passed.\n";
+        std::cout << "[PASS] All Malazan 3D core math, courtyard mesh, alignment, and 11 SPIR-V checks passed.\n";
         return 0;
     }
     std::cerr << "[FAIL] " << g_failures << " check(s) failed.\n";

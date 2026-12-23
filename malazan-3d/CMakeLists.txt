@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(malazan_3d VERSION 0.1.0 LANGUAGES CXX)
+project(malazan_3d VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(MALAZAN3D_BUILD_APP "Build the Vulkan 1.2 + SDL3 3D interactive executable" ON)
 option(MALAZAN3D_BUILD_TESTS "Build headless CPU/math/SPIR-V unit tests" ON)
 
-# GLM: prefer installed system/Homebrew/vcpkg package, else fall back to FetchContent
 find_package(glm QUIET)
 if(NOT glm_FOUND)
     find_path(GLM_INCLUDE_DIR glm/glm.hpp)
@@ -27,7 +26,6 @@ if(NOT glm_FOUND)
     endif()
 endif()
 
-# Shader compiler: supports both glslc (Vulkan SDK / shaderc) and glslangValidator (Debian/Kali/Homebrew)
 find_program(GLSLC_EXECUTABLE NAMES glslc)
 find_program(GLSLANG_VALIDATOR_EXECUTABLE NAMES glslangValidator)
 
@@ -36,6 +34,8 @@ if(NOT GLSLC_EXECUTABLE AND NOT GLSLANG_VALIDATOR_EXECUTABLE)
 endif()
 
 set(SHADER_SOURCES
+    shaders/shadow.vert
+    shaders/sky.frag
     shaders/pbr_scene.vert
     shaders/pbr_scene.frag
     shaders/magic_particles.comp
@@ -78,7 +78,6 @@ endforeach()
 
 add_custom_target(malazan3d_shaders ALL DEPENDS ${COMPILED_SHADERS})
 
-# Core platform-independent scene/math library (used by both app and headless tests)
 add_library(malazan3d_core STATIC
     src/scene/Camera.cpp
     src/scene/ProceduralMesh.cpp
@@ -96,7 +95,6 @@ endif()
 if(MALAZAN3D_BUILD_APP)
     find_package(Vulkan REQUIRED)
 
-    # Locate SDL3 via CMake config or pkg-config
     find_package(SDL3 QUIET)
     if(NOT SDL3_FOUND)
         find_package(PkgConfig QUIET)

@@ -44,6 +44,7 @@ bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader
     if (!create_logical_device()) return false;
     if (!create_command_pool()) return false;
     if (!create_swapchain()) return false;
+    if (!create_shadow_resources()) return false;
     if (!create_offscreen_targets()) return false;
     if (!create_render_passes()) return false;
     if (!create_framebuffers()) return false;
@@ -84,6 +85,8 @@ void VulkanContext::shutdown() {
         if (p) { vkDestroyPipeline(device_, p, nullptr); p = VK_NULL_HANDLE; }
         if (l) { vkDestroyPipelineLayout(device_, l, nullptr); l = VK_NULL_HANDLE; }
     };
+    destroy_pipe(shadow_pipeline_, shadow_pipeline_layout_);
+    destroy_pipe(sky_pipeline_, sky_pipeline_layout_);
     destroy_pipe(pbr_pipeline_, pbr_pipeline_layout_);
     destroy_pipe(particle_comp_pipeline_, particle_comp_layout_);
     destroy_pipe(particle_gfx_pipeline_, particle_gfx_layout_);
@@ -97,6 +100,11 @@ void VulkanContext::shutdown() {
     if (compute_set_layout_) { vkDestroyDescriptorSetLayout(device_, compute_set_layout_, nullptr); compute_set_layout_ = VK_NULL_HANDLE; }
     if (single_tex_set_layout_) { vkDestroyDescriptorSetLayout(device_, single_tex_set_layout_, nullptr); single_tex_set_layout_ = VK_NULL_HANDLE; }
     if (tonemap_set_layout_) { vkDestroyDescriptorSetLayout(device_, tonemap_set_layout_, nullptr); tonemap_set_layout_ = VK_NULL_HANDLE; }
+
+    if (shadow_framebuffer_) { vkDestroyFramebuffer(device_, shadow_framebuffer_, nullptr); shadow_framebuffer_ = VK_NULL_HANDLE; }
+    if (shadow_render_pass_) { vkDestroyRenderPass(device_, shadow_render_pass_, nullptr); shadow_render_pass_ = VK_NULL_HANDLE; }
+    if (shadow_sampler_) { vkDestroySampler(device_, shadow_sampler_, nullptr); shadow_sampler_ = VK_NULL_HANDLE; }
+    destroy_image(shadow_depth_);
 
     if (hdr_render_pass_) { vkDestroyRenderPass(device_, hdr_render_pass_, nullptr); hdr_render_pass_ = VK_NULL_HANDLE; }
     if (bloom_render_pass_) { vkDestroyRenderPass(device_, bloom_render_pass_, nullptr); bloom_render_pass_ = VK_NULL_HANDLE; }
@@ -133,7 +141,6 @@ bool VulkanContext::create_instance(SDL_Window* /*window*/) {
     }
 #endif
 
-    // Optional validation layer in Debug builds
     std::vector<const char*> layers;
 #ifndef NDEBUG
     uint32_t layer_count = 0;
@@ -152,10 +159,9 @@ bool VulkanContext::create_instance(SDL_Window* /*window*/) {
     VkApplicationInfo app_info{};
     app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app_info.pApplicationName = "Malazan 3D Engine (Darujhistan)";
-    app_info.applicationVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
+    app_info.applicationVersion = VK_MAKE_API_VERSION(0, 0, 2, 0);
     app_info.pEngineName = "Malazan3D-Vulkan";
-    app_info.engineVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
-    // Vulkan 1.2 core for full Linux / Windows / macOS MoltenVK portability
+    app_info.engineVersion = VK_MAKE_API_VERSION(0, 0, 2, 0);
     app_info.apiVersion = VK_API_VERSION_1_2;
 
     VkInstanceCreateInfo ci{};
@@ -264,7 +270,6 @@ bool VulkanContext::create_logical_device() {
     vkEnumerateDeviceExtensionProperties(physical_device_, nullptr, &ext_count, avail_exts.data());
 
     std::vector<const char*> dev_exts = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    // Required automatically on macOS MoltenVK when advertised
     if (has_extension(avail_exts, "VK_KHR_portability_subset")) {
         dev_exts.push_back("VK_KHR_portability_subset");
     }
@@ -390,6 +395,21 @@ bool VulkanContext::create_swapchain() {
     return true;
 }
 
+bool VulkanContext::create_shadow_resources() {
+    if (!create_image(kShadowMapSize, kShadowMapSize, VK_FORMAT_D32_SFLOAT,
+                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                      VK_IMAGE_ASPECT_DEPTH_BIT, shadow_depth_)) return false;
+
+    VkSamplerCreateInfo sci{};
+    sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sci.magFilter = VK_FILTER_NEAREST;
+    sci.minFilter = VK_FILTER_NEAREST;
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    return check_vk(vkCreateSampler(device_, &sci, nullptr, &shadow_sampler_), "vkCreateSampler(shadow)");
+}
+
 bool VulkanContext::create_offscreen_targets() {
     const uint32_t w = swapchain_extent_.width;
     const uint32_t h = swapchain_extent_.height;
@@ -423,7 +443,43 @@ bool VulkanContext::create_offscreen_targets() {
 }
 
 bool VulkanContext::create_render_passes() {
-    // 1. HDR Scene + Particle RenderPass (outputs RGBA16F in SHADER_READ_ONLY_OPTIMAL)
+    // 0. Shadow Map Depth-Only RenderPass (-> DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+    {
+        VkAttachmentDescription depth_att{};
+        depth_att.format = VK_FORMAT_D32_SFLOAT;
+        depth_att.samples = VK_SAMPLE_COUNT_1_BIT;
+        depth_att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depth_att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depth_att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        depth_att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth_att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        depth_att.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+
+        VkAttachmentReference depth_ref{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sub{};
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.pDepthStencilAttachment = &depth_ref;
+
+        VkSubpassDependency dep{};
+        dep.srcSubpass = 0;
+        dep.dstSubpass = VK_SUBPASS_EXTERNAL;
+        dep.srcStageMask = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dep.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dep.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dep.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+        VkRenderPassCreateInfo rpci{};
+        rpci.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        rpci.attachmentCount = 1;
+        rpci.pAttachments = &depth_att;
+        rpci.subpassCount = 1;
+        rpci.pSubpasses = &sub;
+        rpci.dependencyCount = 1;
+        rpci.pDependencies = &dep;
+        if (!check_vk(vkCreateRenderPass(device_, &rpci, nullptr, &shadow_render_pass_), "vkCreateRenderPass(Shadow)")) return false;
+    }
+
+    // 1. HDR Sky + Scene + Particle RenderPass
     {
         std::array<VkAttachmentDescription, 2> atts{};
         atts[0].format = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -472,7 +528,7 @@ bool VulkanContext::create_render_passes() {
         if (!check_vk(vkCreateRenderPass(device_, &rpci, nullptr, &hdr_render_pass_), "vkCreateRenderPass(HDR)")) return false;
     }
 
-    // 2. Bloom RenderPass (RGBA16F -> SHADER_READ_ONLY_OPTIMAL)
+    // 2. Bloom RenderPass
     {
         VkAttachmentDescription att{};
         att.format = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -509,7 +565,7 @@ bool VulkanContext::create_render_passes() {
         if (!check_vk(vkCreateRenderPass(device_, &rpci, nullptr, &bloom_render_pass_), "vkCreateRenderPass(Bloom)")) return false;
     }
 
-    // 3. Final Tonemap RenderPass (writes directly to SRGB swapchain)
+    // 3. Final AgX Tonemap RenderPass
     {
         VkAttachmentDescription att{};
         att.format = swapchain_format_;
@@ -548,6 +604,18 @@ bool VulkanContext::create_render_passes() {
 }
 
 bool VulkanContext::create_framebuffers() {
+    if (shadow_framebuffer_ == VK_NULL_HANDLE) {
+        VkFramebufferCreateInfo sfb{};
+        sfb.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        sfb.renderPass = shadow_render_pass_;
+        sfb.attachmentCount = 1;
+        sfb.pAttachments = &shadow_depth_.view;
+        sfb.width = kShadowMapSize;
+        sfb.height = kShadowMapSize;
+        sfb.layers = 1;
+        if (!check_vk(vkCreateFramebuffer(device_, &sfb, nullptr, &shadow_framebuffer_), "vkCreateFramebuffer(Shadow)")) return false;
+    }
+
     {
         std::array<VkImageView, 2> views = {hdr_color_.view, depth_image_.view};
         VkFramebufferCreateInfo fb{};
@@ -591,9 +659,9 @@ bool VulkanContext::create_framebuffers() {
 }
 
 bool VulkanContext::create_descriptor_layouts_and_pool() {
-    // Scene set: binding 0 = SceneUBO, binding 1 = ParticleSSBO (readonly in particle vert)
+    // Scene set: 0 = SceneUBO, 1 = ParticleSSBO, 2 = ShadowMap sampler
     {
-        std::array<VkDescriptorSetLayoutBinding, 2> b{};
+        std::array<VkDescriptorSetLayoutBinding, 3> b{};
         b[0].binding = 0;
         b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         b[0].descriptorCount = 1;
@@ -604,6 +672,11 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
         b[1].descriptorCount = 1;
         b[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
+        b[2].binding = 2;
+        b[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        b[2].descriptorCount = 1;
+        b[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
         VkDescriptorSetLayoutCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         ci.bindingCount = static_cast<uint32_t>(b.size());
@@ -611,7 +684,6 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
         if (!check_vk(vkCreateDescriptorSetLayout(device_, &ci, nullptr, &scene_set_layout_), "scene_set_layout")) return false;
     }
 
-    // Compute set: binding 0 = ParticleSSBO
     {
         VkDescriptorSetLayoutBinding b{};
         b.binding = 0;
@@ -626,7 +698,6 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
         if (!check_vk(vkCreateDescriptorSetLayout(device_, &ci, nullptr, &compute_set_layout_), "compute_set_layout")) return false;
     }
 
-    // Single sampler set (for bloom bright & blur passes)
     {
         VkDescriptorSetLayoutBinding b{};
         b.binding = 0;
@@ -641,7 +712,6 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
         if (!check_vk(vkCreateDescriptorSetLayout(device_, &ci, nullptr, &single_tex_set_layout_), "single_tex_set_layout")) return false;
     }
 
-    // Tonemap set: binding 0 = HDR Scene, binding 1 = Bloom
     {
         std::array<VkDescriptorSetLayoutBinding, 2> b{};
         b[0].binding = 0;
@@ -664,7 +734,7 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
     std::array<VkDescriptorPoolSize, 3> pool_sizes{};
     pool_sizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8};
     pool_sizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8};
-    pool_sizes[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16};
+    pool_sizes[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 20};
 
     VkDescriptorPoolCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -675,23 +745,25 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
 }
 
 bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
-    VkShaderModule pbr_vs = load_shader_module(shader_dir / "pbr_scene.vert.spv");
-    VkShaderModule pbr_fs = load_shader_module(shader_dir / "pbr_scene.frag.spv");
-    VkShaderModule part_cs = load_shader_module(shader_dir / "magic_particles.comp.spv");
-    VkShaderModule part_vs = load_shader_module(shader_dir / "magic_particles.vert.spv");
-    VkShaderModule part_fs = load_shader_module(shader_dir / "magic_particles.frag.spv");
-    VkShaderModule full_vs = load_shader_module(shader_dir / "fullscreen.vert.spv");
+    VkShaderModule shadow_vs = load_shader_module(shader_dir / "shadow.vert.spv");
+    VkShaderModule sky_fs    = load_shader_module(shader_dir / "sky.frag.spv");
+    VkShaderModule pbr_vs    = load_shader_module(shader_dir / "pbr_scene.vert.spv");
+    VkShaderModule pbr_fs    = load_shader_module(shader_dir / "pbr_scene.frag.spv");
+    VkShaderModule part_cs   = load_shader_module(shader_dir / "magic_particles.comp.spv");
+    VkShaderModule part_vs   = load_shader_module(shader_dir / "magic_particles.vert.spv");
+    VkShaderModule part_fs   = load_shader_module(shader_dir / "magic_particles.frag.spv");
+    VkShaderModule full_vs   = load_shader_module(shader_dir / "fullscreen.vert.spv");
     VkShaderModule bright_fs = load_shader_module(shader_dir / "bloom_bright.frag.spv");
-    VkShaderModule blur_fs = load_shader_module(shader_dir / "bloom_blur.frag.spv");
-    VkShaderModule tone_fs = load_shader_module(shader_dir / "tonemap.frag.spv");
+    VkShaderModule blur_fs   = load_shader_module(shader_dir / "bloom_blur.frag.spv");
+    VkShaderModule tone_fs   = load_shader_module(shader_dir / "tonemap.frag.spv");
 
     auto cleanup_modules = [&]() {
-        for (VkShaderModule m : {pbr_vs, pbr_fs, part_cs, part_vs, part_fs, full_vs, bright_fs, blur_fs, tone_fs}) {
+        for (VkShaderModule m : {shadow_vs, sky_fs, pbr_vs, pbr_fs, part_cs, part_vs, part_fs, full_vs, bright_fs, blur_fs, tone_fs}) {
             if (m) vkDestroyShaderModule(device_, m, nullptr);
         }
     };
 
-    if (!pbr_vs || !pbr_fs || !part_cs || !part_vs || !part_fs || !full_vs || !bright_fs || !blur_fs || !tone_fs) {
+    if (!shadow_vs || !sky_fs || !pbr_vs || !pbr_fs || !part_cs || !part_vs || !part_fs || !full_vs || !bright_fs || !blur_fs || !tone_fs) {
         cleanup_modules();
         return false;
     }
@@ -714,6 +786,134 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
     VkPipelineInputAssemblyStateCreateInfo ia_ci{};
     ia_ci.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     ia_ci.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+    // 0. Shadow Map Depth-Only Pipeline
+    {
+        VkPipelineLayoutCreateInfo plci{};
+        plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        plci.setLayoutCount = 1;
+        plci.pSetLayouts = &scene_set_layout_;
+        if (!check_vk(vkCreatePipelineLayout(device_, &plci, nullptr, &shadow_pipeline_layout_), "shadow_pipeline_layout")) {
+            cleanup_modules();
+            return false;
+        }
+
+        VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription pos_attr{0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, position))};
+        VkPipelineVertexInputStateCreateInfo vi{};
+        vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        vi.vertexBindingDescriptionCount = 1;
+        vi.pVertexBindingDescriptions = &binding;
+        vi.vertexAttributeDescriptionCount = 1;
+        vi.pVertexAttributeDescriptions = &pos_attr;
+
+        VkPipelineRasterizationStateCreateInfo rs{};
+        rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_FRONT_BIT; // Peter-panning / shadow acne reduction
+        rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        rs.depthBiasEnable = VK_TRUE;
+        rs.depthBiasConstantFactor = 1.25f;
+        rs.depthBiasSlopeFactor = 1.75f;
+        rs.lineWidth = 1.0f;
+
+        VkPipelineDepthStencilStateCreateInfo ds{};
+        ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        ds.depthTestEnable = VK_TRUE;
+        ds.depthWriteEnable = VK_TRUE;
+        ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+
+        VkPipelineColorBlendStateCreateInfo cb{};
+        cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        cb.attachmentCount = 0;
+
+        VkPipelineShaderStageCreateInfo stage{};
+        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stage.module = shadow_vs;
+        stage.pName = "main";
+
+        VkGraphicsPipelineCreateInfo gpci{};
+        gpci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        gpci.stageCount = 1;
+        gpci.pStages = &stage;
+        gpci.pVertexInputState = &vi;
+        gpci.pInputAssemblyState = &ia_ci;
+        gpci.pViewportState = &vp_ci;
+        gpci.pRasterizationState = &rs;
+        gpci.pMultisampleState = &ms_ci;
+        gpci.pDepthStencilState = &ds;
+        gpci.pColorBlendState = &cb;
+        gpci.pDynamicState = &dyn_ci;
+        gpci.layout = shadow_pipeline_layout_;
+        gpci.renderPass = shadow_render_pass_;
+
+        if (!check_vk(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &gpci, nullptr, &shadow_pipeline_), "shadow_pipeline")) {
+            cleanup_modules();
+            return false;
+        }
+    }
+
+    // 0b. Procedural Night Sky Dome Pipeline (fullscreen triangle, depth test/write OFF)
+    {
+        VkPipelineLayoutCreateInfo plci{};
+        plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        plci.setLayoutCount = 1;
+        plci.pSetLayouts = &scene_set_layout_;
+        if (!check_vk(vkCreatePipelineLayout(device_, &plci, nullptr, &sky_pipeline_layout_), "sky_pipeline_layout")) {
+            cleanup_modules();
+            return false;
+        }
+
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, nullptr, 0, 0, nullptr, 0, nullptr};
+        VkPipelineRasterizationStateCreateInfo rs{};
+        rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.lineWidth = 1.0f;
+
+        VkPipelineDepthStencilStateCreateInfo ds{};
+        ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        ds.depthTestEnable = VK_FALSE;
+        ds.depthWriteEnable = VK_FALSE;
+
+        VkPipelineColorBlendAttachmentState cba{};
+        cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        VkPipelineColorBlendStateCreateInfo cb{};
+        cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        cb.attachmentCount = 1;
+        cb.pAttachments = &cba;
+
+        VkPipelineShaderStageCreateInfo stages[2]{};
+        stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stages[0].module = full_vs;
+        stages[0].pName = "main";
+        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].module = sky_fs;
+        stages[1].pName = "main";
+
+        VkGraphicsPipelineCreateInfo gpci{};
+        gpci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        gpci.stageCount = 2;
+        gpci.pStages = stages;
+        gpci.pVertexInputState = &vi;
+        gpci.pInputAssemblyState = &ia_ci;
+        gpci.pViewportState = &vp_ci;
+        gpci.pRasterizationState = &rs;
+        gpci.pMultisampleState = &ms_ci;
+        gpci.pDepthStencilState = &ds;
+        gpci.pColorBlendState = &cb;
+        gpci.pDynamicState = &dyn_ci;
+        gpci.layout = sky_pipeline_layout_;
+        gpci.renderPass = hdr_render_pass_;
+
+        if (!check_vk(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &gpci, nullptr, &sky_pipeline_), "sky_pipeline")) {
+            cleanup_modules();
+            return false;
+        }
+    }
 
     // 1. PBR Scene Graphics Pipeline
     {
@@ -820,7 +1020,7 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
         }
     }
 
-    // 3. Magic Particle Additive HDR Graphics Pipeline (SSBO Vertex Pulling, zero VertexInput, zero Geometry Shader)
+    // 3. Hybrid Volumetric Gas + Additive Spark Pipeline (Premultiplied Alpha: ONE, ONE_MINUS_SRC_ALPHA)
     {
         VkPipelineLayoutCreateInfo plci{};
         plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -831,9 +1031,7 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
             return false;
         }
 
-        VkPipelineVertexInputStateCreateInfo vi{};
-        vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, nullptr, 0, 0, nullptr, 0, nullptr};
         VkPipelineRasterizationStateCreateInfo rs{};
         rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         rs.polygonMode = VK_POLYGON_MODE_FILL;
@@ -846,13 +1044,14 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
         ds.depthWriteEnable = VK_FALSE;
         ds.depthCompareOp = VK_COMPARE_OP_LESS;
 
+        // Premultiplied Alpha: gas wisps (alpha > 0) absorb + emit smoothly; sparks (alpha == 0) add purely!
         VkPipelineColorBlendAttachmentState cba{};
         cba.blendEnable = VK_TRUE;
         cba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         cba.colorBlendOp = VK_BLEND_OP_ADD;
         cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         cba.alphaBlendOp = VK_BLEND_OP_ADD;
         cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 
@@ -892,11 +1091,8 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
         }
     }
 
-    // Helper for fullscreen post-process pipelines
     auto make_fullscreen_pipe = [&](VkShaderModule fs, VkPipelineLayout layout, VkRenderPass rp, VkPipeline& out_pipe) -> bool {
-        VkPipelineVertexInputStateCreateInfo vi{};
-        vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, nullptr, 0, 0, nullptr, 0, nullptr};
         VkPipelineRasterizationStateCreateInfo rs{};
         rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         rs.polygonMode = VK_POLYGON_MODE_FILL;
@@ -956,7 +1152,7 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
         }
     }
 
-    // 5. Tonemap + Composite Pipeline
+    // 5. AgX Tonemap + Composite Pipeline
     {
         VkPushConstantRange pcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PostProcessPush)};
         VkPipelineLayoutCreateInfo plci{};
@@ -999,13 +1195,24 @@ bool VulkanContext::create_particle_buffer() {
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
 
     for (uint32_t i = 0; i < particle_count_; ++i) {
+        const bool is_spark = (i % 5u) >= 2u;
         const float angle = u01(rng) * 6.2831853f;
-        const float radius = 0.25f + u01(rng) * 3.8f;
-        const float height = 0.5f + u01(rng) * 5.2f;
+        const float radius = 0.2f + u01(rng) * 3.6f;
+        const float height = 0.5f + u01(rng) * 5.0f;
         init_particles[i].pos_life = {std::cos(angle) * radius, height, std::sin(angle) * radius, u01(rng)};
-        init_particles[i].vel_size = {-std::sin(angle) * 2.4f, 1.2f + u01(rng) * 2.2f, std::cos(angle) * 2.4f, 0.04f + u01(rng) * 0.05f};
-        init_particles[i].color_seed = {0.18f * 3.5f, 0.80f * 3.5f, 1.0f * 3.5f, u01(rng)};
-        init_particles[i].misc = {1.5f + u01(rng) * 2.5f, 0.0f, 0.8f + u01(rng) * 0.6f, 0.0f};
+        init_particles[i].vel_size = {
+            -std::sin(angle) * 1.4f, 0.9f + u01(rng) * 1.8f, std::cos(angle) * 1.4f,
+            is_spark ? (0.02f + u01(rng) * 0.03f) : (0.45f + u01(rng) * 0.65f)
+        };
+        init_particles[i].color_seed = is_spark
+            ? glm::vec4(0.18f * 3.0f, 0.80f * 3.0f, 1.0f * 3.0f, u01(rng) * 6.2831853f)
+            : glm::vec4(0.06f * 1.3f, 0.50f * 1.3f, 0.88f * 1.3f, u01(rng) * 6.2831853f);
+        init_particles[i].misc = {
+            is_spark ? (1.2f + u01(rng) * 2.0f) : (2.0f + u01(rng) * 2.5f),
+            0.0f,
+            0.9f + u01(rng) * 0.8f,
+            is_spark ? 1.0f : 0.0f
+        };
     }
 
     const VkDeviceSize p_size = sizeof(ParticleGPU) * init_particles.size();
@@ -1022,7 +1229,6 @@ bool VulkanContext::create_uniform_and_descriptors() {
                            uniform_buffers_[i], true)) return false;
     }
 
-    // Allocate scene sets
     std::vector<VkDescriptorSetLayout> scene_layouts(kMaxFramesInFlight, scene_set_layout_);
     scene_sets_.resize(kMaxFramesInFlight);
     VkDescriptorSetAllocateInfo ai{};
@@ -1035,7 +1241,9 @@ bool VulkanContext::create_uniform_and_descriptors() {
     for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
         VkDescriptorBufferInfo ubo_info{uniform_buffers_[i].buffer, 0, sizeof(SceneUBO)};
         VkDescriptorBufferInfo part_info{particle_buffer_.buffer, 0, particle_buffer_.size};
-        std::array<VkWriteDescriptorSet, 2> w{};
+        VkDescriptorImageInfo shadow_info{shadow_sampler_, shadow_depth_.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+
+        std::array<VkWriteDescriptorSet, 3> w{};
         w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[0].dstSet = scene_sets_[i];
         w[0].dstBinding = 0;
@@ -1050,10 +1258,16 @@ bool VulkanContext::create_uniform_and_descriptors() {
         w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         w[1].pBufferInfo = &part_info;
 
+        w[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[2].dstSet = scene_sets_[i];
+        w[2].dstBinding = 2;
+        w[2].descriptorCount = 1;
+        w[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[2].pImageInfo = &shadow_info;
+
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(w.size()), w.data(), 0, nullptr);
     }
 
-    // Compute set
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &compute_set_layout_;
     if (!check_vk(vkAllocateDescriptorSets(device_, &ai, &compute_set_), "alloc compute_set")) return false;
@@ -1069,7 +1283,6 @@ bool VulkanContext::create_uniform_and_descriptors() {
         vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
     }
 
-    // Post-process sets
     std::array<VkDescriptorSetLayout, 3> single_layouts = {single_tex_set_layout_, single_tex_set_layout_, single_tex_set_layout_};
     std::array<VkDescriptorSet, 3> single_sets{};
     ai.descriptorSetCount = 3;
@@ -1181,13 +1394,12 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
     vkBeginCommandBuffer(cmd, &bi);
 
-    // 1. GPU Compute Shader: simulate 128K Warren magic particles
+    // 1. GPU Compute Shader: simulate 64K hybrid volumetric gas + spark particles
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, particle_comp_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, particle_comp_layout_, 0, 1, &compute_set_, 0, nullptr);
     vkCmdPushConstants(cmd, particle_comp_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ParticleComputePush), &particle_pc);
     vkCmdDispatch(cmd, (particle_count_ + 255u) / 256u, 1, 1);
 
-    // Memory barrier: Compute SSBO write -> Vertex SSBO read
     VkBufferMemoryBarrier ssbo_barrier{};
     ssbo_barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
     ssbo_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -1207,10 +1419,34 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
         vkCmdSetScissor(cmd, 0, 1, &sc);
     };
 
-    // 2. HDR Scene + Additive Magic Particles Pass
+    // 2. 2048x2048 Real-Time Shadow Map Pass
+    {
+        VkClearValue clear_depth{};
+        clear_depth.depthStencil = {1.0f, 0};
+
+        VkRenderPassBeginInfo srp{};
+        srp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        srp.renderPass = shadow_render_pass_;
+        srp.framebuffer = shadow_framebuffer_;
+        srp.renderArea = {{0, 0}, {kShadowMapSize, kShadowMapSize}};
+        srp.clearValueCount = 1;
+        srp.pClearValues = &clear_depth;
+
+        vkCmdBeginRenderPass(cmd, &srp, VK_SUBPASS_CONTENTS_INLINE);
+        set_vp(kShadowMapSize, kShadowMapSize);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline_layout_, 0, 1, &scene_sets_[current_frame_], 0, nullptr);
+        VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer_.buffer, &offset);
+        vkCmdBindIndexBuffer(cmd, index_buffer_.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, index_count_, 1, 0, 0, 0);
+        vkCmdEndRenderPass(cmd);
+    }
+
+    // 3. HDR Sky Dome + PBR Courtyard + Volumetric Gas & Spark Particles Pass
     {
         std::array<VkClearValue, 2> clears{};
-        clears[0].color = {{0.010f, 0.018f, 0.036f, 1.0f}};
+        clears[0].color = {{0.006f, 0.012f, 0.024f, 1.0f}};
         clears[1].depthStencil = {1.0f, 0};
 
         VkRenderPassBeginInfo rp{};
@@ -1224,7 +1460,12 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
         vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
         set_vp(hdr_color_.width, hdr_color_.height);
 
-        // Draw Darujhistan PBR courtyard
+        // 3a. Procedural Darujhistan night sky + moonlit storm clouds + Moon's Spawn
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sky_pipeline_);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sky_pipeline_layout_, 0, 1, &scene_sets_[current_frame_], 0, nullptr);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+
+        // 3b. Darujhistan PBR courtyard with 16-tap PCF shadows & raymarched ground mist
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbr_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbr_pipeline_layout_, 0, 1, &scene_sets_[current_frame_], 0, nullptr);
         VkDeviceSize offset = 0;
@@ -1232,7 +1473,7 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
         vkCmdBindIndexBuffer(cmd, index_buffer_.buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, index_count_, 1, 0, 0, 0);
 
-        // Draw 128K GPU Compute magic particles (6 vertices per quad pulled from SSBO)
+        // 3c. 64K Hybrid Volumetric Gas Plumes & Curl-Noise Sparks (Premultiplied Alpha)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, particle_gfx_pipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, particle_gfx_layout_, 0, 1, &scene_sets_[current_frame_], 0, nullptr);
         vkCmdDraw(cmd, particle_count_ * 6u, 1, 0, 0);
@@ -1240,7 +1481,7 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
         vkCmdEndRenderPass(cmd);
     }
 
-    // 3. Bloom Bright Extraction -> bloom_a_
+    // 4. Bloom Bright Extraction -> bloom_a_
     {
         VkRenderPassBeginInfo rp{};
         rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -1257,7 +1498,7 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
         vkCmdEndRenderPass(cmd);
     }
 
-    // 4. Bloom Separable Ping-Pong Blur (2 iterations: A->B horizontal, B->A vertical)
+    // 5. Bloom Separable Ping-Pong Blur
     for (int iter = 0; iter < 2; ++iter) {
         PostProcessPush blur_h = post_pc;
         blur_h.horizontal = 1;
@@ -1290,7 +1531,7 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
         vkCmdEndRenderPass(cmd);
     }
 
-    // 5. ACES Filmic Tonemapping + Bloom Composite -> Swapchain
+    // 6. AgX Filmic Tonemapping + Bloom Composite -> Swapchain
     {
         VkRenderPassBeginInfo rp{};
         rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;

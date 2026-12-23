@@ -4,6 +4,7 @@
 #include "scene/ProceduralMesh.hpp"
 
 #include <SDL3/SDL.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -27,20 +28,29 @@ std::filesystem::path resolve_shader_dir(const char* argv0) {
 
 glm::vec3 preset_light_color(malazan3d::WarrenSpellPreset preset) {
     switch (preset) {
-        case malazan3d::WarrenSpellPreset::MeanasShadow:  return {0.65f, 0.14f, 1.00f};
-        case malazan3d::WarrenSpellPreset::TelasFirestorm: return {1.00f, 0.34f, 0.08f};
+        case malazan3d::WarrenSpellPreset::MeanasShadow:   return {0.62f, 0.14f, 1.00f};
+        case malazan3d::WarrenSpellPreset::TelasFirestorm: return {1.00f, 0.34f, 0.06f};
         case malazan3d::WarrenSpellPreset::BlueFireGas:
-        default:                                          return {0.14f, 0.80f, 1.00f};
+        default:                                           return {0.10f, 0.78f, 1.00f};
     }
 }
 
 const char* preset_label(malazan3d::WarrenSpellPreset preset) {
     switch (preset) {
-        case malazan3d::WarrenSpellPreset::MeanasShadow:  return "暗影沃伦裂隙 (Meanas)";
+        case malazan3d::WarrenSpellPreset::MeanasShadow:   return "暗影沃伦裂隙 (Meanas)";
         case malazan3d::WarrenSpellPreset::TelasFirestorm: return "泰卢斯烈焰风暴 (Telas)";
         case malazan3d::WarrenSpellPreset::BlueFireGas:
-        default:                                          return "达鲁基斯坦蓝火煤气 (Blue-Fire)";
+        default:                                           return "达鲁基斯坦蓝火煤气 (Blue-Fire)";
     }
+}
+
+glm::mat4 compute_moon_light_vp(const glm::vec3& sun_dir) {
+    const glm::vec3 dir = glm::normalize(sun_dir);
+    const glm::vec3 light_pos = -dir * 32.0f;
+    const glm::mat4 light_view = glm::lookAt(light_pos, glm::vec3(0.0f, 1.5f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 light_proj = glm::orthoRH_ZO(-24.0f, 24.0f, -24.0f, 24.0f, 1.0f, 75.0f);
+    light_proj[1][1] *= -1.0f; // Vulkan Y-flip
+    return light_proj * light_view;
 }
 
 } // namespace
@@ -53,7 +63,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "Malazan 3D (Vulkan 1.2 + 128K GPU Magic Particles) | WASD+右键漫游 | [1/2/3]切换沃伦 | [Space]施法爆燃",
+        "Malazan 3D (Vulkan 1.2 + PCF Shadows + Volumetric Gas + AgX) | WASD+右键 | [1/2/3]切沃伦 | [Space]爆燃",
         1280, 720,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -75,12 +85,11 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "[Malazan3D] Ready on GPU: " << vk.gpu_name()
-              << " | Vertices: " << scene.mesh.vertices.size()
-              << " | GPU Particles: " << malazan3d::kDefaultParticleCount << "\n";
-    std::cout << "[Controls] WASD/QE move | Hold Right-Mouse to look | Shift sprint | [1/2/3] Warren preset | [Space] Cast burst | ESC quit\n";
+              << " | ShadowMap: " << malazan3d::kShadowMapSize << "x" << malazan3d::kShadowMapSize
+              << " | Volumetric Gas+Sparks: " << malazan3d::kDefaultParticleCount << "\n";
 
     malazan3d::Camera camera;
-    camera.look_at({0.0f, 5.2f, 15.8f}, {0.0f, 2.2f, 0.0f});
+    camera.look_at({0.0f, 4.4f, 15.2f}, {0.0f, 2.1f, 0.0f});
 
     auto active_preset = malazan3d::WarrenSpellPreset::BlueFireGas;
     bool running = true;
@@ -93,6 +102,9 @@ int main(int argc, char** argv) {
     float elapsed = 0.0f;
     float fps_accum = 0.0f;
     int fps_frames = 0;
+
+    const glm::vec3 moon_dir = glm::normalize(glm::vec3(-0.38f, -0.78f, -0.49f));
+    const glm::mat4 light_vp = compute_moon_light_vp(moon_dir);
 
     while (running) {
         const Uint64 now_ticks = SDL_GetPerformanceCounter();
@@ -144,18 +156,18 @@ int main(int argc, char** argv) {
         const auto ext = vk.swapchain_extent();
         camera.set_perspective(55.0f, static_cast<float>(ext.width) / std::max(1.0f, static_cast<float>(ext.height)), 0.1f, 180.0f);
 
-        // Assemble multi-light PBR UBO
         malazan3d::SceneUBO ubo{};
         ubo.view = camera.view_matrix();
         ubo.proj = camera.proj_matrix();
         ubo.view_proj = camera.view_proj_matrix();
+        ubo.inv_view_proj = glm::inverse(ubo.view_proj);
+        ubo.light_view_proj = light_vp;
         ubo.camera_pos_time = {camera.position(), elapsed};
-        ubo.sun_dir_intensity = {-0.35f, -0.82f, -0.45f, 0.72f};
-        ubo.sun_color_ambient = {0.48f, 0.62f, 0.95f, 0.08f};
-        ubo.fog_color_density = {0.012f, 0.022f, 0.045f, 0.024f};
+        ubo.sun_dir_intensity = {moon_dir, 0.95f};
+        ubo.sun_color_ambient = {0.48f, 0.64f, 0.96f, 0.06f};
+        ubo.fog_color_density = {0.010f, 0.020f, 0.042f, 0.020f};
 
         uint32_t light_idx = 0;
-        // 4 flickering Darujhistan blue-fire streetlamps
         for (size_t i = 0; i < scene.lanterns.size() && light_idx < malazan3d::kMaxDynamicLights; ++i) {
             const float flicker = 1.0f + 0.12f * std::sin(elapsed * 7.3f + static_cast<float>(i) * 1.9f)
                                        + 0.06f * std::cos(elapsed * 15.1f + static_cast<float>(i));
@@ -164,26 +176,23 @@ int main(int argc, char** argv) {
             light_idx++;
         }
 
-        // Central Warren Rift dynamic core light
         const glm::vec3 spell_col = preset_light_color(active_preset);
-        const float rift_pulse = 1.0f + 0.25f * std::sin(elapsed * 4.5f);
+        const float rift_pulse = 1.0f + 0.22f * std::sin(elapsed * 4.2f);
         ubo.lights[light_idx].position_radius = {scene.rift_origin + glm::vec3(0.0f, 0.4f, 0.0f), 19.0f};
-        ubo.lights[light_idx].color_intensity = {spell_col, 38.0f * rift_pulse};
+        ubo.lights[light_idx].color_intensity = {spell_col, 32.0f * rift_pulse};
         light_idx++;
 
-        // 2 orbiting Warren magic wisp lights illuminating colonnade pillars in real time
         for (int w = 0; w < 2 && light_idx < malazan3d::kMaxDynamicLights; ++w) {
-            const float a = elapsed * (1.1f + 0.35f * static_cast<float>(w)) + static_cast<float>(w) * 3.14159f;
-            const glm::vec3 orb_pos{std::cos(a) * 6.8f, 2.4f + 0.9f * std::sin(elapsed * 2.2f + static_cast<float>(w)), std::sin(a) * 6.8f};
+            const float a = elapsed * (0.95f + 0.32f * static_cast<float>(w)) + static_cast<float>(w) * 3.14159f;
+            const glm::vec3 orb_pos{std::cos(a) * 6.8f, 2.2f + 0.85f * std::sin(elapsed * 2.0f + static_cast<float>(w)), std::sin(a) * 6.8f};
             ubo.lights[light_idx].position_radius = {orb_pos, 13.0f};
-            ubo.lights[light_idx].color_intensity = {spell_col, 22.0f};
+            ubo.lights[light_idx].color_intensity = {spell_col, 18.0f};
             light_idx++;
         }
 
-        // Transient Spell Burst flash light
         if (burst_flash > 0.01f && light_idx < malazan3d::kMaxDynamicLights) {
             ubo.lights[light_idx].position_radius = {burst_pos, 24.0f};
-            ubo.lights[light_idx].color_intensity = {spell_col, 85.0f * burst_flash};
+            ubo.lights[light_idx].color_intensity = {spell_col, 75.0f * burst_flash};
             light_idx++;
             burst_flash = std::max(0.0f, burst_flash - dt * 2.2f);
         }
@@ -196,12 +205,12 @@ int main(int argc, char** argv) {
         part_pc.time = elapsed;
         part_pc.particle_count = malazan3d::kDefaultParticleCount;
         part_pc.spell_preset = static_cast<uint32_t>(active_preset);
-        part_pc.curl_strength = 2.8f;
+        part_pc.curl_strength = 3.2f;
 
         malazan3d::PostProcessPush post_pc{};
-        post_pc.exposure = 1.18f;
-        post_pc.bloom_strength = 0.48f;
-        post_pc.threshold = 0.95f;
+        post_pc.exposure = 1.08f;
+        post_pc.bloom_strength = 0.34f;
+        post_pc.threshold = 1.35f;
         post_pc.horizontal = 1;
 
         if (!vk.draw_frame(ubo, part_pc, post_pc)) {
@@ -213,8 +222,7 @@ int main(int argc, char** argv) {
             const int fps = static_cast<int>(static_cast<float>(fps_frames) / fps_accum);
             const std::string title =
                 "Malazan 3D [" + vk.gpu_name() + "] | " + std::to_string(fps) +
-                " FPS | 128K GPU 粒子 | " + preset_label(active_preset) +
-                " | [1/2/3]切沃伦 [Space]爆燃 [WASD+右键]";
+                " FPS | 2048PCF阴影 + 体积蓝火气雾 + AgX | " + preset_label(active_preset);
             SDL_SetWindowTitle(window, title.c_str());
             fps_accum = 0.0f;
             fps_frames = 0;

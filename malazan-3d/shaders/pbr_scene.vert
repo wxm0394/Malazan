@@ -15,6 +15,8 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     mat4 view;
     mat4 proj;
     mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 light_view_proj;
     vec4 camera_pos_time;
     vec4 sun_dir_intensity;
     vec4 sun_color_ambient;
@@ -28,6 +30,7 @@ layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec2 outUV;
 layout(location = 3) out vec4 outColor;
 layout(location = 4) out vec4 outMaterial;
+layout(location = 5) out vec4 outShadowCoord;
 
 void main() {
     outWorldPos = inPosition;
@@ -35,5 +38,6 @@ void main() {
     outUV = inUV;
     outColor = inColor;
     outMaterial = inMaterial;
+    outShadowCoord = ubo.light_view_proj * vec4(inPosition, 1.0);
     gl_Position = ubo.view_proj * vec4(inPosition, 1.0);
 }

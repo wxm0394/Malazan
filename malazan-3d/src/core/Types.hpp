@@ -6,12 +6,14 @@
 namespace malazan3d {
 
 inline constexpr uint32_t kMaxDynamicLights = 16;
-inline constexpr uint32_t kDefaultParticleCount = 131072; // 128K GPU Compute particles
+// 65,536 hybrid GPU particles: 50% volumetric FBM gas/flame plumes + 50% curl-noise sparks/embers
+inline constexpr uint32_t kDefaultParticleCount = 65536;
+inline constexpr uint32_t kShadowMapSize = 2048;
 
 enum class WarrenSpellPreset : uint32_t {
-    BlueFireGas   = 0, // 达鲁基斯坦蓝火煤气爆燃（青蓝电弧 + 冰蓝火舌）
-    MeanasShadow  = 1, // 暗影沃伦裂隙（紫黑幽光 + 猩红暗影电弧）
-    TelasFirestorm = 2 // 泰卢斯烈焰风暴（熔金橙红 + 高温火星）
+    BlueFireGas    = 0, // 达鲁基斯坦蓝火煤气爆燃（流动气雾 + 幽蓝火舌 + 电弧）
+    MeanasShadow   = 1, // 暗影沃伦裂隙（暗紫烟雾 + 裂隙幽芒 + 猩红电弧）
+    TelasFirestorm = 2  // 泰卢斯烈焰风暴（黑烟余烬 + 熔金火柱 + 飞溅火星）
 };
 
 struct Vertex {
@@ -32,10 +34,12 @@ struct alignas(16) SceneUBO {
     glm::mat4 view{1.0f};
     glm::mat4 proj{1.0f};
     glm::mat4 view_proj{1.0f};
-    glm::vec4 camera_pos_time{0.0f, 4.0f, 14.0f, 0.0f};    // xyz = eye, w = elapsed seconds
-    glm::vec4 sun_dir_intensity{-0.35f, -0.82f, -0.45f, 0.85f}; // moonlight direction + intensity
-    glm::vec4 sun_color_ambient{0.55f, 0.68f, 0.95f, 0.08f};    // rgb = moon tint, w = ambient
-    glm::vec4 fog_color_density{0.015f, 0.028f, 0.052f, 0.022f}; // rgb = night fog, w = density
+    glm::mat4 inv_view_proj{1.0f};
+    glm::mat4 light_view_proj{1.0f};
+    glm::vec4 camera_pos_time{0.0f, 4.0f, 14.0f, 0.0f};       // xyz = eye, w = elapsed seconds
+    glm::vec4 sun_dir_intensity{-0.38f, -0.78f, -0.49f, 0.9f}; // moonlight direction + intensity
+    glm::vec4 sun_color_ambient{0.50f, 0.65f, 0.96f, 0.06f};   // rgb = moon tint, w = ambient
+    glm::vec4 fog_color_density{0.012f, 0.022f, 0.044f, 0.020f};
     glm::uvec4 light_count_preset{0, 0, 0, 0}; // x = active dynamic lights, y = active spell preset
     DynamicLightGPU lights[kMaxDynamicLights];
 };
@@ -44,29 +48,29 @@ struct alignas(16) SceneUBO {
 struct alignas(16) ParticleGPU {
     glm::vec4 pos_life{0.0f};    // xyz = world pos, w = remaining life [0..1]
     glm::vec4 vel_size{0.0f};    // xyz = velocity, w = base billboard size
-    glm::vec4 color_seed{1.0f};  // rgb = linear HDR color, w = per-particle random seed
-    glm::vec4 misc{0.0f};        // x = max_life, y = emitter_index, z = turbulence_weight, w = unused
+    glm::vec4 color_seed{1.0f};  // rgb = linear HDR color, w = random seed / spin phase
+    glm::vec4 misc{0.0f};        // x = max_life, y = emitter_index, z = curl_weight, w = particle_kind (0=gas_plume, 1=spark)
 };
 
 struct alignas(16) ParticleComputePush {
-    glm::vec4 emitter_origin_dt{0.0f, 1.4f, 0.0f, 0.016f}; // xyz = vortex origin, w = dt
-    glm::vec4 burst_origin_power{0.0f, 2.0f, 0.0f, 0.0f};  // xyz = spell burst pos, w = burst strength (>0 triggers impulse)
+    glm::vec4 emitter_origin_dt{0.0f, 1.4f, 0.0f, 0.016f};
+    glm::vec4 burst_origin_power{0.0f, 2.0f, 0.0f, 0.0f};
     float time = 0.0f;
     uint32_t particle_count = kDefaultParticleCount;
     uint32_t spell_preset = 0;
-    float curl_strength = 2.6f;
+    float curl_strength = 3.2f;
 };
 
 struct alignas(16) PostProcessPush {
-    float exposure = 1.15f;
-    float bloom_strength = 0.42f;
-    float threshold = 1.05f;
+    float exposure = 1.05f;
+    float bloom_strength = 0.34f;
+    float threshold = 1.35f;
     int32_t horizontal = 1;
 };
 
 static_assert(sizeof(DynamicLightGPU) == 32, "DynamicLightGPU must match std140/std430 32-byte stride");
 static_assert(sizeof(ParticleGPU) == 64, "ParticleGPU must match std430 64-byte stride");
-static_assert(sizeof(ParticleComputePush) == 48, "ParticleComputePush must fit easily in 128-byte push constants");
+static_assert(sizeof(ParticleComputePush) == 48, "ParticleComputePush must fit in 128-byte push constants");
 static_assert(sizeof(PostProcessPush) == 16, "PostProcessPush must be 16 bytes");
 
 } // namespace malazan3d
