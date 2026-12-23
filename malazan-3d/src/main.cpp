@@ -83,16 +83,19 @@ glm::mat4 compute_moon_light_vp(const glm::vec3& sun_dir) {
 
 int main(int argc, char** argv) {
     std::filesystem::path model_path;
+    bool use_demo_rig = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if ((arg == "--model" || arg == "-m") && i + 1 < argc) {
             model_path = argv[++i];
+        } else if (arg == "--demo-rig") {
+            use_demo_rig = true;
         } else if (arg == "--help" || arg == "-h") {
-            std::cout << "Usage: malazan3d_demo [--model <path/to/asset.glb|.gltf>]\n";
+            std::cout << "Usage: malazan3d_demo [--model <path/to/asset.glb|.gltf>] [--demo-rig]\n";
             return 0;
         }
     }
-    if (model_path.empty()) {
+    if (!use_demo_rig && model_path.empty()) {
         model_path = find_default_gltf_model(argc > 0 ? argv[0] : nullptr);
     }
 
@@ -102,7 +105,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "Malazan 3D Phase 3A (Vulkan 1.2 + glTF 2.0 + Mipmap PBR + Lazy Shadow)",
+        "Malazan 3D Phase 3B (Vulkan 1.2 + glTF 2.0 Skinning & Textures + Mipmap PBR)",
         1280, 720,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -114,34 +117,57 @@ int main(int argc, char** argv) {
 
     auto scene = malazan3d::build_darujhistan_courtyard();
     std::string loaded_model_tag;
-    if (!model_path.empty()) {
-        auto gltf = malazan3d::GltfLoader::load_file(model_path);
-        if (gltf.ok) {
-            // Place loaded hero/statue glTF asset cleanly on the front edge of the central dais
-            malazan3d::GltfLoader::normalize_and_ground(gltf.mesh, 2.35f, glm::vec3(0.0f, 0.30f, 2.65f));
-            malazan3d::GltfLoader::append_mesh(scene.mesh, gltf.mesh);
+    malazan3d::GltfLoadResult loaded_asset{};
+    const malazan3d::TextureImageData* gltf_tex_ptr = nullptr;
+
+    if (use_demo_rig) {
+        loaded_asset = malazan3d::GltfLoader::build_demo_arcane_sentinel(glm::vec3(0.0f, 0.30f, 2.65f));
+        malazan3d::GltfLoader::append_mesh(scene.mesh, loaded_asset.mesh);
+        if (loaded_asset.has_base_color_texture) {
+            gltf_tex_ptr = &loaded_asset.base_color_texture;
+        }
+        loaded_model_tag = " | DemoRig (3-Bone GPU Skinning)";
+        std::cout << "[Malazan3D] Loaded built-in 3-bone animated Arcane Sentinel (--demo-rig)\n";
+    } else if (!model_path.empty()) {
+        loaded_asset = malazan3d::GltfLoader::load_file(model_path);
+        if (loaded_asset.ok) {
+            malazan3d::GltfLoader::normalize_and_ground(loaded_asset, 2.35f, glm::vec3(0.0f, 0.30f, 2.65f));
+            malazan3d::GltfLoader::append_mesh(scene.mesh, loaded_asset.mesh);
+            if (loaded_asset.has_base_color_texture) {
+                gltf_tex_ptr = &loaded_asset.base_color_texture;
+            }
             loaded_model_tag = " | glTF: " + model_path.filename().string();
+            if (loaded_asset.skeleton.has_skin()) {
+                loaded_model_tag += " (" + std::to_string(loaded_asset.skeleton.joint_nodes.size()) + " bones)";
+            }
             std::cout << "[Malazan3D] Loaded glTF 2.0 asset: " << model_path
-                      << " (" << gltf.mesh.vertices.size() << " verts, "
-                      << (gltf.mesh.indices.size() / 3) << " tris, "
-                      << gltf.primitive_count << " primitives)\n";
+                      << " (" << loaded_asset.mesh.vertices.size() << " verts, "
+                      << (loaded_asset.mesh.indices.size() / 3) << " tris, "
+                      << loaded_asset.primitive_count << " prims"
+                      << ", tex=" << (loaded_asset.has_base_color_texture ? "yes" : "no")
+                      << ", joints=" << loaded_asset.skeleton.joint_nodes.size()
+                      << ", clips=" << loaded_asset.skeleton.animations.size() << ")\n";
         } else {
-            std::cerr << "[Malazan3D] Failed to load glTF '" << model_path << "': " << gltf.error << "\n";
+            std::cerr << "[Malazan3D] Failed to load glTF '" << model_path << "': " << loaded_asset.error << "\n";
         }
     }
 
     const auto shader_dir = resolve_shader_dir(argc > 0 ? argv[0] : nullptr);
 
     malazan3d::VulkanContext vk;
-    if (!vk.init(window, shader_dir, scene)) {
+    if (!vk.init(window, shader_dir, scene, gltf_tex_ptr)) {
         std::cerr << "[Malazan3D] Vulkan initialization failed.\n";
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
     }
 
+    const bool has_skin = loaded_asset.ok && loaded_asset.skeleton.has_skin();
+    const bool has_anim = loaded_asset.ok && loaded_asset.skeleton.has_animation();
+
     std::cout << "[Malazan3D] Ready on GPU: " << vk.gpu_name()
-              << " | ShadowMap: " << malazan3d::kShadowMapSize << "x" << malazan3d::kShadowMapSize << " (lazy)"
+              << " | ShadowMap: " << malazan3d::kShadowMapSize << "x" << malazan3d::kShadowMapSize
+              << (has_anim ? " (live skinned)" : " (lazy static)")
               << " | Particles: " << malazan3d::kDefaultParticleCount
               << " (" << malazan3d::kGasParticleCount << " gas + "
               << (malazan3d::kDefaultParticleCount - malazan3d::kGasParticleCount) << " sparks)\n";
@@ -163,6 +189,8 @@ int main(int argc, char** argv) {
 
     const glm::vec3 moon_dir = glm::normalize(glm::vec3(-0.38f, -0.78f, -0.49f));
     const glm::mat4 light_vp = compute_moon_light_vp(moon_dir);
+
+    malazan3d::SkinningUBO skin_ubo{};
 
     while (running) {
         const Uint64 now_ticks = SDL_GetPerformanceCounter();
@@ -257,6 +285,10 @@ int main(int argc, char** argv) {
 
         ubo.light_count_preset = {light_idx, static_cast<uint32_t>(active_preset), 0, 0};
 
+        if (has_skin) {
+            loaded_asset.skeleton.evaluate(elapsed, skin_ubo, 0);
+        }
+
         malazan3d::ParticleComputePush part_pc{};
         part_pc.emitter_origin_dt = {scene.rift_origin, dt};
         part_pc.burst_origin_power = {burst_pos, trigger_burst};
@@ -271,7 +303,7 @@ int main(int argc, char** argv) {
         post_pc.threshold = 1.35f;
         post_pc.horizontal = 1;
 
-        if (!vk.draw_frame(ubo, part_pc, post_pc)) {
+        if (!vk.draw_frame(ubo, part_pc, post_pc, has_skin ? &skin_ubo : nullptr, has_anim)) {
             std::cerr << "[Malazan3D] Frame draw error.\n";
             break;
         }
@@ -283,7 +315,7 @@ int main(int argc, char** argv) {
             std::snprintf(perf_buf, sizeof(perf_buf), "%.0f FPS (%.2f ms)", avg_fps, avg_ms);
             const std::string title =
                 "Malazan 3D [" + vk.gpu_name() + "] | " + perf_buf +
-                " | Mipmap PBR + LazyShadow" + loaded_model_tag + " | " + preset_label(active_preset);
+                loaded_model_tag + " | " + preset_label(active_preset);
             SDL_SetWindowTitle(window, title.c_str());
             fps_accum = 0.0f;
             fps_frames = 0;

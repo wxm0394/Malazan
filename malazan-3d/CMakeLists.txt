@@ -88,6 +88,9 @@ target_include_directories(malazan3d_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../malazan-engine/include"
 )
+target_include_directories(malazan3d_core SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
+)
 target_link_libraries(malazan3d_core PUBLIC glm::glm)
 target_compile_definitions(malazan3d_core PUBLIC GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
 

@@ -35,7 +35,7 @@ VulkanContext::~VulkanContext() {
     shutdown();
 }
 
-bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene) {
+bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene, const TextureImageData* gltf_albedo) {
     window_ = window;
     shader_dir_ = shader_dir;
 
@@ -46,7 +46,7 @@ bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader
     if (!create_command_pool()) return false;
     if (!create_swapchain()) return false;
     if (!create_shadow_resources()) return false;
-    if (!create_material_textures()) return false;
+    if (!create_material_textures(gltf_albedo)) return false;
     if (!create_offscreen_targets()) return false;
     if (!create_render_passes()) return false;
     if (!create_framebuffers()) return false;
@@ -79,6 +79,8 @@ void VulkanContext::shutdown() {
 
     for (auto& ub : uniform_buffers_) destroy_buffer(ub);
     uniform_buffers_.clear();
+    for (auto& sb : skinning_buffers_) destroy_buffer(sb);
+    skinning_buffers_.clear();
     destroy_buffer(particle_buffer_);
     destroy_buffer(index_buffer_);
     destroy_buffer(vertex_buffer_);
@@ -114,6 +116,7 @@ void VulkanContext::shutdown() {
     destroy_image(cobble_normal_tex_);
     destroy_image(stone_albedo_tex_);
     destroy_image(stone_normal_tex_);
+    destroy_image(gltf_albedo_tex_);
 
     if (hdr_render_pass_) { vkDestroyRenderPass(device_, hdr_render_pass_, nullptr); hdr_render_pass_ = VK_NULL_HANDLE; }
     if (bloom_render_pass_) { vkDestroyRenderPass(device_, bloom_render_pass_, nullptr); bloom_render_pass_ = VK_NULL_HANDLE; }
@@ -677,9 +680,9 @@ bool VulkanContext::create_framebuffers() {
 }
 
 bool VulkanContext::create_descriptor_layouts_and_pool() {
-    // Scene set: 0 = SceneUBO, 1 = ParticleSSBO, 2 = ShadowMap, 3..7 = Pre-baked Mipmapped PBR/Noise Textures
+    // Scene set: 0=SceneUBO, 1=ParticleSSBO, 2=ShadowMap, 3..7=PBR/Noise, 8=SkinningUBO, 9=glTF BaseColor
     {
-        std::array<VkDescriptorSetLayoutBinding, 8> b{};
+        std::array<VkDescriptorSetLayoutBinding, 10> b{};
         b[0].binding = 0;
         b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         b[0].descriptorCount = 1;
@@ -696,6 +699,16 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
             b[k].descriptorCount = 1;
             b[k].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         }
+
+        b[8].binding = 8;
+        b[8].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        b[8].descriptorCount = 1;
+        b[8].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+
+        b[9].binding = 9;
+        b[9].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        b[9].descriptorCount = 1;
+        b[9].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
         VkDescriptorSetLayoutCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -752,9 +765,9 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
     }
 
     std::array<VkDescriptorPoolSize, 3> pool_sizes{};
-    pool_sizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8};
+    pool_sizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16};
     pool_sizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8};
-    pool_sizes[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 48};
+    pool_sizes[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 56};
 
     VkDescriptorPoolCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -819,13 +832,17 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
         }
 
         VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription pos_attr{0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, position))};
+        std::array<VkVertexInputAttributeDescription, 3> shadow_attrs{{
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    static_cast<uint32_t>(offsetof(Vertex, position))},
+            {5, 0, VK_FORMAT_R32G32B32A32_UINT,   static_cast<uint32_t>(offsetof(Vertex, joints))},
+            {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, weights))}
+        }};
         VkPipelineVertexInputStateCreateInfo vi{};
         vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
         vi.vertexBindingDescriptionCount = 1;
         vi.pVertexBindingDescriptions = &binding;
-        vi.vertexAttributeDescriptionCount = 1;
-        vi.pVertexAttributeDescriptions = &pos_attr;
+        vi.vertexAttributeDescriptionCount = static_cast<uint32_t>(shadow_attrs.size());
+        vi.pVertexAttributeDescriptions = shadow_attrs.data();
 
         VkPipelineRasterizationStateCreateInfo rs{};
         rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
@@ -947,12 +964,14 @@ bool VulkanContext::create_pipelines(const std::filesystem::path& shader_dir) {
         }
 
         VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        std::array<VkVertexInputAttributeDescription, 5> attrs{{
-            {0, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, position))},
-            {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, normal))},
-            {2, 0, VK_FORMAT_R32G32_SFLOAT,    static_cast<uint32_t>(offsetof(Vertex, uv))},
+        std::array<VkVertexInputAttributeDescription, 7> attrs{{
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    static_cast<uint32_t>(offsetof(Vertex, position))},
+            {1, 0, VK_FORMAT_R32G32B32_SFLOAT,    static_cast<uint32_t>(offsetof(Vertex, normal))},
+            {2, 0, VK_FORMAT_R32G32_SFLOAT,       static_cast<uint32_t>(offsetof(Vertex, uv))},
             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, base_color))},
-            {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, material_params))}
+            {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, material_params))},
+            {5, 0, VK_FORMAT_R32G32B32A32_UINT,   static_cast<uint32_t>(offsetof(Vertex, joints))},
+            {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(Vertex, weights))}
         }};
 
         VkPipelineVertexInputStateCreateInfo vi{};
@@ -1243,10 +1262,16 @@ bool VulkanContext::create_particle_buffer() {
 
 bool VulkanContext::create_uniform_and_descriptors() {
     uniform_buffers_.resize(kMaxFramesInFlight);
+    skinning_buffers_.resize(kMaxFramesInFlight);
+    const SkinningUBO identity_skin{};
     for (uint32_t i = 0; i < kMaxFramesInFlight; ++i) {
         if (!create_buffer(sizeof(SceneUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                            uniform_buffers_[i], true)) return false;
+        if (!create_buffer(sizeof(SkinningUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                           skinning_buffers_[i], true)) return false;
+        std::memcpy(skinning_buffers_[i].mapped, &identity_skin, sizeof(SkinningUBO));
     }
 
     std::vector<VkDescriptorSetLayout> scene_layouts(kMaxFramesInFlight, scene_set_layout_);
@@ -1270,7 +1295,10 @@ bool VulkanContext::create_uniform_and_descriptors() {
             {repeat_sampler_, stone_normal_tex_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
         }};
 
-        std::array<VkWriteDescriptorSet, 8> w{};
+        VkDescriptorBufferInfo skin_info{skinning_buffers_[i].buffer, 0, sizeof(SkinningUBO)};
+        VkDescriptorImageInfo gltf_tex_info{repeat_sampler_, gltf_albedo_tex_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+
+        std::array<VkWriteDescriptorSet, 10> w{};
         w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[0].dstSet = scene_sets_[i];
         w[0].dstBinding = 0;
@@ -1300,6 +1328,20 @@ bool VulkanContext::create_uniform_and_descriptors() {
             w[3 + k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             w[3 + k].pImageInfo = &tex_infos[k];
         }
+
+        w[8].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[8].dstSet = scene_sets_[i];
+        w[8].dstBinding = 8;
+        w[8].descriptorCount = 1;
+        w[8].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        w[8].pBufferInfo = &skin_info;
+
+        w[9].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[9].dstSet = scene_sets_[i];
+        w[9].dstBinding = 9;
+        w[9].descriptorCount = 1;
+        w[9].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[9].pImageInfo = &gltf_tex_info;
 
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(w.size()), w.data(), 0, nullptr);
     }
@@ -1407,7 +1449,7 @@ bool VulkanContext::recreate_swapchain() {
     return true;
 }
 
-bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& particle_pc, const PostProcessPush& post_pc) {
+bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& particle_pc, const PostProcessPush& post_pc, const SkinningUBO* skin_ubo, bool skin_animated) {
     if (!initialized_) return false;
     if (framebuffer_resized_) {
         if (!recreate_swapchain()) return false;
@@ -1424,6 +1466,10 @@ bool VulkanContext::draw_frame(const SceneUBO& ubo, const ParticleComputePush& p
 
     vkResetFences(device_, 1, &in_flight_fences_[current_frame_]);
     std::memcpy(uniform_buffers_[current_frame_].mapped, &ubo, sizeof(SceneUBO));
+    if (skin_ubo) {
+        std::memcpy(skinning_buffers_[current_frame_].mapped, skin_ubo, sizeof(SkinningUBO));
+        if (skin_animated) shadow_dirty_ = true;
+    }
 
     VkCommandBuffer cmd = command_buffers_[current_frame_];
     vkResetCommandBuffer(cmd, 0);
@@ -1706,13 +1752,24 @@ bool VulkanContext::create_image(uint32_t w, uint32_t h, VkFormat fmt, VkImageUs
     return true;
 }
 
-bool VulkanContext::create_material_textures() {
+bool VulkanContext::create_material_textures(const TextureImageData* gltf_albedo) {
     const EngineTexturePack pack = build_procedural_texture_pack();
     if (!upload_texture_with_mipmaps(pack.noise_atlas, noise_atlas_tex_)) return false;
     if (!upload_texture_with_mipmaps(pack.cobble_albedo_ao, cobble_albedo_tex_)) return false;
     if (!upload_texture_with_mipmaps(pack.cobble_normal_rgh, cobble_normal_tex_)) return false;
     if (!upload_texture_with_mipmaps(pack.stone_albedo_ao, stone_albedo_tex_)) return false;
     if (!upload_texture_with_mipmaps(pack.stone_normal_rgh, stone_normal_tex_)) return false;
+
+    if (gltf_albedo && gltf_albedo->width > 0 && gltf_albedo->height > 0 && !gltf_albedo->rgba.empty()) {
+        if (!upload_texture_with_mipmaps(*gltf_albedo, gltf_albedo_tex_)) return false;
+    } else {
+        TextureImageData white_1x1;
+        white_1x1.width = 1;
+        white_1x1.height = 1;
+        white_1x1.srgb = true;
+        white_1x1.rgba = {255, 255, 255, 255};
+        if (!upload_texture_with_mipmaps(white_1x1, gltf_albedo_tex_)) return false;
+    }
 
     VkSamplerCreateInfo sci{};
     sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;

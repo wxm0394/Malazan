@@ -41,12 +41,14 @@ public:
     VulkanContext(const VulkanContext&) = delete;
     VulkanContext& operator=(const VulkanContext&) = delete;
 
-    bool init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene);
+    bool init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene,
+              const TextureImageData* gltf_albedo = nullptr);
     void shutdown();
 
     void request_resize() { framebuffer_resized_ = true; }
     void mark_shadows_dirty() { shadow_dirty_ = true; }
-    bool draw_frame(const SceneUBO& ubo, const ParticleComputePush& particle_pc, const PostProcessPush& post_pc);
+    bool draw_frame(const SceneUBO& ubo, const ParticleComputePush& particle_pc, const PostProcessPush& post_pc,
+                    const SkinningUBO* skin_ubo = nullptr, bool skin_animated = false);
 
     [[nodiscard]] VkExtent2D swapchain_extent() const { return swapchain_extent_; }
     [[nodiscard]] const std::string& gpu_name() const { return gpu_name_; }
@@ -59,7 +61,7 @@ private:
     bool create_command_pool();
     bool create_swapchain();
     bool create_shadow_resources();
-    bool create_material_textures();
+    bool create_material_textures(const TextureImageData* gltf_albedo);
     bool create_offscreen_targets();
     bool create_render_passes();
     bool create_framebuffers();
@@ -107,7 +109,7 @@ private:
     std::vector<VkImage> swapchain_images_;
     std::vector<VkImageView> swapchain_views_;
 
-    // 2048x2048 Real-Time Shadow Map (lazy-rendered only when light/static geometry changes)
+    // 2048x2048 Real-Time Shadow Map (lazy-rendered for static scenes, live when skinned animation is active)
     GpuImage shadow_depth_;
     VkSampler shadow_sampler_ = VK_NULL_HANDLE;
     VkRenderPass shadow_render_pass_ = VK_NULL_HANDLE;
@@ -115,12 +117,13 @@ private:
     bool shadow_dirty_ = true;
     glm::mat4 last_light_vp_{0.0f};
 
-    // Pre-baked Mipmapped PBR & Volumetric Noise Textures (~3 MB VRAM total)
+    // Pre-baked Mipmapped PBR & Volumetric Noise Textures + Optional glTF BaseColor Texture
     GpuImage noise_atlas_tex_;
     GpuImage cobble_albedo_tex_;
     GpuImage cobble_normal_tex_;
     GpuImage stone_albedo_tex_;
     GpuImage stone_normal_tex_;
+    GpuImage gltf_albedo_tex_;
     VkSampler repeat_sampler_ = VK_NULL_HANDLE;
 
     // Offscreen HDR + Depth + Half-Res Bloom Ping-Pong
@@ -141,7 +144,7 @@ private:
 
     // Descriptors
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0:UBO, 1:SSBO, 2:Shadow, 3..7:Textures
+    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0:UBO, 1:SSBO, 2:Shadow, 3..7:PBR, 8:SkinUBO, 9:glTF Albedo
     VkDescriptorSetLayout compute_set_layout_ = VK_NULL_HANDLE;    // 0: ParticleSSBO
     VkDescriptorSetLayout single_tex_set_layout_ = VK_NULL_HANDLE; // 0: sampler2D
     VkDescriptorSetLayout tonemap_set_layout_ = VK_NULL_HANDLE;    // 0: HDR, 1: Bloom
@@ -184,6 +187,7 @@ private:
     GpuBuffer particle_buffer_;
     uint32_t particle_count_ = kDefaultParticleCount;
     std::vector<GpuBuffer> uniform_buffers_;
+    std::vector<GpuBuffer> skinning_buffers_;
 
     // Sync
     std::vector<VkSemaphore> image_available_sems_;
