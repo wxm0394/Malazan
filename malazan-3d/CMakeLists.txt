@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(malazan_3d VERSION 0.2.0 LANGUAGES CXX)
+project(malazan_3d VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -79,10 +79,15 @@ endforeach()
 add_custom_target(malazan3d_shaders ALL DEPENDS ${COMPILED_SHADERS})
 
 add_library(malazan3d_core STATIC
+    src/assets/GltfLoader.cpp
+    src/assets/ProceduralTextures.cpp
     src/scene/Camera.cpp
     src/scene/ProceduralMesh.cpp
 )
-target_include_directories(malazan3d_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(malazan3d_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../malazan-engine/include"
+)
 target_link_libraries(malazan3d_core PUBLIC glm::glm)
 target_compile_definitions(malazan3d_core PUBLIC GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
 

@@ -1,3 +1,4 @@
+#include "assets/GltfLoader.hpp"
 #include "core/Types.hpp"
 #include "rhi/VulkanContext.hpp"
 #include "scene/Camera.hpp"
@@ -7,6 +8,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -26,6 +28,30 @@ std::filesystem::path resolve_shader_dir(const char* argv0) {
     return fs::path("shaders");
 }
 
+std::filesystem::path find_default_gltf_model(const char* argv0) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> search_dirs = {
+        fs::path("assets/models"),
+        fs::path("malazan-3d/assets/models")
+    };
+    if (argv0 && argv0[0] != '\0') {
+        const fs::path exe_dir = fs::weakly_canonical(fs::path(argv0)).parent_path();
+        search_dirs.push_back(exe_dir / "assets/models");
+        search_dirs.push_back(exe_dir.parent_path() / "assets/models");
+    }
+    for (const auto& dir : search_dirs) {
+        if (!fs::exists(dir) || !fs::is_directory(dir)) continue;
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string ext = entry.path().extension().string();
+            if (ext == ".glb" || ext == ".gltf" || ext == ".GLB" || ext == ".GLTF") {
+                return entry.path();
+            }
+        }
+    }
+    return {};
+}
+
 glm::vec3 preset_light_color(malazan3d::WarrenSpellPreset preset) {
     switch (preset) {
         case malazan3d::WarrenSpellPreset::MeanasShadow:   return {0.62f, 0.14f, 1.00f};
@@ -38,7 +64,7 @@ glm::vec3 preset_light_color(malazan3d::WarrenSpellPreset preset) {
 const char* preset_label(malazan3d::WarrenSpellPreset preset) {
     switch (preset) {
         case malazan3d::WarrenSpellPreset::MeanasShadow:   return "暗影沃伦裂隙 (Meanas)";
-        case malazan3d::WarrenSpellPreset::TelasFirestorm: return "泰卢斯烈焰风暴 (Telas)";
+        case malazan3d::WarrenSpellPreset::TelasFirestorm: return "泰卢斯烈焰 (Telas)";
         case malazan3d::WarrenSpellPreset::BlueFireGas:
         default:                                           return "达鲁基斯坦蓝火煤气 (Blue-Fire)";
     }
@@ -56,14 +82,27 @@ glm::mat4 compute_moon_light_vp(const glm::vec3& sun_dir) {
 } // namespace
 
 int main(int argc, char** argv) {
-    (void)argc;
+    std::filesystem::path model_path;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if ((arg == "--model" || arg == "-m") && i + 1 < argc) {
+            model_path = argv[++i];
+        } else if (arg == "--help" || arg == "-h") {
+            std::cout << "Usage: malazan3d_demo [--model <path/to/asset.glb|.gltf>]\n";
+            return 0;
+        }
+    }
+    if (model_path.empty()) {
+        model_path = find_default_gltf_model(argc > 0 ? argv[0] : nullptr);
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::cerr << "[Malazan3D] SDL_Init failed: " << SDL_GetError() << "\n";
         return 1;
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "Malazan 3D (Vulkan 1.2 + PCF Shadows + Volumetric Gas + AgX) | WASD+右键 | [1/2/3]切沃伦 | [Space]爆燃",
+        "Malazan 3D Phase 3A (Vulkan 1.2 + glTF 2.0 + Mipmap PBR + Lazy Shadow)",
         1280, 720,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -73,8 +112,25 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const auto scene = malazan3d::build_darujhistan_courtyard();
-    const auto shader_dir = resolve_shader_dir(argv[0]);
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    std::string loaded_model_tag;
+    if (!model_path.empty()) {
+        auto gltf = malazan3d::GltfLoader::load_file(model_path);
+        if (gltf.ok) {
+            // Place loaded hero/statue glTF asset cleanly on the front edge of the central dais
+            malazan3d::GltfLoader::normalize_and_ground(gltf.mesh, 2.35f, glm::vec3(0.0f, 0.30f, 2.65f));
+            malazan3d::GltfLoader::append_mesh(scene.mesh, gltf.mesh);
+            loaded_model_tag = " | glTF: " + model_path.filename().string();
+            std::cout << "[Malazan3D] Loaded glTF 2.0 asset: " << model_path
+                      << " (" << gltf.mesh.vertices.size() << " verts, "
+                      << (gltf.mesh.indices.size() / 3) << " tris, "
+                      << gltf.primitive_count << " primitives)\n";
+        } else {
+            std::cerr << "[Malazan3D] Failed to load glTF '" << model_path << "': " << gltf.error << "\n";
+        }
+    }
+
+    const auto shader_dir = resolve_shader_dir(argc > 0 ? argv[0] : nullptr);
 
     malazan3d::VulkanContext vk;
     if (!vk.init(window, shader_dir, scene)) {
@@ -85,8 +141,10 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "[Malazan3D] Ready on GPU: " << vk.gpu_name()
-              << " | ShadowMap: " << malazan3d::kShadowMapSize << "x" << malazan3d::kShadowMapSize
-              << " | Volumetric Gas+Sparks: " << malazan3d::kDefaultParticleCount << "\n";
+              << " | ShadowMap: " << malazan3d::kShadowMapSize << "x" << malazan3d::kShadowMapSize << " (lazy)"
+              << " | Particles: " << malazan3d::kDefaultParticleCount
+              << " (" << malazan3d::kGasParticleCount << " gas + "
+              << (malazan3d::kDefaultParticleCount - malazan3d::kGasParticleCount) << " sparks)\n";
 
     malazan3d::Camera camera;
     camera.look_at({0.0f, 4.4f, 15.2f}, {0.0f, 2.1f, 0.0f});
@@ -219,10 +277,13 @@ int main(int argc, char** argv) {
         }
 
         if (fps_accum >= 0.5f) {
-            const int fps = static_cast<int>(static_cast<float>(fps_frames) / fps_accum);
+            const float avg_fps = static_cast<float>(fps_frames) / fps_accum;
+            const float avg_ms = (fps_accum * 1000.0f) / std::max(1, fps_frames);
+            char perf_buf[64];
+            std::snprintf(perf_buf, sizeof(perf_buf), "%.0f FPS (%.2f ms)", avg_fps, avg_ms);
             const std::string title =
-                "Malazan 3D [" + vk.gpu_name() + "] | " + std::to_string(fps) +
-                " FPS | 2048PCF阴影 + 体积蓝火气雾 + AgX | " + preset_label(active_preset);
+                "Malazan 3D [" + vk.gpu_name() + "] | " + perf_buf +
+                " | Mipmap PBR + LazyShadow" + loaded_model_tag + " | " + preset_label(active_preset);
             SDL_SetWindowTitle(window, title.c_str());
             fps_accum = 0.0f;
             fps_frames = 0;
