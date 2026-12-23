@@ -2,7 +2,7 @@ name: Malazan 3D Cross-Platform Vulkan CI
 
 on:
   push:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main]
     paths:
       - "malazan-3d/**"
       - ".github/workflows/malazan-3d-ci.yml"
@@ -11,6 +11,10 @@ on:
     paths:
       - "malazan-3d/**"
       - ".github/workflows/malazan-3d-ci.yml"
+
+concurrency:
+  group: malazan-3d-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux-vulkan:
