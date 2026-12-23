@@ -1,0 +1,169 @@
+#version 450
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct Particle {
+    vec4 pos_life;   // xyz = world pos, w = remaining life [0..1]
+    vec4 vel_size;   // xyz = velocity, w = base billboard size
+    vec4 color_seed; // rgb = linear HDR color, w = random seed
+    vec4 misc;       // x = max_life, y = emitter_index, z = curl_weight, w = pad
+};
+
+layout(std430, set = 0, binding = 0) buffer ParticleBuffer {
+    Particle particles[];
+};
+
+layout(push_constant) uniform ComputePush {
+    vec4 emitter_origin_dt;   // xyz = rift origin, w = dt
+    vec4 burst_origin_power;  // xyz = spell burst origin, w = burst strength (>0 triggers shockwave)
+    float time;
+    uint particle_count;
+    uint spell_preset;
+    float curl_strength;
+} pc;
+
+float hash11(float p) {
+    p = fract(p * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
+}
+
+vec3 hash31(float p) {
+    vec3 p3 = fract(vec3(p) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xxy + p3.yzz) * p3.zyx);
+}
+
+// Fast smooth 3D trigonometric curl-like divergence-free turbulence field
+vec3 curlField(vec3 p, float t) {
+    vec3 q = p * 0.65 + vec3(0.0, -t * 0.85, 0.0);
+    float sx = sin(q.y * 1.7 + t * 0.9) * cos(q.z * 1.3 - t * 0.6);
+    float sy = sin(q.z * 1.5 - t * 0.7) * cos(q.x * 1.6 + t * 0.5);
+    float sz = sin(q.x * 1.4 + t * 0.8) * cos(q.y * 1.8 - t * 0.4);
+    vec3 q2 = p * 1.65 + vec3(t * 0.6, -t * 1.4, -t * 0.5);
+    vec3 fine = vec3(
+        cos(q2.y + q2.z),
+        sin(q2.z - q2.x),
+        cos(q2.x + q2.y)
+    ) * 0.45;
+    return vec3(sx, sy, sz) + fine;
+}
+
+vec3 paletteForPreset(uint preset, float tone) {
+    if (preset == 1u) {
+        // Meanas Shadow Warren: deep arcane violet -> magenta-crimson sparks
+        vec3 a = vec3(0.32, 0.06, 0.95);
+        vec3 b = vec3(0.95, 0.16, 0.68);
+        return mix(a, b, tone) * 3.4;
+    } else if (preset == 2u) {
+        // Telas Firestorm: molten amber -> incandescent gold-white
+        vec3 a = vec3(1.00, 0.18, 0.03);
+        vec3 b = vec3(1.00, 0.76, 0.22);
+        return mix(a, b, tone) * 3.6;
+    }
+    // Darujhistan Blue-Fire Gas: electric cyan -> deep azure plasma
+    vec3 a = vec3(0.06, 0.45, 1.00);
+    vec3 b = vec3(0.28, 0.96, 1.00);
+    return mix(a, b, tone) * 3.5;
+}
+
+void respawnParticle(uint idx, inout Particle p) {
+    float s = float(idx) * 0.0137 + pc.time * 1.73;
+    vec3 r1 = hash31(s);
+    vec3 r2 = hash31(s + 19.37);
+
+    // 80% spawn at central Warren Rift vortex, 20% drift off the 4 blue-fire lanterns
+    vec3 origin = pc.emitter_origin_dt.xyz;
+    float emitterIdx = 0.0;
+    if (r1.x > 0.80) {
+        int corner = int(floor(r1.y * 4.0)) % 4;
+        vec2 offsets[4] = vec2[4](
+            vec2(-5.8, -5.8), vec2(5.8, -5.8), vec2(5.8, 5.8), vec2(-5.8, 5.8)
+        );
+        origin = vec3(offsets[corner].x, 3.92, offsets[corner].y);
+        emitterIdx = float(corner + 1);
+    }
+
+    float angle = r1.z * 6.2831853;
+    float radial = (emitterIdx < 0.5) ? (0.25 + pow(r2.x, 0.65) * 1.85) : (0.05 + r2.x * 0.25);
+    vec3 spawnOffset = vec3(cos(angle) * radial, (r2.y - 0.35) * 0.45, sin(angle) * radial);
+
+    // Tangential swirl velocity + upward lift
+    vec3 tangent = vec3(-sin(angle), 0.0, cos(angle));
+    float swirlSpeed = (emitterIdx < 0.5) ? (2.2 + r2.z * 3.4) : (0.5 + r2.z * 1.1);
+    float liftSpeed = (emitterIdx < 0.5) ? (1.6 + r1.y * 3.6) : (0.9 + r1.y * 1.8);
+
+    p.pos_life = vec4(origin + spawnOffset, 1.0);
+    p.vel_size = vec4(tangent * swirlSpeed + vec3(0.0, liftSpeed, 0.0), mix(0.032, 0.095, r2.y));
+    p.color_seed = vec4(paletteForPreset(pc.spell_preset, r2.z), r1.z);
+    p.misc = vec4(mix(1.3, 4.2, r1.y), emitterIdx, mix(0.7, 1.5, r2.x), 0.0);
+}
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.particle_count) return;
+
+    Particle p = particles[idx];
+    float dt = clamp(pc.emitter_origin_dt.w, 0.0005, 0.05);
+
+    // Trigger spell burst shockwave on Space / preset burst for a subset of particles
+    if (pc.burst_origin_power.w > 0.01 && (idx % 4u) == 0u) {
+        vec3 r = hash31(float(idx) * 0.071 + pc.time * 3.1);
+        float phi = r.x * 6.2831853;
+        float cosTheta = r.y * 2.0 - 1.0;
+        float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+        vec3 dir = vec3(sinTheta * cos(phi), abs(cosTheta) * 0.85 + 0.15, sinTheta * sin(phi));
+        float spd = mix(4.0, 13.5, r.z) * pc.burst_origin_power.w;
+        p.pos_life = vec4(pc.burst_origin_power.xyz + dir * 0.35, 1.0);
+        p.vel_size = vec4(dir * spd, mix(0.045, 0.125, r.x));
+        p.color_seed = vec4(paletteForPreset(pc.spell_preset, r.z) * 1.6, r.y);
+        p.misc = vec4(mix(1.1, 2.8, r.y), 0.0, 1.35, 0.0);
+    }
+
+    float maxLife = max(p.misc.x, 0.5);
+    p.pos_life.w -= dt / maxLife;
+
+    if (p.pos_life.w <= 0.0) {
+        respawnParticle(idx, p);
+        particles[idx] = p;
+        return;
+    }
+
+    vec3 pos = p.pos_life.xyz;
+    vec3 vel = p.vel_size.xyz;
+
+    // 1. 3D Curl Noise fluid turbulence
+    vec3 curl = curlField(pos, pc.time) * pc.curl_strength * p.misc.z;
+
+    // 2. Central Warren Rift vortex pull + tangential acceleration
+    vec3 toCenter = pc.emitter_origin_dt.xyz - pos;
+    vec2 horiz = toCenter.xz;
+    float hDist = length(horiz);
+    vec3 vortexForce = vec3(0.0);
+    if (p.misc.y < 0.5 && hDist > 0.15 && hDist < 12.0) {
+        vec2 radialIn = horiz / hDist;
+        vec2 swirlDir = vec2(-radialIn.y, radialIn.x);
+        float pull = smoothstep(12.0, 1.2, hDist) * 2.4;
+        vortexForce = vec3(radialIn.x * pull + swirlDir.x * 3.8, 0.85, radialIn.y * pull + swirlDir.y * 3.8);
+    }
+
+    // 3. Buoyancy vs gravity based on spell preset
+    float verticalAccel = (pc.spell_preset == 1u) ? 0.35 : ((pc.spell_preset == 2u) ? -2.2 : 0.75);
+    vec3 accel = curl + vortexForce + vec3(0.0, verticalAccel, 0.0);
+
+    vel += accel * dt;
+    vel *= exp(-0.55 * dt); // aerodynamic drag
+    pos += vel * dt;
+
+    // 4. Analytical wet cobblestone ground collision with spark bounce
+    if (pos.y < 0.04) {
+        pos.y = 0.04;
+        vel.y = abs(vel.y) * 0.48 + 0.35;
+        vel.xz *= 0.82;
+    }
+
+    p.pos_life.xyz = pos;
+    p.vel_size.xyz = vel;
+    particles[idx] = p;
+}
