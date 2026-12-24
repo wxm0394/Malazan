@@ -46,6 +46,10 @@ std::filesystem::path find_default_gltf_model(const char* argv0) {
         for (const auto& entry : fs::directory_iterator(dir)) {
             if (!entry.is_regular_file()) continue;
             const std::string ext = entry.path().extension().string();
+            const std::string stem = entry.path().stem().string();
+            if (stem == "enemy_claw" || stem == "boss_commander" || stem == "weapon_blade") {
+                continue; // Reserved for FirstPersonCombat dynamic actor/weapon slots
+            }
             if (ext == ".glb" || ext == ".gltf" || ext == ".GLB" || ext == ".GLTF") {
                 return entry.path();
             }
@@ -116,7 +120,9 @@ int main(int argc, char** argv) {
     // Phase 5: First-Person Real-Time Action RPG combat engine using malazan-engine world/actor/gas-lamp data
     malazan3d::FirstPersonCombat rpg;
     rpg.initialize();
-    rpg.append_scene_geometry(scene);
+    const auto rpg_assets = malazan3d::FirstPersonCombat::discover_model_assets(argc > 0 ? argv[0] : nullptr);
+    malazan3d::TextureImageData rpg_primary_tex{};
+    rpg.append_scene_geometry(scene, rpg_assets, &rpg_primary_tex);
 
     std::string loaded_model_tag;
     malazan3d::GltfLoadResult loaded_asset{};
@@ -144,6 +150,10 @@ int main(int argc, char** argv) {
     }
 
     const auto shader_dir = resolve_shader_dir(argc > 0 ? argv[0] : nullptr);
+
+    if (!gltf_tex_ptr && !rpg_primary_tex.rgba.empty()) {
+        gltf_tex_ptr = &rpg_primary_tex;
+    }
 
     malazan3d::VulkanContext vk;
     if (!vk.init(window, shader_dir, scene, gltf_tex_ptr)) {
@@ -370,10 +380,22 @@ int main(int argc, char** argv) {
         part_pc.curl_strength = 3.2f;
 
         malazan3d::PostProcessPush post_pc{};
-        post_pc.exposure = 1.08f + rpg.player().damage_flash * 0.35f;
-        post_pc.bloom_strength = 0.34f + rpg.player().damage_flash * 0.22f;
+        post_pc.exposure = 1.08f;
+        post_pc.bloom_strength = 0.34f;
         post_pc.threshold = 1.35f;
         post_pc.horizontal = 1;
+        post_pc.damage_vignette = std::clamp(rpg.player().damage_flash * 2.1f, 0.0f, 1.0f);
+        post_pc.hit_marker = std::clamp(rpg.player().hit_marker_timer * 4.5f, 0.0f, 1.0f);
+        post_pc.hud_aspect = static_cast<float>(ext.width) / std::max(1.0f, static_cast<float>(ext.height));
+        if (free_fly_mode) {
+            post_pc.crosshair_mode = 0;
+        } else if (rpg.enemy_windup_nearby()) {
+            post_pc.crosshair_mode = 3;
+        } else if (rpg.player().blocking) {
+            post_pc.crosshair_mode = 2;
+        } else {
+            post_pc.crosshair_mode = 1;
+        }
 
         if (!vk.draw_frame(ubo, part_pc, post_pc, &skin_ubo, true)) {
             std::cerr << "[Malazan3D] Frame draw error.\n";

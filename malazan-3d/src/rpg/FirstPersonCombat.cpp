@@ -250,6 +250,33 @@ void FirstPersonCombat::initialize() {
         }
     }
 
+    // Also pull BlueFireNodeComponent entities from malazan-engine ECS
+    const auto sec_id = world_.active_sector_id();
+    for (auto [e, bf] : reg_.view<Malazan::BlueFireNodeComponent>()) {
+        (void)e;
+        if (bf.sector == sec_id) {
+            const glm::vec3 p = grid_to_world(bf.coord, bf.elevation);
+            gas_lamps_.push_back(RpgGasLamp{p + glm::vec3(0.0f, 1.78f, 0.0f), true, 5.8f, 78.0f});
+        }
+    }
+
+    // Guarantee 4 destructible Darujhistan courtyard blue-fire gas lamps around the combat plaza
+    const glm::vec3 courtyard_lamps[4] = {
+        {-5.2f, kStreetY + 1.78f,  3.2f},
+        { 5.2f, kStreetY + 1.78f,  3.2f},
+        {-5.2f, kStreetY + 1.78f, -4.6f},
+        { 5.2f, kStreetY + 1.78f, -4.6f}
+    };
+    for (const auto& lp : courtyard_lamps) {
+        bool dup = false;
+        for (const auto& existing : gas_lamps_) {
+            if (glm::length(existing.position - lp) < 1.2f) { dup = true; break; }
+        }
+        if (!dup) {
+            gas_lamps_.push_back(RpgGasLamp{lp, true, 5.6f, 74.0f});
+        }
+    }
+
     // Pull real malazan-engine actors (stats, names, factions, spawn positions)
     const auto active_sec = world_.active_sector_id();
     uint32_t slot = 0;
@@ -523,14 +550,94 @@ void FirstPersonCombat::reset_encounter(bool auto_start) {
     }
 }
 
-void FirstPersonCombat::append_scene_geometry(CourtyardScene& scene) {
-    // 1. Real DarujhistanMap 3D buildings & blue-fire gas lamps
+RpgModelAssets FirstPersonCombat::discover_model_assets(const char* argv0) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> dirs = {
+        fs::path("assets/models"),
+        fs::path("malazan-3d/assets/models")
+    };
+    if (argv0 && argv0[0] != '\0') {
+        const fs::path exe_dir = fs::weakly_canonical(fs::path(argv0)).parent_path();
+        dirs.push_back(exe_dir / "assets/models");
+        dirs.push_back(exe_dir.parent_path() / "assets/models");
+    }
+
+    auto find_named = [&](const char* stem) -> fs::path {
+        const char* exts[4] = {".glb", ".gltf", ".GLB", ".GLTF"};
+        for (const auto& d : dirs) {
+            if (!fs::exists(d) || !fs::is_directory(d)) continue;
+            for (const char* ext : exts) {
+                const fs::path cand = d / (std::string(stem) + ext);
+                if (fs::exists(cand) && fs::is_regular_file(cand)) {
+                    return cand;
+                }
+            }
+        }
+        return {};
+    };
+
+    RpgModelAssets out{};
+    out.enemy_claw = find_named("enemy_claw");
+    out.boss_commander = find_named("boss_commander");
+    out.weapon_blade = find_named("weapon_blade");
+    return out;
+}
+
+void FirstPersonCombat::append_scene_geometry(
+    CourtyardScene& scene,
+    const RpgModelAssets& assets,
+    TextureImageData* out_primary_tex
+) {
+    loaded_enemy_glb_ = false;
+    loaded_boss_glb_ = false;
+    loaded_weapon_glb_ = false;
+
+    auto load_slot_mesh = [&](const std::filesystem::path& path, float target_h, bool& loaded_flag) -> MeshData {
+        if (path.empty() || !std::filesystem::exists(path)) return {};
+        auto res = GltfLoader::load_file(path);
+        if (!res.ok || res.mesh.vertices.empty()) {
+            std::cerr << "[RPG] Failed to load glTF '" << path << "': " << res.error << "\n";
+            return {};
+        }
+        GltfLoader::normalize_and_ground(res.mesh, target_h, glm::vec3(0.0f));
+        if (out_primary_tex && res.has_base_color_texture && out_primary_tex->rgba.empty()) {
+            *out_primary_tex = res.base_color_texture;
+        }
+        loaded_flag = true;
+        std::cout << "[RPG] Loaded realistic .glb slot: " << path.filename().string()
+                  << " (" << res.mesh.vertices.size() << " verts, "
+                  << (res.mesh.indices.size() / 3) << " tris)\n";
+        return std::move(res.mesh);
+    };
+
+    const MeshData enemy_glb = load_slot_mesh(assets.enemy_claw, 1.85f, loaded_enemy_glb_);
+    const MeshData boss_glb = load_slot_mesh(assets.boss_commander, 2.25f, loaded_boss_glb_);
+    const MeshData weapon_glb = load_slot_mesh(assets.weapon_blade, 0.82f, loaded_weapon_glb_);
+
+    auto append_stamped_glb = [&](const MeshData& src, uint32_t joint_idx, const glm::vec4& tint) {
+        const uint32_t base = static_cast<uint32_t>(scene.mesh.vertices.size());
+        scene.mesh.vertices.reserve(scene.mesh.vertices.size() + src.vertices.size());
+        for (Vertex v : src.vertices) {
+            v.joints = {joint_idx, 0u, 0u, 0u};
+            v.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+            if (v.material_params.w < 3.5f) {
+                v.base_color *= tint;
+            }
+            scene.mesh.vertices.push_back(v);
+        }
+        scene.mesh.indices.reserve(scene.mesh.indices.size() + src.indices.size());
+        for (uint32_t idx : src.indices) {
+            scene.mesh.indices.push_back(base + idx);
+        }
+    };
+
+    // 1. Real DarujhistanMap 3D buildings & explosive blue-fire gas lamps
     const glm::vec4 wall_col{0.34f, 0.37f, 0.42f, 1.0f};
     const glm::vec4 wall_mat{0.82f, 0.04f, 0.0f, 2.0f};
     const glm::vec4 roof_col{0.22f, 0.28f, 0.36f, 1.0f};
     const glm::vec4 roof_mat{0.62f, 0.08f, 0.0f, 1.0f};
     const glm::vec4 lamp_col{0.18f, 0.85f, 1.00f, 1.0f};
-    const glm::vec4 lamp_mat{0.20f, 0.10f, 2.40f, 3.0f};
+    const glm::vec4 lamp_mat{0.20f, 0.10f, 2.60f, 3.0f};
 
     for (const auto& b : buildings_) {
         const glm::vec3 center = 0.5f * (b.min + b.max);
@@ -541,46 +648,74 @@ void FirstPersonCombat::append_scene_geometry(CourtyardScene& scene) {
 
     for (const auto& g : gas_lamps_) {
         const glm::vec3 base = {g.position.x, kStreetY, g.position.z};
-        append_cylinder(scene.mesh, base, 0.09f, 0.055f, 1.65f, 8, {0.16f, 0.18f, 0.22f, 1.0f}, {0.35f, 0.75f, 0.0f, 0.0f}, 0, false);
-        append_box(scene.mesh, g.position, {0.16f, 0.18f, 0.16f}, lamp_col, lamp_mat);
+        append_cylinder(scene.mesh, base, 0.10f, 0.055f, 1.65f, 10, {0.16f, 0.18f, 0.22f, 1.0f}, {0.35f, 0.78f, 0.0f, 0.0f}, 0, false);
+        append_cylinder(scene.mesh, g.position - glm::vec3(0.0f, 0.18f, 0.0f), 0.14f, 0.18f, 0.34f, 8, lamp_col, lamp_mat, 0, false);
     }
 
-    // 2. Enemy & Ally 3D actor bodies + diegetic HP bars (SkinningUBO slots [64..111])
+    // 2. Enemy & Ally 3D actor meshes (external .glb if present, else sculpted dark-fantasy humanoid) + diegetic HP bars
     for (const auto& a : actors_) {
         const glm::vec4 body_col = faction_primary_color(a.faction);
         const glm::vec4 accent_col = faction_accent_color(a.faction);
-        const glm::vec4 armor_mat{0.36f, 0.38f, 0.02f, 0.0f};
-        const glm::vec4 accent_mat{0.20f, 0.50f, 1.55f, 3.0f};
 
-        // Ground plinth/boots
-        append_cylinder(scene.mesh, {0.0f, 0.0f, 0.0f}, 0.32f, 0.26f, 0.65f, 10, {0.14f, 0.15f, 0.18f, 1.0f}, {0.55f, 0.20f, 0.0f, 0.0f}, a.body_joint, true);
-        // Torso / cloak
-        append_cylinder(scene.mesh, {0.0f, 0.62f, 0.0f}, 0.28f, 0.22f, 0.72f, 10, body_col, armor_mat, a.body_joint, true);
-        // Shoulders
-        append_box(scene.mesh, {0.0f, 1.28f, 0.0f}, {0.32f, 0.11f, 0.18f}, body_col, armor_mat, a.body_joint, true);
-        // Head / hood
-        append_box(scene.mesh, {0.0f, 1.56f, 0.0f}, {0.16f, 0.18f, 0.16f}, {0.72f, 0.64f, 0.58f, 1.0f}, {0.65f, 0.05f, 0.0f, 0.0f}, a.body_joint, true);
-        // Right-hand weapon blade pointing forward (+Z)
-        append_box(scene.mesh, {0.34f, 1.06f, 0.38f}, {0.045f, 0.06f, 0.44f}, accent_col, accent_mat, a.body_joint, true);
+        const MeshData* ext_mesh = nullptr;
+        if (a.is_boss && !boss_glb.vertices.empty()) ext_mesh = &boss_glb;
+        else if (a.hostile && !enemy_glb.vertices.empty()) ext_mesh = &enemy_glb;
+
+        if (ext_mesh) {
+            append_stamped_glb(*ext_mesh, a.body_joint, glm::vec4(1.0f));
+        } else {
+            // Sculpted dark-fantasy armored assassin silhouette (tapered legs, cloak skirt, breastplate, pauldrons, arms, hooded cowl, glowing eyes, twin blades)
+            const glm::vec4 dark_leather{0.11f, 0.12f, 0.15f, 1.0f};
+            const glm::vec4 steel_col{0.46f, 0.50f, 0.56f, 1.0f};
+            const glm::vec4 armor_mat{0.34f, 0.52f, 0.02f, 0.0f};
+            const glm::vec4 cloth_mat{0.78f, 0.06f, 0.00f, 0.0f};
+            const glm::vec4 blade_mat{0.18f, 0.92f, 0.25f, 0.0f};
+            const glm::vec4 glow_mat{0.12f, 0.10f, 2.80f, 3.0f};
+
+            // Dual armored boots & shins
+            append_cylinder(scene.mesh, {-0.13f, 0.0f, 0.0f}, 0.085f, 0.070f, 0.76f, 10, dark_leather, cloth_mat, a.body_joint, true);
+            append_cylinder(scene.mesh, { 0.13f, 0.0f, 0.0f}, 0.085f, 0.070f, 0.76f, 10, dark_leather, cloth_mat, a.body_joint, true);
+            // Tapered cloak skirt & belt
+            append_cylinder(scene.mesh, {0.0f, 0.42f, -0.02f}, 0.30f, 0.20f, 0.46f, 12, body_col * 0.75f, cloth_mat, a.body_joint, true);
+            // Sculpted cuirass / torso
+            append_cylinder(scene.mesh, {0.0f, 0.84f, 0.0f}, 0.19f, 0.25f, 0.54f, 12, body_col, armor_mat, a.body_joint, true);
+            // Layered pauldrons
+            append_cylinder(scene.mesh, {-0.28f, 1.24f, 0.0f}, 0.11f, 0.13f, 0.16f, 10, steel_col, armor_mat, a.body_joint, true);
+            append_cylinder(scene.mesh, { 0.28f, 1.24f, 0.0f}, 0.11f, 0.13f, 0.16f, 10, steel_col, armor_mat, a.body_joint, true);
+            // Arms
+            append_cylinder(scene.mesh, {-0.30f, 0.86f, 0.06f}, 0.060f, 0.075f, 0.44f, 8, dark_leather, cloth_mat, a.body_joint, true);
+            append_cylinder(scene.mesh, { 0.30f, 0.86f, 0.08f}, 0.060f, 0.075f, 0.44f, 8, dark_leather, cloth_mat, a.body_joint, true);
+            // Hooded cowl + dark mask + glowing assassin eyes
+            append_cylinder(scene.mesh, {0.0f, 1.38f, -0.01f}, 0.16f, 0.11f, 0.34f, 12, body_col * 0.65f, cloth_mat, a.body_joint, true);
+            append_box(scene.mesh, {-0.055f, 1.54f, 0.125f}, {0.024f, 0.012f, 0.012f}, accent_col, glow_mat, a.body_joint, true);
+            append_box(scene.mesh, { 0.055f, 1.54f, 0.125f}, {0.024f, 0.012f, 0.012f}, accent_col, glow_mat, a.body_joint, true);
+            // Twin curved steel blades pointing forward (+Z)
+            append_box(scene.mesh, { 0.32f, 0.96f, 0.42f}, {0.022f, 0.036f, 0.44f}, steel_col, blade_mat, a.body_joint, true);
+            append_box(scene.mesh, {-0.30f, 0.92f, 0.34f}, {0.020f, 0.030f, 0.34f}, steel_col, blade_mat, a.body_joint, true);
+            // Emissive blade edge rune
+            append_box(scene.mesh, { 0.32f, 0.99f, 0.46f}, {0.010f, 0.010f, 0.36f}, accent_col, glow_mat, a.body_joint, true);
+        }
 
         // Diegetic 3D HP bar above head
         const glm::vec4 hp_col = a.hostile
             ? glm::vec4(1.00f, 0.18f, 0.22f, 1.0f)
             : glm::vec4(0.18f, 0.92f, 0.62f, 1.0f);
-        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.42f, 0.045f, 0.045f}, hp_col, {0.20f, 0.0f, 2.00f, 3.0f}, a.hp_joint, true);
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.44f, 0.045f, 0.045f}, hp_col, {0.20f, 0.0f, 2.00f, 3.0f}, a.hp_joint, true);
     }
 
-    // 3. First-Person Right-Hand Curved Blade / Weapon Viewmodel (slot 112)
-    {
+    // 3. First-Person Right-Hand Weapon Viewmodel (slot 112): external weapon_blade.glb or forged Darujhistan blade
+    if (!weapon_glb.vertices.empty()) {
+        append_stamped_glb(weapon_glb, kWeaponViewmodelJoint, glm::vec4(1.0f));
+    } else {
         const uint32_t j = kWeaponViewmodelJoint;
-        // Forearm gauntlet
-        append_box(scene.mesh, {0.0f, -0.06f, 0.06f}, {0.055f, 0.055f, 0.18f}, {0.22f, 0.24f, 0.28f, 1.0f}, {0.52f, 0.45f, 0.0f, 0.0f}, j, true);
-        // Hilt & brass crossguard
-        append_box(scene.mesh, {0.0f, 0.02f, -0.10f}, {0.026f, 0.032f, 0.11f}, {0.32f, 0.22f, 0.12f, 1.0f}, {0.70f, 0.10f, 0.0f, 0.0f}, j, true);
-        append_box(scene.mesh, {0.0f, 0.03f, -0.20f}, {0.11f, 0.022f, 0.022f}, {0.78f, 0.62f, 0.26f, 1.0f}, {0.28f, 0.92f, 0.0f, 0.0f}, j, true);
-        // Steel blade with subtle blue-fire rune edge
-        append_box(scene.mesh, {0.0f, 0.04f, -0.58f}, {0.018f, 0.034f, 0.36f}, {0.76f, 0.82f, 0.90f, 1.0f}, {0.20f, 0.95f, 0.0f, 0.0f}, j, true);
-        append_box(scene.mesh, {0.0f, 0.072f, -0.54f}, {0.008f, 0.008f, 0.28f}, {0.18f, 0.86f, 1.00f, 1.0f}, {0.15f, 0.20f, 2.20f, 3.0f}, j, true);
+        // Forearm bracer
+        append_cylinder(scene.mesh, {0.0f, -0.08f, 0.12f}, 0.055f, 0.048f, 0.24f, 10, {0.18f, 0.20f, 0.24f, 1.0f}, {0.50f, 0.48f, 0.0f, 0.0f}, j, true);
+        // Wrapped leather hilt & brass crossguard
+        append_box(scene.mesh, {0.0f, 0.02f, -0.10f}, {0.024f, 0.030f, 0.11f}, {0.28f, 0.18f, 0.10f, 1.0f}, {0.72f, 0.08f, 0.0f, 0.0f}, j, true);
+        append_box(scene.mesh, {0.0f, 0.03f, -0.20f}, {0.12f, 0.020f, 0.022f}, {0.78f, 0.62f, 0.26f, 1.0f}, {0.26f, 0.92f, 0.0f, 0.0f}, j, true);
+        // Tapered forged steel blade + glowing blue-fire fuller
+        append_box(scene.mesh, {0.0f, 0.04f, -0.58f}, {0.015f, 0.032f, 0.36f}, {0.76f, 0.82f, 0.90f, 1.0f}, {0.18f, 0.95f, 0.0f, 0.0f}, j, true);
+        append_box(scene.mesh, {0.0f, 0.070f, -0.54f}, {0.007f, 0.007f, 0.28f}, {0.18f, 0.86f, 1.00f, 1.0f}, {0.15f, 0.20f, 2.20f, 3.0f}, j, true);
     }
 
     // 4. First-Person Left-Hand Warren Focus Crystal (slot 113)
@@ -757,6 +892,7 @@ void FirstPersonCombat::damage_actor(RpgActor& actor, float damage, const glm::v
     if (!actor.alive) return;
     actor.hp -= damage;
     actor.hit_flash_timer = 0.14f;
+    player_.hit_marker_timer = std::max(player_.hit_marker_timer, 0.24f);
     actor.velocity += knock_dir * knock_speed;
     if (stagger) {
         actor.ai_state = EnemyAIState::Staggered;
@@ -828,35 +964,46 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
 }
 
 void FirstPersonCombat::perform_melee_hit_check() {
-    const glm::vec3 eye = eye_position();
-    const glm::vec3 fwd = look_forward();
-    const float reach = (player_.combo_step == 2) ? 3.25f : 2.75f;
-    const float min_dot = (player_.combo_step == 2) ? 0.52f : 0.42f;
-    const float dmg = (player_.combo_step == 2) ? 42.0f : (player_.combo_step == 1 ? 28.0f : 24.0f);
+    const glm::vec2 flat_fwd = glm::normalize(glm::vec2(std::cos(player_.yaw), std::sin(player_.yaw)));
+    const float reach = (player_.combo_step == 2) ? 3.95f : 3.45f;
+    const float min_dot_xz = 0.28f; // Wide ~148-degree horizontal slash arc
+    const float dmg = (player_.combo_step == 2) ? 44.0f : (player_.combo_step == 1 ? 30.0f : 26.0f);
 
     bool landed = false;
-    for (auto& a : actors_) {
+    for (size_t i = 0; i < actors_.size() && i < 32; ++i) {
+        auto& a = actors_[i];
         if (!a.alive || !a.hostile) continue;
-        const glm::vec3 target = a.position + glm::vec3(0.0f, 1.0f, 0.0f);
-        const glm::vec3 delta = target - eye;
-        const float dist = glm::length(delta);
-        if (dist > reach || dist < 0.05f) continue;
+        if ((player_.melee_hit_mask & (1u << i)) != 0u) continue;
+        if (std::abs(a.position.y - player_.feet_pos.y) > 2.2f) continue;
 
-        const float alignment = glm::dot(delta / dist, fwd);
-        if (alignment < min_dot) continue;
+        const glm::vec2 d_xz(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z);
+        const float dist_xz = glm::length(d_xz);
+        if (dist_xz > reach) continue;
 
-        const glm::vec3 knock = glm::normalize(glm::vec3(delta.x, 0.0f, delta.z));
-        damage_actor(a, dmg, knock, player_.combo_step == 2 ? 7.2f : 4.2f, true);
-        pending_vfx_.push_back({target, WarrenSpellPreset::BlueFireGas, 0.45f});
+        const float align_xz = (dist_xz > 0.05f) ? glm::dot(d_xz / dist_xz, flat_fwd) : 1.0f;
+        const bool in_arc = (align_xz >= min_dot_xz) || (dist_xz <= 1.75f && align_xz >= 0.0f);
+        if (!in_arc) continue;
+
+        player_.melee_hit_mask |= (1u << i);
+        const glm::vec3 knock = (dist_xz > 0.05f)
+            ? glm::vec3(d_xz.x / dist_xz, 0.0f, d_xz.y / dist_xz)
+            : glm::vec3(flat_fwd.x, 0.0f, flat_fwd.y);
+        damage_actor(a, dmg, knock, player_.combo_step == 2 ? 7.8f : 4.8f, true);
+        const glm::vec3 hit_pt = a.position + glm::vec3(0.0f, 1.15f, 0.0f);
+        pending_vfx_.push_back({hit_pt, WarrenSpellPreset::BlueFireGas, 0.55f});
+        last_impact_pos_ = a.position;
+        impact_ring_radius_ = 1.4f;
+        impact_ring_timer_ = 0.22f;
         landed = true;
     }
 
     // Melee can also shatter a blue-fire gas lamp!
     for (auto& g : gas_lamps_) {
         if (!g.intact) continue;
-        const glm::vec3 delta = g.position - eye;
-        const float dist = glm::length(delta);
-        if (dist <= reach && dist > 0.05f && glm::dot(delta / dist, fwd) >= 0.45f) {
+        const glm::vec2 d_xz(g.position.x - player_.feet_pos.x, g.position.z - player_.feet_pos.z);
+        const float dist_xz = glm::length(d_xz);
+        const float align_xz = (dist_xz > 0.05f) ? glm::dot(d_xz / dist_xz, flat_fwd) : 1.0f;
+        if (dist_xz <= reach && align_xz >= 0.30f) {
             g.intact = false;
             detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true);
             landed = true;
@@ -864,8 +1011,9 @@ void FirstPersonCombat::perform_melee_hit_check() {
     }
 
     if (landed) {
+        player_.hit_marker_timer = 0.24f;
         player_.hitstop_timer = (player_.combo_step == 2) ? 0.065f : 0.042f;
-        player_.camera_shake = (player_.combo_step == 2) ? 0.48f : 0.25f;
+        player_.camera_shake = (player_.combo_step == 2) ? 0.45f : 0.22f;
     }
 }
 
@@ -1041,7 +1189,7 @@ void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& 
             if (player_.melee_phase == MeleePhase::Ready && player_.stamina >= 12.0f) {
                 player_.melee_phase = MeleePhase::Windup;
                 player_.melee_timer = 0.09f;
-                player_.melee_hit_applied = false;
+                player_.melee_hit_mask = 0;
                 player_.stamina -= 12.0f;
                 regen_delay_ = 0.55f;
             }
@@ -1055,12 +1203,9 @@ void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& 
         player_.melee_timer -= dt;
         if (player_.melee_phase == MeleePhase::Windup && player_.melee_timer <= 0.0f) {
             player_.melee_phase = MeleePhase::Active;
-            player_.melee_timer = 0.11f;
+            player_.melee_timer = 0.14f;
         } else if (player_.melee_phase == MeleePhase::Active) {
-            if (!player_.melee_hit_applied) {
-                perform_melee_hit_check();
-                player_.melee_hit_applied = true;
-            }
+            perform_melee_hit_check();
             if (player_.melee_timer <= 0.0f) {
                 player_.melee_phase = MeleePhase::Recovery;
                 player_.melee_timer = 0.18f;
@@ -1113,7 +1258,7 @@ void FirstPersonCombat::update_enemies(float dt) {
                 }
                 if (horiz_dist <= a.attack_range) {
                     a.ai_state = EnemyAIState::Windup;
-                    a.state_timer = 0.52f;
+                    a.state_timer = 0.68f;
                     a.did_attack_hit = false;
                 } else {
                     const glm::vec3 dir = glm::normalize(glm::vec3(to_player.x, 0.0f, to_player.z));
@@ -1147,9 +1292,33 @@ void FirstPersonCombat::update_enemies(float dt) {
                 break;
         }
 
-        // Apply knockback & clamp inside courtyard
+        // Apply knockback
         a.position.x += a.velocity.x * dt;
         a.position.z += a.velocity.z * dt;
+
+        // Hard enemy-to-player collision separation so enemies NEVER clip inside the first-person camera
+        constexpr float kMinPlayerSep = 1.28f;
+        const glm::vec2 from_p(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z);
+        const float dp = glm::length(from_p);
+        if (dp < kMinPlayerSep) {
+            const glm::vec2 push_dir = (dp > 1e-3f) ? (from_p / dp) : glm::vec2(0.0f, -1.0f);
+            a.position.x = player_.feet_pos.x + push_dir.x * kMinPlayerSep;
+            a.position.z = player_.feet_pos.z + push_dir.y * kMinPlayerSep;
+        }
+
+        // Soft enemy-to-enemy separation so enemies fan out instead of stacking
+        constexpr float kMinEnemySep = 1.05f;
+        for (const auto& other : actors_) {
+            if (&other == &a || !other.alive || !other.hostile) continue;
+            const glm::vec2 sep(a.position.x - other.position.x, a.position.z - other.position.z);
+            const float ds = glm::length(sep);
+            if (ds < kMinEnemySep && ds > 1e-3f) {
+                const float push = (kMinEnemySep - ds) * 0.5f;
+                a.position.x += (sep.x / ds) * push;
+                a.position.z += (sep.y / ds) * push;
+            }
+        }
+
         const float limit = map_half_extent() - 1.0f;
         a.position.x = std::clamp(a.position.x, -limit, limit);
         a.position.z = std::clamp(a.position.z, -limit, limit);
@@ -1261,7 +1430,8 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
 void FirstPersonCombat::update(float dt, float elapsed, const PlayerInputState& input, SkinningUBO& skin_ubo) {
     const float clamped_dt = std::clamp(dt, 0.0f, 0.05f);
 
-    player_.damage_flash = std::max(0.0f, player_.damage_flash - clamped_dt * 1.8f);
+    player_.damage_flash = std::max(0.0f, player_.damage_flash - clamped_dt * 1.6f);
+    player_.hit_marker_timer = std::max(0.0f, player_.hit_marker_timer - clamped_dt);
     player_.camera_shake = std::max(0.0f, player_.camera_shake - clamped_dt * 2.4f);
     impact_ring_timer_ = std::max(0.0f, impact_ring_timer_ - clamped_dt);
 
@@ -1297,6 +1467,22 @@ void FirstPersonCombat::append_dynamic_lights(DynamicLightGPU* lights, uint32_t&
         lights[light_idx].color_intensity = {col, 24.0f};
         light_idx++;
     }
+    // Bright crimson attack telegraph light on winding-up enemies so player can react & parry
+    for (const auto& a : actors_) {
+        if (!a.alive || !a.hostile || a.ai_state != EnemyAIState::Windup || light_idx >= max_lights) continue;
+        lights[light_idx].position_radius = {a.position + glm::vec3(0.0f, 1.35f, 0.0f), 6.5f};
+        lights[light_idx].color_intensity = {1.00f, 0.10f, 0.08f, 34.0f};
+        light_idx++;
+    }
+}
+
+bool FirstPersonCombat::enemy_windup_nearby() const {
+    for (const auto& a : actors_) {
+        if (!a.alive || !a.hostile || a.ai_state != EnemyAIState::Windup) continue;
+        const float d = glm::length(glm::vec2(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z));
+        if (d <= a.attack_range + 1.6f) return true;
+    }
+    return false;
 }
 
 std::vector<RpgVfxEvent> FirstPersonCombat::consume_vfx_events() {

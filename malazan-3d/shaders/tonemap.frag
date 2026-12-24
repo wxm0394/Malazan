@@ -11,6 +11,10 @@ layout(push_constant) uniform PostPush {
     float bloom_strength;
     float threshold;
     int horizontal;
+    float damage_vignette;
+    float hit_marker;
+    float hud_aspect;
+    int crosshair_mode;
 } pc;
 
 // AgX Filmic Tonemapping (Troy Sobotka / Blender 4.0 / modern next-gen standard)
@@ -62,10 +66,51 @@ void main() {
 
     vec3 mapped = agxTonemap(combined);
 
-    // Subtle dark-fantasy vignette
+    // Subtle dark-fantasy vignette + crimson damage flash around screen borders
     vec2 centered = inUV * 2.0 - 1.0;
-    float vignette = 1.0 - dot(centered, centered) * 0.18;
+    float r2 = dot(centered, centered);
+    float vignette = 1.0 - r2 * 0.18;
     mapped *= clamp(vignette, 0.62, 1.0);
+
+    if (pc.damage_vignette > 0.001) {
+        float edge = smoothstep(0.22, 1.35, r2) * clamp(pc.damage_vignette, 0.0, 1.0);
+        mapped = mix(mapped, vec3(0.86, 0.05, 0.05), edge * 0.72);
+    }
+
+    // Aspect-corrected screen-center crosshair & hitmarker (zero extra render pass)
+    if (pc.crosshair_mode > 0) {
+        vec2 p = inUV - vec2(0.5);
+        p.x *= max(pc.hud_aspect, 0.5);
+        vec2 ap = abs(p);
+
+        float gap = (pc.crosshair_mode == 2) ? 0.0085 : 0.0055;
+        float len = (pc.crosshair_mode == 3) ? 0.0175 : 0.0135;
+        float thick = 0.0016;
+
+        bool hbar = (ap.y < thick) && (ap.x > gap) && (ap.x < len);
+        bool vbar = (ap.x < thick) && (ap.y > gap) && (ap.y < len);
+        bool dot_c = (length(p) < 0.0020);
+
+        if (hbar || vbar || dot_c) {
+            vec3 retCol = vec3(0.82, 0.96, 1.00);
+            if (pc.crosshair_mode == 2) {
+                retCol = vec3(1.00, 0.84, 0.28); // Blocking gold
+            } else if (pc.crosshair_mode == 3) {
+                retCol = vec3(1.00, 0.18, 0.18); // Enemy windup parry/dodge alert!
+            }
+            mapped = mix(mapped, retCol, 0.92);
+        }
+
+        // Diagonal X hitmarker on confirmed melee/spell impact
+        if (pc.hit_marker > 0.01) {
+            float d1 = abs(p.x - p.y) * 0.7071;
+            float d2 = abs(p.x + p.y) * 0.7071;
+            float dist = length(p);
+            if ((d1 < 0.0018 || d2 < 0.0018) && dist > 0.007 && dist < 0.022) {
+                mapped = mix(mapped, vec3(1.00, 0.92, 0.35), clamp(pc.hit_marker, 0.0, 1.0));
+            }
+        }
+    }
 
     outColor = vec4(mapped, 1.0);
 }
