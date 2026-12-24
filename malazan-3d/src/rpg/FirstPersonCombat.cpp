@@ -747,7 +747,9 @@ void FirstPersonCombat::append_scene_geometry(
     CourtyardScene& scene,
     const RpgModelAssets& assets,
     TextureImageData* out_primary_tex,
-    bool allow_skeletal_pool
+    bool allow_skeletal_pool,
+    TextureImageData* out_primary_normal,
+    TextureImageData* out_primary_mr
 ) {
     loaded_enemy_glb_ = false;
     loaded_boss_glb_ = false;
@@ -778,6 +780,12 @@ void FirstPersonCombat::append_scene_geometry(
         GltfLoader::normalize_and_ground(res, target_h, glm::vec3(0.0f));
         if (out_primary_tex && res.has_base_color_texture && out_primary_tex->rgba.empty()) {
             *out_primary_tex = res.base_color_texture;
+        }
+        if (out_primary_normal && res.has_normal_texture && out_primary_normal->rgba.empty()) {
+            *out_primary_normal = res.normal_texture;
+        }
+        if (out_primary_mr && res.has_metallic_roughness_texture && out_primary_mr->rgba.empty()) {
+            *out_primary_mr = res.metallic_roughness_texture;
         }
 
         // Prepare baked rest-pose rigid copy for extra clones or non-skinned slots

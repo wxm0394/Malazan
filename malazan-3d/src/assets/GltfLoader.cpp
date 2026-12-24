@@ -178,7 +178,8 @@ bool decode_gltf_image(
     const std::vector<std::vector<uint8_t>>& buffers,
     const std::filesystem::path& base_dir,
     int texture_idx,
-    TextureImageData& out_tex
+    TextureImageData& out_tex,
+    bool srgb = true
 ) {
     if (!root.contains("textures") || !root.contains("images")) return false;
     if (texture_idx < 0 || static_cast<size_t>(texture_idx) >= root["textures"].size()) return false;
@@ -227,7 +228,7 @@ bool decode_gltf_image(
 
     out_tex.width = static_cast<uint32_t>(w);
     out_tex.height = static_cast<uint32_t>(h);
-    out_tex.srgb = true;
+    out_tex.srgb = srgb;
     out_tex.rgba.assign(pixels, pixels + static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
     stbi_image_free(pixels);
     return true;
@@ -317,12 +318,28 @@ void process_mesh(
                     if (pbr.contains("baseColorTexture") && pbr["baseColorTexture"].contains("index")) {
                         const int tex_idx = pbr["baseColorTexture"]["index"].get<int>();
                         if (!out.has_base_color_texture) {
-                            if (decode_gltf_image(root, buffers, base_dir, tex_idx, out.base_color_texture)) {
+                            if (decode_gltf_image(root, buffers, base_dir, tex_idx, out.base_color_texture, true)) {
                                 out.has_base_color_texture = true;
                             }
                         }
                         if (out.has_base_color_texture) {
                             prim_textured = true;
+                        }
+                    }
+                    if (pbr.contains("metallicRoughnessTexture") && pbr["metallicRoughnessTexture"].contains("index")) {
+                        const int mr_idx = pbr["metallicRoughnessTexture"]["index"].get<int>();
+                        if (!out.has_metallic_roughness_texture) {
+                            if (decode_gltf_image(root, buffers, base_dir, mr_idx, out.metallic_roughness_texture, false)) {
+                                out.has_metallic_roughness_texture = true;
+                            }
+                        }
+                    }
+                }
+                if (mat.contains("normalTexture") && mat["normalTexture"].contains("index")) {
+                    const int nrm_idx = mat["normalTexture"]["index"].get<int>();
+                    if (!out.has_normal_texture) {
+                        if (decode_gltf_image(root, buffers, base_dir, nrm_idx, out.normal_texture, false)) {
+                            out.has_normal_texture = true;
                         }
                     }
                 }

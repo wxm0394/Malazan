@@ -296,16 +296,16 @@ public:
     static constexpr float kRooftopY = 2.35f;
 
     static constexpr uint32_t kSkelBonePoolStart = 0;
-    static constexpr uint32_t kSkelBonePoolSize = 64;
+    static constexpr uint32_t kSkelBonePoolSize = 192;
 
-    static constexpr uint32_t kJointBase = 64;
+    static constexpr uint32_t kJointBase = 192;
     static constexpr uint32_t kMaxActorSlots = 24;
-    static constexpr uint32_t kHpBarJointBase = kJointBase + kMaxActorSlots;   // 88..111
-    static constexpr uint32_t kWeaponViewmodelJoint = 112;
-    static constexpr uint32_t kOffhandFocusJoint = 113;
-    static constexpr uint32_t kProjectileJointBase = 114;
-    static constexpr uint32_t kMaxProjectiles = 8;                              // 114..121
-    static constexpr uint32_t kImpactRingJoint = 122;
+    static constexpr uint32_t kHpBarJointBase = kJointBase + kMaxActorSlots;   // 216..239
+    static constexpr uint32_t kWeaponViewmodelJoint = 240;
+    static constexpr uint32_t kOffhandFocusJoint = 241;
+    static constexpr uint32_t kProjectileJointBase = 242;
+    static constexpr uint32_t kMaxProjectiles = 8;                              // 242..249
+    static constexpr uint32_t kImpactRingJoint = 250;
 
     FirstPersonCombat() = default;
 
@@ -322,7 +322,9 @@ public:
         CourtyardScene& scene,
         const RpgModelAssets& assets = {},
         TextureImageData* out_primary_tex = nullptr,
-        bool allow_skeletal_pool = true
+        bool allow_skeletal_pool = true,
+        TextureImageData* out_primary_normal = nullptr,
+        TextureImageData* out_primary_mr = nullptr
     );
 
     // Advances real-time physics, player combat, projectiles, gas-lamp chain explosions,

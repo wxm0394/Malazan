@@ -32,7 +32,9 @@ layout(set = 0, binding = 4) uniform sampler2D uCobbleAlbedo; // sRGB albedo + m
 layout(set = 0, binding = 5) uniform sampler2D uCobbleNormal; // tangent normal XY + roughness + puddle
 layout(set = 0, binding = 6) uniform sampler2D uStoneAlbedo;  // sRGB limestone + crevice AO
 layout(set = 0, binding = 7) uniform sampler2D uStoneNormal;  // tangent normal XY + roughness + wear
-layout(set = 0, binding = 9) uniform sampler2D uGltfAlbedo;   // glTF 2.0 baseColor sRGB texture
+layout(set = 0, binding = 9)  uniform sampler2D uGltfAlbedo;     // glTF 2.0 baseColor sRGB texture
+layout(set = 0, binding = 10) uniform sampler2D uGltfNormal;     // glTF 2.0 tangent-space normal (linear)
+layout(set = 0, binding = 11) uniform sampler2D uGltfMetalRough; // glTF 2.0 metallicRoughness (linear: G=rough, B=metal)
 
 layout(location = 0) out vec4 outFragColor;
 
@@ -164,14 +166,34 @@ void main() {
         vec3 B = cross(N, T);
         N = normalize(N + T * nXY.x + B * nXY.y);
     }
-    // 3. Textured glTF 2.0 PBR assets (tag == 4): hardware mipmapped baseColor + subtle dark-fantasy grime
+    // 3. Textured glTF 2.0 PBR assets (tag == 4): BaseColor + Normal (derivative TBN) + ORM (G=rough, B=metal)
     else if (abs(tag - 4.0) < 0.25) {
         vec4 texCol = texture(uGltfAlbedo, inUV);
         albedo *= texCol.rgb;
+
+        vec4 mrSample = texture(uGltfMetalRough, inUV);
+        roughness = clamp(roughness * mrSample.g, 0.05, 0.98);
+        metallic  = clamp(metallic  * mrSample.b, 0.0,  1.0);
+
+        vec3 mapN = texture(uGltfNormal, inUV).xyz * 2.0 - 1.0;
+        vec3 dp1 = dFdx(inWorldPos);
+        vec3 dp2 = dFdy(inWorldPos);
+        vec2 duv1 = dFdx(inUV);
+        vec2 duv2 = dFdy(inUV);
+        vec3 dp2perp = cross(dp2, N);
+        vec3 dp1perp = cross(N, dp1);
+        vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+        vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+        float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+        if (invmax < 1e3) {
+            mat3 TBN = mat3(T * invmax, B * invmax, N);
+            N = normalize(TBN * mapN);
+        }
+
         float micro = texture(uNoiseAtlas, inWorldPos.xz * 0.72 + inWorldPos.y * 0.55).b;
         float grime = texture(uNoiseAtlas, inWorldPos.xz * 0.22 + inWorldPos.y * 0.30).r;
-        roughness = clamp(roughness + (micro - 0.5) * 0.10 + (1.0 - grime) * 0.06, 0.08, 0.98);
-        ao *= mix(0.76, 1.0, micro * 0.5 + grime * 0.5);
+        roughness = clamp(roughness + (micro - 0.5) * 0.06 + (1.0 - grime) * 0.04, 0.05, 0.98);
+        ao *= mix(0.80, 1.0, micro * 0.5 + grime * 0.5);
     }
     // 4. Untextured glTF 2.0 / Hero PBR armor & weapons (tag == 0): weathered metal/leather micro-wear
     else if (tag < 0.25) {

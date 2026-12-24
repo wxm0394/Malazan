@@ -78,6 +78,10 @@ struct GltfLoadResult {
     uint32_t primitive_count = 0;
     bool has_base_color_texture = false;
     TextureImageData base_color_texture;
+    bool has_normal_texture = false;
+    TextureImageData normal_texture;
+    bool has_metallic_roughness_texture = false;
+    TextureImageData metallic_roughness_texture;
     GltfSkeleton skeleton;
 };
 

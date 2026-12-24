@@ -29,7 +29,7 @@ void expect(bool cond, const char* msg) {
 
 void test_gpu_struct_alignment() {
     expect(sizeof(malazan3d::DynamicLightGPU) == 32, "DynamicLightGPU size == 32");
-    expect(sizeof(malazan3d::SkinningUBO) == malazan3d::kMaxSkinJoints * 64, "SkinningUBO size == 8192 (128 mat4)");
+    expect(sizeof(malazan3d::SkinningUBO) == malazan3d::kMaxSkinJoints * 64 && sizeof(malazan3d::SkinningUBO) == 16384, "SkinningUBO size == 16384 (256 mat4)");
     expect(sizeof(malazan3d::ParticleGPU) == 64, "ParticleGPU size == 64");
     expect(sizeof(malazan3d::ParticleComputePush) <= 128, "ParticleComputePush fits in 128B Vulkan minimum push constants");
     expect(sizeof(malazan3d::PostProcessPush) == 96, "PostProcessPush size == 96");
@@ -725,6 +725,89 @@ void test_phase6b_spellblade_boss_audio() {
     }
 }
 
+
+void test_phase7a_pbr_textures_and_skinpool() {
+    // 1. Verify expanded 256-bone SkinningUBO & non-overlapping 192-bone live pool
+    static_assert(malazan3d::kMaxSkinJoints == 256, "Phase 7A expands skinning pool to 256 joints");
+    static_assert(malazan3d::FirstPersonCombat::kSkelBonePoolSize == 192, "Live skeletal pool holds 192 bones");
+    static_assert(malazan3d::FirstPersonCombat::kJointBase == malazan3d::FirstPersonCombat::kSkelBonePoolStart + malazan3d::FirstPersonCombat::kSkelBonePoolSize,
+                  "Rigid actor slots start immediately after live skeletal bone pool");
+    static_assert(malazan3d::FirstPersonCombat::kImpactRingJoint < malazan3d::kMaxSkinJoints,
+                  "All rigid combat slots fit inside 256-joint SkinningUBO");
+
+    // 2. Verify glTF 2.0 BaseColor (sRGB) + Normal (linear) + MetallicRoughness (linear) extraction
+    namespace fs = std::filesystem;
+    const fs::path tmp_gltf = fs::temp_directory_path() / "malazan3d_test_pbr_7a.gltf";
+    const std::string png_1x1_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    const std::string tri_pos_nrm_uv =
+        "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAgD8=";
+    // Minimal valid 3-vertex triangle GLTF with embedded baseColorTexture, normalTexture, metallicRoughnessTexture
+    {
+        std::ofstream f(tmp_gltf);
+        f << R"({
+  "asset": { "version": "2.0" },
+  "buffers": [
+    { "uri": "data:application/octet-stream;base64,)" << tri_pos_nrm_uv << R"(", "byteLength": 96 }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0,  "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+    { "buffer": 0, "byteOffset": 72, "byteLength": 24 }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+    { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" }
+  ],
+  "images": [
+    { "uri": "data:image/png;base64,)" << png_1x1_b64 << R"(" },
+    { "uri": "data:image/png;base64,)" << png_1x1_b64 << R"(" },
+    { "uri": "data:image/png;base64,)" << png_1x1_b64 << R"(" }
+  ],
+  "textures": [
+    { "source": 0 },
+    { "source": 1 },
+    { "source": 2 }
+  ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorTexture": { "index": 0 },
+        "metallicRoughnessTexture": { "index": 2 },
+        "metallicFactor": 0.85,
+        "roughnessFactor": 0.40
+      },
+      "normalTexture": { "index": 1 }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 },
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "nodes": [ { "mesh": 0 } ],
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "scene": 0
+})";
+    }
+    const auto res = malazan3d::GltfLoader::load_file(tmp_gltf);
+    std::error_code ec;
+    fs::remove(tmp_gltf, ec);
+
+    expect(res.ok, "Phase 7A: PBR glTF loaded cleanly");
+    expect(res.has_base_color_texture && res.base_color_texture.srgb,
+           "Phase 7A: BaseColor texture decoded as sRGB");
+    expect(res.has_normal_texture && !res.normal_texture.srgb,
+           "Phase 7A: Normal texture decoded as linear UNORM");
+    expect(res.has_metallic_roughness_texture && !res.metallic_roughness_texture.srgb,
+           "Phase 7A: MetallicRoughness (ORM) texture decoded as linear UNORM");
+}
+
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
@@ -734,6 +817,7 @@ int main() {
     test_full_battle_loop_demo();
     test_phase6a_combat_depth();
     test_phase6b_spellblade_boss_audio();
+    test_phase7a_pbr_textures_and_skinpool();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

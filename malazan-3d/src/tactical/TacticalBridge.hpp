@@ -42,9 +42,9 @@ public:
     static constexpr float kStreetY = 0.06f;
     static constexpr float kRooftopY = 2.35f;
 
-    static constexpr uint32_t kJointBase = 64;
+    static constexpr uint32_t kJointBase = 192;
     static constexpr uint32_t kMaxActorSlots = 24;
-    static constexpr uint32_t kHpBarJointBase = kJointBase + kMaxActorSlots;      // 88..111
+    static constexpr uint32_t kHpBarJointBase = kJointBase + kMaxActorSlots;      // 216..239
     static constexpr uint32_t kSelectionRingJoint = kHpBarJointBase + kMaxActorSlots; // 112
     static constexpr uint32_t kTargetRingJoint = kSelectionRingJoint + 1;         // 113
     static constexpr uint32_t kHoverTileJoint = kSelectionRingJoint + 2;          // 114

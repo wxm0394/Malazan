@@ -24,7 +24,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
 } ubo;
 
 layout(set = 0, binding = 8) uniform SkinningUBO {
-    mat4 joint_matrices[128];
+    mat4 joint_matrices[256];
 } skin;
 
 void main() {
@@ -33,10 +33,10 @@ void main() {
     if (wSum > 0.0001) {
         vec4 w = inWeights / wSum;
         mat4 skinMat =
-            w.x * skin.joint_matrices[min(inJoints.x, 127u)] +
-            w.y * skin.joint_matrices[min(inJoints.y, 127u)] +
-            w.z * skin.joint_matrices[min(inJoints.z, 127u)] +
-            w.w * skin.joint_matrices[min(inJoints.w, 127u)];
+            w.x * skin.joint_matrices[min(inJoints.x, 255u)] +
+            w.y * skin.joint_matrices[min(inJoints.y, 255u)] +
+            w.z * skin.joint_matrices[min(inJoints.z, 255u)] +
+            w.w * skin.joint_matrices[min(inJoints.w, 255u)];
         worldPos = (skinMat * vec4(inPosition, 1.0)).xyz;
     }
     gl_Position = ubo.light_view_proj * vec4(worldPos, 1.0);

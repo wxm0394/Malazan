@@ -42,7 +42,9 @@ public:
     VulkanContext& operator=(const VulkanContext&) = delete;
 
     bool init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene,
-              const TextureImageData* gltf_albedo = nullptr);
+              const TextureImageData* gltf_albedo = nullptr,
+              const TextureImageData* gltf_normal = nullptr,
+              const TextureImageData* gltf_mr = nullptr);
     void shutdown();
 
     void request_resize() { framebuffer_resized_ = true; }
@@ -61,7 +63,7 @@ private:
     bool create_command_pool();
     bool create_swapchain();
     bool create_shadow_resources();
-    bool create_material_textures(const TextureImageData* gltf_albedo);
+    bool create_material_textures(const TextureImageData* gltf_albedo, const TextureImageData* gltf_normal, const TextureImageData* gltf_mr);
     bool create_offscreen_targets();
     bool create_render_passes();
     bool create_framebuffers();
@@ -124,6 +126,8 @@ private:
     GpuImage stone_albedo_tex_;
     GpuImage stone_normal_tex_;
     GpuImage gltf_albedo_tex_;
+    GpuImage gltf_normal_tex_;
+    GpuImage gltf_mr_tex_;
     VkSampler repeat_sampler_ = VK_NULL_HANDLE;
 
     // Offscreen HDR + Depth + Half-Res Bloom Ping-Pong
@@ -144,7 +148,7 @@ private:
 
     // Descriptors
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0:UBO, 1:SSBO, 2:Shadow, 3..7:PBR, 8:SkinUBO, 9:glTF Albedo
+    VkDescriptorSetLayout scene_set_layout_ = VK_NULL_HANDLE;      // 0:UBO, 1:SSBO, 2:Shadow, 3..7:PBR, 8:SkinUBO, 9:glTF Albedo, 10:glTF Normal, 11:glTF MetalRough
     VkDescriptorSetLayout compute_set_layout_ = VK_NULL_HANDLE;    // 0: ParticleSSBO
     VkDescriptorSetLayout single_tex_set_layout_ = VK_NULL_HANDLE; // 0: sampler2D
     VkDescriptorSetLayout tonemap_set_layout_ = VK_NULL_HANDLE;    // 0: HDR, 1: Bloom
