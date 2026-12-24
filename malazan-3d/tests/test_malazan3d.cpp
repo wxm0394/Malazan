@@ -295,7 +295,11 @@ void test_first_person_rpg_combat() {
     rpg.append_scene_geometry(scene);
 
     expect(scene.mesh.vertices.size() > base_verts + 1000, "FirstPersonCombat appends buildings, actors, viewmodel & projectiles");
-    expect(rpg.alive_hostile_count() >= 4, "FirstPersonCombat spawns >= 4 real-time hostile enemies");
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Briefing && rpg.alive_hostile_count() == 0,
+           "FirstPersonCombat starts cleanly in Briefing phase");
+    rpg.start_battle();
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Wave1_Skirmish && rpg.alive_hostile_count() == 2,
+           "start_battle launches Wave 1 with 2 Claw scouts");
 
     malazan3d::SkinningUBO skin{};
     malazan3d::PlayerInputState inp{};
@@ -342,6 +346,82 @@ void test_first_person_rpg_combat() {
            "reset_encounter restores player, kills, and clears projectiles");
 }
 
+
+void test_full_battle_loop_demo() {
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    rpg.append_scene_geometry(scene);
+
+    malazan3d::SkinningUBO skin{};
+    malazan3d::PlayerInputState inp{};
+
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Briefing, "Starts in Briefing");
+    rpg.start_battle();
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Wave1_Skirmish, "Enters Wave 1");
+
+    // Helper: simulate aiming at the nearest alive hostile and spamming melee/bombs until wave cleared
+    auto clear_current_wave = [&]() {
+        for (int step = 0; step < 900 && rpg.alive_hostile_count() > 0; ++step) {
+            const auto& actors = rpg.actors();
+            glm::vec3 tgt = rpg.player().feet_pos + glm::vec3(0.0f, 0.0f, -2.0f);
+            float best_d = 1e9f;
+            for (const auto& a : actors) {
+                if (!a.alive || !a.hostile) continue;
+                const float d = glm::length(a.position - rpg.player().feet_pos);
+                if (d < best_d) { best_d = d; tgt = a.position; }
+            }
+            const glm::vec3 delta = (tgt + glm::vec3(0.0f, 1.0f, 0.0f)) - rpg.eye_position();
+            const float yaw = std::atan2(delta.z, delta.x);
+            const float pitch = std::asin(std::clamp(delta.y / std::max(glm::length(delta), 0.01f), -0.95f, 0.95f));
+            rpg.rotate_look(yaw - rpg.player().yaw, pitch - rpg.player().pitch);
+
+            inp = malazan3d::PlayerInputState{};
+            if (best_d > 2.2f) {
+                inp.move_forward = 1.0f;
+                inp.quick_warren_pressed = (step % 25 == 0);
+            } else {
+                rpg.select_weapon_slot(malazan3d::WeaponSlot::Blade);
+                inp.primary_attack_pressed = true;
+            }
+            // Keep player alive via dodge cadence during automated DPS verification
+            inp.dodge_pressed = (step % 40 == 0);
+            rpg.update(0.02f, 0.02f * static_cast<float>(step), inp, skin);
+        }
+        return rpg.alive_hostile_count() == 0;
+    };
+
+    expect(clear_current_wave(), "Wave 1 cleared");
+    rpg.update(0.02f, 1.0f, malazan3d::PlayerInputState{}, skin);
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::WaveTransition, "Transitions after Wave 1");
+    for (int i = 0; i < 100; ++i) rpg.update(0.02f, 2.0f + 0.02f * i, malazan3d::PlayerInputState{}, skin);
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Wave2_Ambush, "Enters Wave 2");
+
+    expect(clear_current_wave(), "Wave 2 cleared");
+    rpg.update(0.02f, 5.0f, malazan3d::PlayerInputState{}, skin);
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::WaveTransition, "Transitions after Wave 2");
+    for (int i = 0; i < 100; ++i) rpg.update(0.02f, 6.0f + 0.02f * i, malazan3d::PlayerInputState{}, skin);
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Wave3_Boss, "Enters Wave 3 Boss");
+
+    expect(clear_current_wave(), "Wave 3 Boss cleared");
+    rpg.update(0.02f, 10.0f, malazan3d::PlayerInputState{}, skin);
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Victory, "Reaches Victory end state");
+    expect(rpg.battle_stats().kills >= 6, "Battle stats tracked all kills across 3 waves");
+    expect(!rpg.battle_summary_report().empty(), "End-of-battle summary report generated");
+
+    // Verify replay reset goes straight back to Wave 1 cleanly
+    rpg.reset_encounter(true);
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Wave1_Skirmish && rpg.player().alive && rpg.battle_stats().kills == 0,
+           "Replay reset restarts cleanly in Wave 1");
+
+    // Verify Defeat branch: stand idle until Wave 1 kills player
+    for (int i = 0; i < 900 && rpg.battle_phase() != malazan3d::BattlePhase::Defeat; ++i) {
+        rpg.update(0.05f, 0.05f * static_cast<float>(i), malazan3d::PlayerInputState{}, skin);
+    }
+    expect(rpg.battle_phase() == malazan3d::BattlePhase::Defeat && !rpg.player().alive,
+           "Standing idle against Wave 1 cleanly reaches Defeat state");
+}
+
 void test_spirv_binaries_valid() {
     namespace fs = std::filesystem;
     const fs::path shader_dir = fs::path(MALAZAN3D_SHADER_BIN_DIR);
@@ -379,6 +459,7 @@ int main() {
     test_camera_tactical_isometric_and_raycast();
     test_tactical_bridge_ecs_and_skinning();
     test_first_person_rpg_combat();
+    test_full_battle_loop_demo();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

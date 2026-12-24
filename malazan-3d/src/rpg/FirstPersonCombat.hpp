@@ -12,6 +12,26 @@
 
 namespace malazan3d {
 
+enum class BattlePhase : uint8_t {
+    Briefing       = 0, // 开战前就绪（等待 [Enter]/[左键] 正式开战）
+    Wave1_Skirmish = 1, // 第 1 波：庭院伏击（2 名爪牙刀客）
+    WaveTransition = 2, // 波次喘息过场（回血/回蓝/回耐 + 粒子爆发）
+    Wave2_Ambush   = 3, // 第 2 波：多面夹击（3 名爪牙刺客/爆破手）
+    Wave3_Boss     = 4, // 第 3 波：首领战（爪牙指挥官 + 护卫）
+    Victory        = 5, // 胜利结算
+    Defeat         = 6  // 阵亡结算
+};
+
+struct BattleStats {
+    float elapsed_seconds = 0.0f;
+    int kills = 0;
+    int parries = 0;
+    int dodges = 0;
+    int gas_chains = 0;
+    float damage_taken = 0.0f;
+    char grade = 'C';
+};
+
 enum class WeaponSlot : uint8_t {
     Blade       = 0, // 达鲁基斯坦弯刀：3段近战连击 + 格挡/弹反
     MeanasBolt  = 1, // 暗影沃伦法球：直线远程法术（耗魔）
@@ -58,6 +78,8 @@ struct RpgActor {
     std::string name;
     Malazan::Faction faction = Malazan::Faction::NeutralCivilians;
     bool hostile = false;
+    bool is_boss = false;
+    int wave_index = 1;
 
     uint32_t body_joint = 0;
     uint32_t hp_joint = 0;
@@ -192,8 +214,17 @@ public:
     void select_weapon_slot(WeaponSlot slot);
     void cycle_weapon_slot(int dir);
 
-    // Resets player and enemies for instant rematch on death or [R].
-    void reset_encounter();
+    // Starts combat from Briefing phase into Wave 1.
+    void start_battle();
+
+    // Resets player, waves, and gas lamps (optionally jumping straight into Wave 1).
+    void reset_encounter(bool auto_start = false);
+
+    [[nodiscard]] BattlePhase battle_phase() const { return battle_phase_; }
+    [[nodiscard]] int current_wave() const { return current_wave_; }
+    [[nodiscard]] const BattleStats& battle_stats() const { return stats_; }
+    [[nodiscard]] std::string phase_label() const;
+    [[nodiscard]] std::string battle_summary_report() const;
 
     // Pops GPU particle VFX bursts emitted by spells, bombs, and gas-lamp chain explosions.
     std::vector<RpgVfxEvent> consume_vfx_events();
@@ -223,6 +254,9 @@ private:
     void fire_projectile(WeaponSlot slot);
     void update_projectiles(float dt);
     void detonate_explosion(const glm::vec3& pos, float radius, float damage, WarrenSpellPreset preset, bool can_chain_gas);
+    void activate_wave(int wave_num);
+    void advance_battle_phase(float dt);
+    void finalize_battle(bool victory);
     void update_enemies(float dt);
     void update_skinning(float elapsed, SkinningUBO& skin_ubo) const;
     void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker);
@@ -247,7 +281,14 @@ private:
     float impact_ring_timer_ = 0.0f;
     float impact_ring_radius_ = 1.0f;
     float regen_delay_ = 0.0f;
-    std::string last_event_msg_ = "Ready";
+    BattlePhase battle_phase_ = BattlePhase::Briefing;
+    int current_wave_ = 0;
+    int next_wave_ = 1;
+    float transition_timer_ = 0.0f;
+    bool report_printed_ = false;
+    BattleStats stats_{};
+
+    std::string last_event_msg_ = "Press [Enter] or LMB to Start";
 };
 
 } // namespace malazan3d

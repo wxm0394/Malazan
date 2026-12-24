@@ -278,28 +278,56 @@ void FirstPersonCombat::initialize() {
         ++slot;
     }
 
-    // Add 3 extra Claw Assassins so the first-person skirmish feels lively right away
-    const glm::vec3 extra_spawns[3] = {
-        { 3.5f, kStreetY,  0.5f},
-        {-4.0f, kStreetY, -1.5f},
-        { 1.2f, kStreetY, -5.5f}
+    // Assign wave 1 to initial malazan-engine hostile (Claw Assassin)
+    for (auto& a : actors_) {
+        if (a.hostile) {
+            a.wave_index = 1;
+            a.max_hp = 75.0f;
+            a.hp = a.max_hp;
+            a.attack_damage = 13.0f;
+        }
+    }
+
+    // Structured 3-wave encounter roster: Wave 1 (2), Wave 2 (3), Wave 3 Boss (Commander + Guard)
+    struct WaveDef {
+        const char* name;
+        glm::vec3 pos;
+        float hp;
+        float speed;
+        float dmg;
+        int wave;
+        bool boss;
     };
-    const char* extra_names[3] = {"Claw Blade", "Claw Stalker", "Claw Sapper"};
-    for (int i = 0; i < 3 && slot < kMaxActorSlots; ++i) {
+    const WaveDef wave_defs[] = {
+        // Wave 1 (paired with malazan-engine Claw Assassin)
+        {"Claw Blade",      { 3.6f, kStreetY,  0.8f},  75.0f, 4.1f, 13.0f, 1, false},
+        // Wave 2: Courtyard ambush
+        {"Claw Stalker",    {-4.2f, kStreetY, -1.2f},  90.0f, 4.5f, 15.0f, 2, false},
+        {"Claw Sapper",     { 4.4f, kStreetY, -2.5f},  85.0f, 4.4f, 15.0f, 2, false},
+        {"Claw Duelist",    { 0.2f, kStreetY, -6.2f}, 100.0f, 4.7f, 17.0f, 2, false},
+        // Wave 3: Boss finale
+        {"Claw Commander",  { 0.0f, kStreetY, -5.0f}, 220.0f, 4.2f, 24.0f, 3, true},
+        {"Claw Vanguard",   {-3.4f, kStreetY, -3.2f},  95.0f, 4.5f, 16.0f, 3, false},
+    };
+    for (const auto& wd : wave_defs) {
+        if (slot >= kMaxActorSlots) break;
         RpgActor a{};
-        a.name = extra_names[i];
+        a.name = wd.name;
         a.faction = Malazan::Faction::ImperialClaw;
         a.hostile = true;
+        a.is_boss = wd.boss;
+        a.wave_index = wd.wave;
         a.body_joint = kJointBase + slot;
         a.hp_joint = kHpBarJointBase + slot;
-        a.position = extra_spawns[i];
-        a.home_pos = extra_spawns[i];
-        a.max_hp = 85.0f;
-        a.hp = 85.0f;
-        a.move_speed = 4.3f + 0.25f * static_cast<float>(i);
-        a.attack_damage = 14.0f;
-        a.aggro_range = 20.0f;
-        a.alive = true;
+        a.position = wd.pos;
+        a.home_pos = wd.pos;
+        a.max_hp = wd.hp;
+        a.hp = wd.hp;
+        a.move_speed = wd.speed;
+        a.attack_damage = wd.dmg;
+        a.aggro_range = 28.0f;
+        a.attack_range = wd.boss ? 2.55f : 2.05f;
+        a.alive = false; // Activated cleanly wave-by-wave
         actors_.push_back(a);
         ++slot;
     }
@@ -311,14 +339,143 @@ void FirstPersonCombat::initialize() {
     player_.pitch = -0.05f;
     if (boot_.kalam != Malazan::NULL_ENTITY && reg_.has<Malazan::ActorComponent>(boot_.kalam)) {
         const auto& kalam = reg_.get<Malazan::ActorComponent>(boot_.kalam);
-        player_.max_hp = std::max(120.0f, static_cast<float>(kalam.max_hp));
+        player_.max_hp = std::max(140.0f, static_cast<float>(kalam.max_hp));
         player_.hp = player_.max_hp;
     }
 
-    last_event_msg_ = "FP-ARPG Ready";
+    // Enter Briefing state: hostiles hidden until start_battle()
+    battle_phase_ = BattlePhase::Briefing;
+    current_wave_ = 0;
+    next_wave_ = 1;
+    transition_timer_ = 0.0f;
+    report_printed_ = false;
+    stats_ = BattleStats{};
+    for (auto& a : actors_) {
+        if (a.hostile) a.alive = false;
+    }
+    last_event_msg_ = "Press [Enter] or LMB to Start";
 }
 
-void FirstPersonCombat::reset_encounter() {
+void FirstPersonCombat::activate_wave(int wave_num) {
+    current_wave_ = wave_num;
+    for (auto& a : actors_) {
+        if (!a.hostile) continue;
+        if (a.wave_index == wave_num) {
+            a.position = a.home_pos;
+            a.velocity = {0.0f, 0.0f, 0.0f};
+            a.hp = a.max_hp;
+            a.alive = true;
+            a.ai_state = EnemyAIState::Chase;
+            a.state_timer = 0.0f;
+            a.hit_flash_timer = 0.0f;
+            a.did_attack_hit = false;
+            pending_vfx_.push_back({
+                a.position + glm::vec3(0.0f, 1.0f, 0.0f),
+                wave_num == 3 ? WarrenSpellPreset::TelasFirestorm : WarrenSpellPreset::MeanasShadow,
+                a.is_boss ? 1.45f : 0.75f
+            });
+        }
+    }
+
+    if (wave_num == 1) {
+        battle_phase_ = BattlePhase::Wave1_Skirmish;
+        last_event_msg_ = "Wave 1/3: Claw Scouts Engaged!";
+    } else if (wave_num == 2) {
+        battle_phase_ = BattlePhase::Wave2_Ambush;
+        last_event_msg_ = "Wave 2/3: Courtyard Ambush!";
+    } else {
+        battle_phase_ = BattlePhase::Wave3_Boss;
+        last_event_msg_ = "Wave 3/3: BOSS - Claw Commander!";
+    }
+    std::cout << "[RPG] === " << last_event_msg_ << " ===\n";
+}
+
+void FirstPersonCombat::start_battle() {
+    if (battle_phase_ == BattlePhase::Briefing) {
+        stats_ = BattleStats{};
+        report_printed_ = false;
+        activate_wave(1);
+    } else if (battle_phase_ == BattlePhase::Victory || battle_phase_ == BattlePhase::Defeat) {
+        reset_encounter(true);
+    }
+}
+
+void FirstPersonCombat::finalize_battle(bool victory) {
+    battle_phase_ = victory ? BattlePhase::Victory : BattlePhase::Defeat;
+    if (victory) {
+        int score = 100;
+        if (stats_.damage_taken > 40.0f) score -= 15;
+        if (stats_.damage_taken > 95.0f) score -= 20;
+        if (stats_.elapsed_seconds > 45.0f) score -= 10;
+        if (stats_.elapsed_seconds > 90.0f) score -= 15;
+        score += stats_.parries * 8 + stats_.gas_chains * 10;
+        if (score >= 95) stats_.grade = 'S';
+        else if (score >= 80) stats_.grade = 'A';
+        else if (score >= 60) stats_.grade = 'B';
+        else stats_.grade = 'C';
+        last_event_msg_ = std::string("VICTORY! Grade ") + stats_.grade + " | [R] Replay";
+        pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.5f, -3.5f), WarrenSpellPreset::BlueFireGas, 1.6f});
+    } else {
+        stats_.grade = 'F';
+        last_event_msg_ = "DEFEATED | Press [R] or [Enter] to Retry";
+    }
+    if (!report_printed_) {
+        report_printed_ = true;
+        std::cout << "\n" << battle_summary_report() << "\n";
+    }
+}
+
+void FirstPersonCombat::advance_battle_phase(float dt) {
+    if (battle_phase_ == BattlePhase::Briefing ||
+        battle_phase_ == BattlePhase::Victory ||
+        battle_phase_ == BattlePhase::Defeat) {
+        return;
+    }
+
+    stats_.elapsed_seconds += dt;
+
+    if (!player_.alive) {
+        finalize_battle(false);
+        return;
+    }
+
+    if (battle_phase_ == BattlePhase::WaveTransition) {
+        transition_timer_ -= dt;
+        if (transition_timer_ <= 0.0f) {
+            activate_wave(next_wave_);
+        }
+        return;
+    }
+
+    // Active combat wave: check if all enemies cleared
+    if (alive_hostile_count() == 0) {
+        if (battle_phase_ == BattlePhase::Wave1_Skirmish) {
+            next_wave_ = 2;
+            transition_timer_ = 1.6f;
+            battle_phase_ = BattlePhase::WaveTransition;
+            player_.hp = std::min(player_.max_hp, player_.hp + 35.0f);
+            player_.stamina = player_.max_stamina;
+            player_.mana = player_.max_mana;
+            pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.2f, -2.0f), WarrenSpellPreset::BlueFireGas, 0.9f});
+            last_event_msg_ = "Wave 1 Cleared! +35 HP — Wave 2 incoming...";
+            std::cout << "[RPG] " << last_event_msg_ << "\n";
+        } else if (battle_phase_ == BattlePhase::Wave2_Ambush) {
+            next_wave_ = 3;
+            transition_timer_ = 1.6f;
+            battle_phase_ = BattlePhase::WaveTransition;
+            player_.hp = std::min(player_.max_hp, player_.hp + 35.0f);
+            player_.stamina = player_.max_stamina;
+            player_.mana = player_.max_mana;
+            pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.2f, -2.0f), WarrenSpellPreset::MeanasShadow, 1.1f});
+            last_event_msg_ = "Wave 2 Cleared! +35 HP — BOSS incoming...";
+            std::cout << "[RPG] " << last_event_msg_ << "\n";
+        } else if (battle_phase_ == BattlePhase::Wave3_Boss) {
+            finalize_battle(true);
+        }
+    }
+}
+
+void FirstPersonCombat::reset_encounter(bool auto_start) {
     player_.feet_pos = {0.0f, kStreetY, 10.2f};
     player_.velocity = {0.0f, 0.0f, 0.0f};
     player_.yaw = -1.5707963f;
@@ -339,7 +496,7 @@ void FirstPersonCombat::reset_encounter() {
         a.position = a.home_pos;
         a.velocity = {0.0f, 0.0f, 0.0f};
         a.hp = a.max_hp;
-        a.alive = true;
+        a.alive = !a.hostile;
         a.ai_state = EnemyAIState::Idle;
         a.state_timer = 0.0f;
         a.hit_flash_timer = 0.0f;
@@ -351,8 +508,19 @@ void FirstPersonCombat::reset_encounter() {
     for (auto& p : projectiles_) {
         p.active = false;
     }
-    last_event_msg_ = "Encounter reset";
-    std::cout << "[RPG] Encounter reset — all enemies & blue-fire gas lamps restored.\n";
+    stats_ = BattleStats{};
+    report_printed_ = false;
+    current_wave_ = 0;
+    next_wave_ = 1;
+    transition_timer_ = 0.0f;
+
+    if (auto_start) {
+        activate_wave(1);
+    } else {
+        battle_phase_ = BattlePhase::Briefing;
+        last_event_msg_ = "Press [Enter] or LMB to Start";
+        std::cout << "[RPG] Encounter reset — ready in Briefing phase.\n";
+    }
 }
 
 void FirstPersonCombat::append_scene_geometry(CourtyardScene& scene) {
@@ -511,6 +679,7 @@ void FirstPersonCombat::resolve_player_movement(float dt, const PlayerInputState
         player_.dodge_dir = glm::normalize(dir);
         player_.dodge_timer = 0.24f;
         player_.dodge_cooldown = 0.55f;
+        stats_.dodges++;
         player_.stamina -= 24.0f;
         regen_delay_ = 0.65f;
     }
@@ -601,6 +770,7 @@ void FirstPersonCombat::damage_actor(RpgActor& actor, float damage, const glm::v
         actor.alive = false;
         actor.ai_state = EnemyAIState::Dead;
         player_.kills++;
+        stats_.kills++;
         std::snprintf(buf, sizeof(buf), "[KO] %s defeated! (Kills: %d)", actor.name.c_str(), player_.kills);
     } else {
         std::snprintf(buf, sizeof(buf), "[HIT] %s -%.0f HP (%.0f/%.0f)", actor.name.c_str(), damage, actor.hp, actor.max_hp);
@@ -631,12 +801,14 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
                 attacker->did_attack_hit = false;
                 pending_vfx_.push_back({attacker->position + glm::vec3(0.0f, 1.1f, 0.0f), WarrenSpellPreset::BlueFireGas, 0.6f});
             }
+            stats_.parries++;
             last_event_msg_ = "[PARRY] Counter opening!";
             std::cout << "[RPG] [PARRY] Perfect parry! Attacker staggered.\n";
             return;
         }
         const float reduced = raw_damage * 0.25f;
         player_.hp = std::max(0.0f, player_.hp - reduced);
+        stats_.damage_taken += reduced;
         player_.stamina = std::max(0.0f, player_.stamina - 14.0f);
         player_.camera_shake = 0.28f;
         regen_delay_ = 0.6f;
@@ -645,6 +817,7 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
     }
 
     player_.hp = std::max(0.0f, player_.hp - raw_damage);
+    stats_.damage_taken += raw_damage;
     player_.damage_flash = 0.45f;
     player_.camera_shake = 0.55f;
     if (player_.hp <= 0.0f) {
@@ -779,6 +952,7 @@ void FirstPersonCombat::detonate_explosion(
             if (!g.intact) continue;
             if (glm::length(g.position - pos) <= radius + 0.6f) {
                 g.intact = false;
+                stats_.gas_chains++;
                 std::cout << "[RPG] [GAS-CHAIN] Blue-Fire gas lamp ruptured!\n";
                 detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true);
             }
@@ -1002,6 +1176,9 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
         } else if (a.ai_state == EnemyAIState::Staggered) {
             m = glm::rotate(m, 0.25f, glm::vec3(1.0f, 0.0f, 0.0f));  // Recoil backwards
         }
+        if (a.is_boss) {
+            m = glm::scale(m, glm::vec3(1.38f, 1.38f, 1.38f));
+        }
         if (a.hit_flash_timer > 0.0f) {
             m = glm::scale(m, glm::vec3(1.06f, 0.96f, 1.06f));
         }
@@ -1100,8 +1277,13 @@ void FirstPersonCombat::update(float dt, float elapsed, const PlayerInputState& 
         resolve_player_combat(clamped_dt, input);
     }
 
-    update_projectiles(clamped_dt);
-    update_enemies(clamped_dt);
+    if (battle_phase_ == BattlePhase::Wave1_Skirmish ||
+        battle_phase_ == BattlePhase::Wave2_Ambush ||
+        battle_phase_ == BattlePhase::Wave3_Boss) {
+        update_projectiles(clamped_dt);
+        update_enemies(clamped_dt);
+    }
+    advance_battle_phase(clamped_dt);
     update_skinning(elapsed, skin_ubo);
 }
 
@@ -1159,19 +1341,60 @@ WarrenSpellPreset FirstPersonCombat::active_spell_preset() const {
     }
 }
 
+std::string FirstPersonCombat::phase_label() const {
+    switch (battle_phase_) {
+        case BattlePhase::Briefing:       return "BRIEFING";
+        case BattlePhase::Wave1_Skirmish: return "WAVE 1/3";
+        case BattlePhase::WaveTransition: return "INTERMISSION";
+        case BattlePhase::Wave2_Ambush:   return "WAVE 2/3";
+        case BattlePhase::Wave3_Boss:     return "BOSS 3/3";
+        case BattlePhase::Victory:        return std::string("VICTORY [") + stats_.grade + "]";
+        case BattlePhase::Defeat:         return "DEFEAT";
+        default:                          return "UNKNOWN";
+    }
+}
+
+std::string FirstPersonCombat::battle_summary_report() const {
+    char buf[512];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "========== BATTLE REPORT (%s) ==========\n"
+        "  Time        : %.1f s\n"
+        "  Kills       : %d\n"
+        "  Parries     : %d\n"
+        "  Dodges      : %d\n"
+        "  Gas Chains  : %d\n"
+        "  Damage Taken: %.0f\n"
+        "  Grade       : %c\n"
+        "==================================================",
+        battle_phase_ == BattlePhase::Victory ? "VICTORY" : "DEFEAT",
+        stats_.elapsed_seconds,
+        stats_.kills,
+        stats_.parries,
+        stats_.dodges,
+        stats_.gas_chains,
+        stats_.damage_taken,
+        stats_.grade
+    );
+    return std::string(buf);
+}
+
 std::string FirstPersonCombat::hud_status_line() const {
     char buf[256];
     std::snprintf(
         buf,
         sizeof(buf),
-        "HP %.0f/%.0f | STA %.0f | MP %.0f | [%s] | Enemies %zu | Kills %d | %s",
+        "[%s] HP %.0f/%.0f | STA %.0f | MP %.0f | %s | Enemies %zu | K:%d P:%d | %s",
+        phase_label().c_str(),
         player_.hp,
         player_.max_hp,
         player_.stamina,
         player_.mana,
         weapon_name().c_str(),
         alive_hostile_count(),
-        player_.kills,
+        stats_.kills,
+        stats_.parries,
         last_event_msg_.c_str()
     );
     return std::string(buf);

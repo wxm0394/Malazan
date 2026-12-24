@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
     std::cout << "[Malazan3D] Phase 5 FP-ARPG Ready on GPU: " << vk.gpu_name()
               << " | Hostiles: " << rpg.alive_hostile_count()
               << " | GasLamps: " << rpg.gas_lamps().size() << "\n"
-              << "[Controls] WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避(無敵幀) | 左鍵 揮砍連擊/施法 | 右鍵長按 格擋/彈反\n"
+              << "[Controls] Enter/左鍵 開始戰鬥 | WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避(無敵幀) | 左鍵 揮砍連擊/施法 | 右鍵長按 格擋/彈反\n"
               << "           1-4 切武器(彎刀/暗影球/莫蘭斯彈/藍火槍) | F 快捷暗影球 | G 快捷莫蘭斯炸彈 | R 重置戰鬥 | V 除錯自由視角 | Esc 釋放/退出\n";
 
     malazan3d::Camera camera;
@@ -210,7 +210,11 @@ int main(int argc, char** argv) {
                         mouse_captured = true;
                         SDL_SetWindowRelativeMouseMode(window, true);
                     } else if (!free_fly_mode) {
-                        input.primary_attack_pressed = true;
+                        if (rpg.battle_phase() == malazan3d::BattlePhase::Briefing) {
+                            rpg.start_battle();
+                        } else {
+                            input.primary_attack_pressed = true;
+                        }
                     }
                 } else if (ev.button.button == SDL_BUTTON_RIGHT) {
                     rmb_held = true;
@@ -272,8 +276,10 @@ int main(int argc, char** argv) {
                     if (!free_fly_mode) input.quick_warren_pressed = true;
                 } else if (ev.key.key == SDLK_G) {
                     if (!free_fly_mode) input.quick_bomb_pressed = true;
+                } else if (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) {
+                    if (!free_fly_mode) rpg.start_battle();
                 } else if (ev.key.key == SDLK_R) {
-                    rpg.reset_encounter();
+                    rpg.reset_encounter(true);
                 }
             }
         }
