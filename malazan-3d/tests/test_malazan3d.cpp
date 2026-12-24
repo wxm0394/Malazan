@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 #include "scene/Camera.hpp"
 #include "scene/ProceduralMesh.hpp"
+#include "audio/CombatAudio.hpp"
 #include "rpg/FirstPersonCombat.hpp"
 #include "tactical/TacticalBridge.hpp"
 
@@ -643,6 +644,87 @@ void test_phase6a_combat_depth() {
     expect(token_count <= 2, "Phase 6A: Attack Token scheduler caps simultaneous player attackers <= 2");
 }
 
+
+void test_phase6b_spellblade_boss_audio() {
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    rpg.append_scene_geometry(scene, {}, nullptr, false);
+
+    malazan3d::SkinningUBO skin{};
+    rpg.start_battle();
+
+    // 1. Blue-Fire Blade Infusion (C key) spends mana, sets infusion timer, builds Warren Stress, emits SFX
+    {
+        (void)rpg.consume_sfx_events();
+        const float mp0 = rpg.player().mana;
+        malazan3d::PlayerInputState inf{};
+        inf.blade_infuse_pressed = true;
+        rpg.update(0.02f, 0.02f, inf, skin);
+        expect(rpg.is_blade_infused() && rpg.player().mana < mp0 && rpg.player().warren_stress > 20.0f,
+               "Phase 6B: C key activates Blue-Fire Blade Infusion and builds Warren Stress");
+        const auto sfx = rpg.consume_sfx_events();
+        bool saw_infuse = false;
+        for (const auto& ev : sfx) {
+            if (ev.id == malazan3d::CombatSfxId::BlueFireInfuse) saw_infuse = true;
+        }
+        expect(saw_infuse, "Phase 6B: Blade Infusion emits BlueFireInfuse SFX event");
+    }
+
+    // 2. Shadow Blink (X key) teleports behind locked hostile and grants i-frames
+    {
+        malazan3d::PlayerInputState lock_inp{};
+        lock_inp.lock_toggle_pressed = true;
+        rpg.update(0.02f, 0.04f, lock_inp, skin);
+        const glm::vec3 pos_before = rpg.player().feet_pos;
+        malazan3d::PlayerInputState blink{};
+        blink.shadow_blink_pressed = true;
+        rpg.update(0.02f, 0.06f, blink, skin);
+        expect(glm::length(rpg.player().feet_pos - pos_before) > 1.0f && rpg.player().dodge_timer > 0.0f,
+               "Phase 6B: X key Shadow Blink teleports player and grants dodge i-frames");
+        const auto sfx = rpg.consume_sfx_events();
+        bool saw_blink = false;
+        for (const auto& ev : sfx) {
+            if (ev.id == malazan3d::CombatSfxId::ShadowBlink) saw_blink = true;
+        }
+        expect(saw_blink, "Phase 6B: Shadow Blink emits ShadowBlink SFX event");
+    }
+
+    // 3. Warren Stress Backlash triggers overheat + recoil when pushed to 100%
+    {
+        const float hp_before = rpg.player().hp;
+        for (int i = 0; i < 6 && !rpg.player().warren_overheated; ++i) {
+            malazan3d::PlayerInputState cast{};
+            cast.quick_warren_pressed = true;
+            rpg.update(0.02f, 0.1f + 0.4f * static_cast<float>(i), cast, skin);
+            for (int w = 0; w < 18; ++w) {
+                rpg.update(0.02f, 0.12f + 0.4f * static_cast<float>(i), malazan3d::PlayerInputState{}, skin);
+            }
+        }
+        expect(rpg.player().warren_overheated && rpg.player().hp < hp_before,
+               "Phase 6B: Pushing Warren Stress to 100% triggers Warren Backlash overheat and recoil");
+    }
+
+    // 4. Procedural CombatSynth DSP produces finite, bounded, non-zero stereo PCM for all 17 SFX types
+    {
+        malazan3d::CombatSynth synth;
+        std::vector<float> pcm(512 * 2, 0.0f);
+        for (uint8_t id = 0; id <= static_cast<uint8_t>(malazan3d::CombatSfxId::WaveClear); ++id) {
+            synth.clear();
+            synth.trigger(static_cast<malazan3d::CombatSfxId>(id), 1.0f, (id % 2 == 0) ? -0.35f : 0.35f);
+            expect(synth.active_voice_count() == 1, "Phase 6B: CombatSynth allocates active voice");
+            synth.mix_stereo(pcm.data(), 512);
+            double energy = 0.0;
+            bool all_valid = true;
+            for (float s : pcm) {
+                if (!std::isfinite(s) || std::abs(s) > 1.01f) all_valid = false;
+                energy += static_cast<double>(s) * static_cast<double>(s);
+            }
+            expect(all_valid && energy > 1e-4, "Phase 6B: CombatSynth generates finite bounded non-zero stereo PCM");
+        }
+    }
+}
+
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
@@ -651,6 +733,7 @@ int main() {
     test_first_person_rpg_combat();
     test_full_battle_loop_demo();
     test_phase6a_combat_depth();
+    test_phase6b_spellblade_boss_audio();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

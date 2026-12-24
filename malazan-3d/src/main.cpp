@@ -1,4 +1,5 @@
 #include "assets/GltfLoader.hpp"
+#include "audio/SdlCombatAudio.hpp"
 #include "core/Types.hpp"
 #include "rhi/VulkanContext.hpp"
 #include "rpg/FirstPersonCombat.hpp"
@@ -164,6 +165,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    malazan3d::SdlCombatAudio combat_audio;
+    combat_audio.init();
+
     const bool has_gltf_skin = loaded_asset.ok && loaded_asset.skeleton.has_skin();
     bool free_fly_mode = start_free_fly;
     bool mouse_captured = !free_fly_mode;
@@ -174,9 +178,10 @@ int main(int argc, char** argv) {
     std::cout << "[Malazan3D] Phase 5 FP-ARPG Ready on GPU: " << vk.gpu_name()
               << " | Hostiles: " << rpg.alive_hostile_count()
               << " | GasLamps: " << rpg.gas_lamps().size()
-              << " | SkinnedActors: " << rpg.skinned_actor_count() << "\n"
-              << "[Controls] Enter/左鍵 開始戰鬥 | WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避(無敵幀) | 左鍵 揮砍連擊/施法 | 右鍵長按 格擋/彈反\n"
-              << "           1-4 切武器(彎刀/暗影球/莫蘭斯彈/藍火槍) | F 快捷暗影球 | G 快捷莫蘭斯炸彈 | R 重置戰鬥 | V 除錯自由視角 | Esc 釋放/退出\n";
+              << " | SkinnedActors: " << rpg.skinned_actor_count()
+              << " | Audio: " << (combat_audio.is_ready() ? "SDL3 Stereo Synth" : "Silent") << "\n"
+              << "[Controls] Enter/左鍵 開始 | WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避 | E 踢擊破防 | 左鍵 輕擊/長按蓄力重斬/處決 | 右鍵 格擋/彈反\n"
+              << "           C 藍火魔劍附魔 | X 暗影閃現(背刺) | Tab/中鍵 軟鎖定 | 1-4 切武器 | F 暗影球 | G 莫蘭斯彈 | R 重置 | V 自由視角 | Esc 退出\n";
 
     malazan3d::Camera camera;
     camera.set_mode(malazan3d::CameraMode::FreeFly);
@@ -294,6 +299,10 @@ int main(int argc, char** argv) {
                     if (!free_fly_mode) input.kick_pressed = true;
                 } else if (ev.key.key == SDLK_TAB) {
                     if (!free_fly_mode) input.lock_toggle_pressed = true;
+                } else if (ev.key.key == SDLK_X) {
+                    if (!free_fly_mode) input.shadow_blink_pressed = true;
+                } else if (ev.key.key == SDLK_C) {
+                    if (!free_fly_mode) input.blade_infuse_pressed = true;
                 } else if (ev.key.key == SDLK_F) {
                     if (!free_fly_mode) input.quick_warren_pressed = true;
                 } else if (ev.key.key == SDLK_G) {
@@ -331,6 +340,9 @@ int main(int argc, char** argv) {
             rpg.apply_to_camera(camera);
         }
 
+        for (const auto& sfx : rpg.consume_sfx_events()) {
+            combat_audio.play(sfx);
+        }
         for (const auto& vfx : rpg.consume_vfx_events()) {
             active_preset = vfx.preset;
             burst_pos = vfx.world_pos;
@@ -419,8 +431,16 @@ int main(int argc, char** argv) {
             if (tgt.ai_state == malazan3d::EnemyAIState::Exposed) flags |= 2;
             if (tgt.blocking) flags |= 4;
             if (tgt.ai_state == malazan3d::EnemyAIState::Windup && tgt.attack_unblockable) flags |= 8;
+            if (tgt.is_boss && tgt.boss_phase >= 2) flags |= 16;
             post_pc.target_flags = flags;
         }
+        post_pc.warren_stress = std::clamp(rpg.player().warren_stress / 100.0f, 0.0f, 1.0f);
+        post_pc.infusion_ratio = std::clamp(rpg.player().blade_infusion_timer / 8.0f, 0.0f, 1.0f);
+        int32_t sflags = 0;
+        if (rpg.player().warren_overheated) sflags |= 1;
+        if (rpg.is_warren_overcharged()) sflags |= 2;
+        if (rpg.player().shadow_blink_cooldown <= 0.0f && !rpg.player().warren_overheated) sflags |= 4;
+        post_pc.spell_flags = sflags;
         const int alert_lvl = rpg.enemy_windup_alert_level();
         if (free_fly_mode) {
             post_pc.crosshair_mode = 0;
@@ -454,6 +474,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    combat_audio.shutdown();
     vk.shutdown();
     SDL_DestroyWindow(window);
     SDL_Quit();

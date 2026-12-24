@@ -98,12 +98,12 @@ struct alignas(16) PostProcessPush {
     // Phase 6A: Target Lock-On HP/Posture HUD + Directional Hit Indicator (96B <= 128B Vulkan floor)
     float target_hp_ratio = 0.0f;
     float target_posture_ratio = 0.0f;
-    int32_t target_flags = 0;   // bit0=visible/locked, bit1=exposed(riposte), bit2=blocking, bit3=unblockable
+    int32_t target_flags = 0;   // bit0=visible/locked, bit1=exposed(riposte), bit2=blocking, bit3=unblockable, bit4=boss_phase2
     float hit_dir_angle = 0.0f; // radians relative to player forward (0=front, +pi/2=right)
     float hit_dir_alpha = 0.0f;
-    float pad1 = 0.0f;
-    float pad2 = 0.0f;
-    float pad3 = 0.0f;
+    float warren_stress = 0.0f;  // Phase 6B: 0..1 Warren overchanneling heat gauge
+    float infusion_ratio = 0.0f; // Phase 6B: 0..1 Blue-Fire Blade Infusion remaining ratio
+    int32_t spell_flags = 0;     // Phase 6B: bit0=overheated, bit1=overcharged(>=65%), bit2=blink_ready
 };
 
 static_assert(sizeof(DynamicLightGPU) == 32, "DynamicLightGPU must match std140/std430 32-byte stride");
