@@ -47,7 +47,7 @@ std::filesystem::path find_default_gltf_model(const char* argv0) {
             if (!entry.is_regular_file()) continue;
             const std::string ext = entry.path().extension().string();
             const std::string stem = entry.path().stem().string();
-            if (stem == "enemy_claw" || stem == "boss_commander" || stem == "weapon_blade") {
+            if (stem == "enemy_claw" || stem == "boss_commander" || stem == "ally_mage" || stem == "weapon_blade") {
                 continue; // Reserved for FirstPersonCombat dynamic actor/weapon slots
             }
             if (ext == ".glb" || ext == ".gltf" || ext == ".GLB" || ext == ".GLTF") {
@@ -387,6 +387,13 @@ int main(int argc, char** argv) {
         post_pc.damage_vignette = std::clamp(rpg.player().damage_flash * 2.1f, 0.0f, 1.0f);
         post_pc.hit_marker = std::clamp(rpg.player().hit_marker_timer * 4.5f, 0.0f, 1.0f);
         post_pc.hud_aspect = static_cast<float>(ext.width) / std::max(1.0f, static_cast<float>(ext.height));
+        post_pc.hp_ratio = std::clamp(rpg.player().hp / std::max(1.0f, rpg.player().max_hp), 0.0f, 1.0f);
+        post_pc.stamina_ratio = std::clamp(rpg.player().stamina / std::max(1.0f, rpg.player().max_stamina), 0.0f, 1.0f);
+        post_pc.mana_ratio = std::clamp(rpg.player().mana / std::max(1.0f, rpg.player().max_mana), 0.0f, 1.0f);
+        post_pc.parry_flash = std::clamp(rpg.player().parry_flash, 0.0f, 1.0f);
+        post_pc.active_slot = static_cast<int32_t>(rpg.player().active_slot);
+        post_pc.cast_flash = std::clamp(rpg.player().cast_flash, 0.0f, 1.0f);
+        post_pc.blocking_alpha = std::clamp(rpg.player().block_alpha, 0.0f, 1.0f);
         if (free_fly_mode) {
             post_pc.crosshair_mode = 0;
         } else if (rpg.enemy_windup_nearby()) {

@@ -1,19 +1,20 @@
-# Malazan 3D — Drop-In Dark Fantasy `.glb` / `.gltf` Asset Slots
+# Malazan 3D — Drop-In Realistic Dark-Fantasy `.glb` Slots
 
-`malazan3d_demo` automatically detects and loads realistic glTF 2.0 (`.glb` / `.gltf`) models placed in this directory (`malazan-3d/assets/models/`) at startup — no recompilation needed.
+`malazan3d_demo` automatically scans `malazan-3d/assets/models/` at startup and binds any matching `.glb` / `.gltf` file (including embedded PNG/JPEG `baseColorTexture`) into the real-time FP-ARPG combat loop:
 
-## Supported Automatic Slots
+| Filename | Slot | Auto-Normalized Size |
+|---|---|---|
+| `enemy_claw.glb` | Imperial Claw Assassins / Scouts | `1.85 m` tall |
+| `boss_commander.glb` | Wave 3 Boss (`Claw Commander`) | `2.25 m` tall |
+| `ally_mage.glb` | Allied fighters / Quick Ben | `1.82 m` tall |
+| `weapon_blade.glb` | First-person held Darujhistan blade | `0.82 m` long |
 
-| Filename | Target Slot | Auto-Normalized Height |
-| :--- | :--- | :--- |
-| `enemy_claw.glb` | All standard hostile Claw assassins (Waves 1–3) | `1.85 m` |
-| `boss_commander.glb` | Wave 3 Boss (`Claw Commander`) | `2.25 m` (scaled ×1.38 in-game) |
-| `weapon_blade.glb` | First-person right-hand melee weapon viewmodel | `0.82 m` |
+When a slot file is absent, the engine renders a role-differentiated sculpted dark-fantasy fallback silhouette (hooded cloak, glowing Warren staff for ranged mages, twin curved blades for melee).
 
-If any file is omitted, `malazan3d_demo` seamlessly falls back to the built-in sculpted dark-fantasy humanoid/blade meshes.
-
-## Recommended Open-Source / Free Realistic Dark-Fantasy Sources
-- **The Dark Mod (TDM 2.x)** (`CC-BY-NC-SA`): Realistic medieval assassins, guards, mages, gothic architecture, and blades — convert to `.glb` via Blender.
-- **Sketchfab (filter CC0 / CC-BY + Downloadable glTF)**: Realistic dark-fantasy armored knights, hooded rogues, and PBR medieval blades.
-- **Poly Haven / ambientCG (`CC0`)**: Realistic gothic statues, stone architecture, lanterns, and 2K/4K PBR cobblestone & limestone textures.
-- **MPFB2 / MakeHuman (`CC0`) + Mixamo**: Realistic proportioned humanoid meshes + sword combat animations exported to `.glb`.
+## Recommended Realistic Dark-Fantasy Open-Source Sources (glTF/GLB)
+1. **Sketchfab Dark Fantasy Collection** (download as glTF/GLB, check per-model CC-BY / CC0 license):
+   - `https://sketchfab.com/koldfire/collections/dark-fantasy-d6eccca8c8094f6e94c74afb02535d5a`
+2. **Poly Haven** (CC0 PBR sculptures & medieval props, export as `.glb`):
+   - `https://polyhaven.com/a/gothic_statue`
+3. **The Dark Mod** (CC-BY-NC-SA realistic gothic/dark-fantasy guards, mages & assassins — export from Blender to `.glb`):
+   - `https://forums.thedarkmod.com/index.php?/topic/18439-anthro-characters/`

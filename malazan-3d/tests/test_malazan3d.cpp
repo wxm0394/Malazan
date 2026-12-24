@@ -31,7 +31,7 @@ void test_gpu_struct_alignment() {
     expect(sizeof(malazan3d::SkinningUBO) == malazan3d::kMaxSkinJoints * 64, "SkinningUBO size == 8192 (128 mat4)");
     expect(sizeof(malazan3d::ParticleGPU) == 64, "ParticleGPU size == 64");
     expect(sizeof(malazan3d::ParticleComputePush) <= 128, "ParticleComputePush fits in 128B Vulkan minimum push constants");
-    expect(sizeof(malazan3d::PostProcessPush) == 32, "PostProcessPush size == 32");
+    expect(sizeof(malazan3d::PostProcessPush) == 64, "PostProcessPush size == 64");
 }
 
 void test_camera_vulkan_clip_space() {
@@ -332,7 +332,7 @@ void test_first_person_rpg_combat() {
     const float mana_before = rpg.player().mana;
     inp.primary_attack_pressed = true;
     rpg.update(0.016f, 0.35f, inp, skin);
-    expect(rpg.player().mana < mana_before && rpg.active_projectile_count() == 1,
+    expect(rpg.player().mana < mana_before && rpg.active_projectile_count() >= 1,
            "MeanasBolt spends mana and spawns flying 3D projectile");
     inp.primary_attack_pressed = false;
 
@@ -341,7 +341,22 @@ void test_first_person_rpg_combat() {
     const glm::vec3 vm_pos = glm::vec3(skin.joint_matrices[malazan3d::FirstPersonCombat::kWeaponViewmodelJoint][3]);
     expect(glm::length(vm_pos - eye) < 1.2f, "First-person weapon viewmodel tracks player camera");
 
-    // 6. Reset restores encounter cleanly
+    // 6. Verify pillar/wall collision sliding never permanently traps the player
+    expect(rpg.pillars().size() >= 9, "8 colonnade pillars + central pedestal registered as colliders");
+    expect(rpg.alive_ally_count() >= 2, "At least 2 active combat allies present (ranged + melee)");
+    // Walk forward straight into central bronze pedestal & strafe to confirm smooth sliding (never stuck)
+    rpg.reset_encounter(false);
+    const glm::vec3 p0 = rpg.player().feet_pos;
+    for (int s = 0; s < 140; ++s) {
+        malazan3d::PlayerInputState walk{};
+        walk.move_forward = 1.0f;
+        walk.move_right = 0.25f;
+        rpg.update(0.02f, 0.02f * static_cast<float>(s), walk, skin);
+    }
+    const glm::vec3 p1 = rpg.player().feet_pos;
+    expect(glm::length(p1 - p0) > 4.0f, "Player smoothly slides around central pedestal without getting stuck");
+
+    // 7. Reset restores encounter cleanly
     rpg.reset_encounter();
     expect(rpg.player().alive && rpg.player().kills == 0 && rpg.active_projectile_count() == 0,
            "reset_encounter restores player, kills, and clears projectiles");
@@ -417,7 +432,7 @@ void test_full_battle_loop_demo() {
 
     // Verify Defeat branch + enemy-player collision separation (no clipping inside camera)
     float min_enemy_dist = 999.0f;
-    for (int i = 0; i < 900 && rpg.battle_phase() != malazan3d::BattlePhase::Defeat; ++i) {
+    for (int i = 0; i < 1800 && rpg.battle_phase() != malazan3d::BattlePhase::Defeat; ++i) {
         rpg.update(0.05f, 0.05f * static_cast<float>(i), malazan3d::PlayerInputState{}, skin);
         for (const auto& a : rpg.actors()) {
             if (a.alive && a.hostile) {
