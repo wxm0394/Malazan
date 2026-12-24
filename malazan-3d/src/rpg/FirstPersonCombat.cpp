@@ -494,6 +494,10 @@ void FirstPersonCombat::activate_wave(int wave_num) {
             a.attack_unblockable = false;
             a.has_attack_token = false;
             a.attack_counter = 0;
+            a.boss_phase = 1;
+            a.boss_nova_cooldown = 3.5f;
+            a.boss_flurry_remaining = 0;
+            a.boss_nova_attack = false;
             a.state_timer = 0.0f;
             a.hit_flash_timer = 0.0f;
             a.did_attack_hit = false;
@@ -543,6 +547,7 @@ void FirstPersonCombat::finalize_battle(bool victory) {
         else stats_.grade = 'C';
         last_event_msg_ = std::string("VICTORY! Grade ") + stats_.grade + " | [R] Replay";
         pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.5f, -3.5f), WarrenSpellPreset::BlueFireGas, 1.6f});
+        emit_sfx(CombatSfxId::WaveClear, 1.15f);
     } else {
         stats_.grade = 'F';
         last_event_msg_ = "DEFEATED | Press [R] or [Enter] to Retry";
@@ -593,6 +598,7 @@ void FirstPersonCombat::advance_battle_phase(float dt) {
                 }
             }
             pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.2f, -2.0f), WarrenSpellPreset::BlueFireGas, 0.9f});
+            emit_sfx(CombatSfxId::WaveClear, 0.9f);
             last_event_msg_ = "Wave 1 Cleared! +35 HP — Wave 2 incoming...";
             std::cout << "[RPG] " << last_event_msg_ << "\n";
         } else if (battle_phase_ == BattlePhase::Wave2_Ambush) {
@@ -611,6 +617,7 @@ void FirstPersonCombat::advance_battle_phase(float dt) {
                 }
             }
             pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.2f, -2.0f), WarrenSpellPreset::MeanasShadow, 1.1f});
+            emit_sfx(CombatSfxId::WaveClear, 0.95f);
             last_event_msg_ = "Wave 2 Cleared! +35 HP — BOSS incoming...";
             std::cout << "[RPG] " << last_event_msg_ << "\n";
         } else if (battle_phase_ == BattlePhase::Wave3_Boss) {
@@ -644,6 +651,13 @@ void FirstPersonCombat::reset_encounter(bool auto_start) {
     player_.damage_flash = 0.0f;
     player_.parry_flash = 0.0f;
     player_.cast_flash = 0.0f;
+    player_.warren_stress = 0.0f;
+    player_.stress_decay_delay = 0.0f;
+    player_.warren_overheated = false;
+    player_.blade_infusion_timer = 0.0f;
+    player_.shadow_blink_cooldown = 0.0f;
+    player_.blink_backstab_window = 0.0f;
+    pending_sfx_.clear();
     player_.block_alpha = 0.0f;
     player_.hitstop_timer = 0.0f;
     player_.camera_shake = 0.0f;
@@ -661,6 +675,10 @@ void FirstPersonCombat::reset_encounter(bool auto_start) {
         a.attack_unblockable = false;
         a.has_attack_token = false;
         a.attack_counter = 0;
+        a.boss_phase = 1;
+        a.boss_nova_cooldown = 3.5f;
+        a.boss_flurry_remaining = 0;
+        a.boss_nova_attack = false;
         a.state_timer = 0.0f;
         a.hit_flash_timer = 0.0f;
         a.attack_cooldown = a.is_ranged ? 1.2f : 0.4f;
@@ -1198,6 +1216,7 @@ void FirstPersonCombat::resolve_player_movement(float dt, const PlayerInputState
         player_.dodge_timer = 0.24f;
         player_.dodge_cooldown = 0.55f;
         stats_.dodges++;
+        emit_sfx(CombatSfxId::DodgeWhoosh, 0.85f);
         player_.stamina -= 24.0f;
         regen_delay_ = 0.65f;
     }
@@ -1279,6 +1298,128 @@ CombatActionDef FirstPersonCombat::action_def(MeleeAttackKind kind) {
     }
 }
 
+void FirstPersonCombat::emit_sfx(CombatSfxId id, float volume, const glm::vec3* world_pos) {
+    float pan = 0.0f;
+    if (world_pos) {
+        const glm::vec3 delta = *world_pos - player_.feet_pos;
+        const float dist = glm::length(glm::vec2(delta.x, delta.z));
+        if (dist > 0.25f) {
+            const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
+            const glm::vec3 flat_right = glm::normalize(glm::cross(flat_fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
+            const glm::vec3 dir = glm::vec3(delta.x, 0.0f, delta.z) / dist;
+            pan = std::clamp(glm::dot(dir, flat_right), -1.0f, 1.0f);
+            const float atten = std::clamp(1.0f - (dist / 26.0f) * 0.65f, 0.30f, 1.0f);
+            volume *= atten;
+        }
+    }
+    pending_sfx_.push_back({id, volume, pan});
+}
+
+void FirstPersonCombat::add_warren_stress(float amount) {
+    if (amount <= 0.0f) return;
+    player_.warren_stress = std::min(100.0f, player_.warren_stress + amount);
+    player_.stress_decay_delay = 1.45f;
+    if (player_.warren_stress >= 100.0f && !player_.warren_overheated) {
+        player_.warren_overheated = true;
+        player_.damage_flash = std::max(player_.damage_flash, 0.55f);
+        player_.camera_shake = std::max(player_.camera_shake, 0.58f);
+        player_.hp = std::max(1.0f, player_.hp - 18.0f);
+        stats_.damage_taken += 18.0f;
+        pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.2f, 0.0f), WarrenSpellPreset::TelasFirestorm, 1.35f});
+        emit_sfx(CombatSfxId::WarrenBacklash, 1.15f);
+        last_impact_pos_ = player_.feet_pos;
+        impact_ring_radius_ = 3.8f;
+        impact_ring_timer_ = 0.42f;
+        // Warren Backlash shockwave also scorches & staggers nearby enemies!
+        for (auto& a : actors_) {
+            if (!a.alive || !a.hostile) continue;
+            const glm::vec3 d = a.position - player_.feet_pos;
+            const float dist = glm::length(glm::vec2(d.x, d.z));
+            if (dist <= 3.8f) {
+                const glm::vec3 knock = (dist > 0.05f) ? glm::normalize(glm::vec3(d.x, 0.0f, d.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
+                damage_actor(a, 24.0f, knock, 6.2f, true, true, 30.0f, true);
+            }
+        }
+        last_event_msg_ = "[WARREN BACKLASH] Overheated! (-18 HP, nearby foes scorched)";
+        std::cout << "[RPG] " << last_event_msg_ << "\n";
+    }
+}
+
+bool FirstPersonCombat::trigger_blade_infusion() {
+    if (!player_.alive || player_.warren_overheated || player_.mana < 22.0f) return false;
+    player_.mana -= 22.0f;
+    player_.blade_infusion_timer = 8.0f;
+    player_.cast_flash = 0.90f;
+    player_.active_slot = WeaponSlot::Blade;
+    regen_delay_ = 0.45f;
+    pending_vfx_.push_back({eye_position() + look_forward() * 0.85f, WarrenSpellPreset::BlueFireGas, 0.85f});
+    emit_sfx(CombatSfxId::BlueFireInfuse, 1.0f);
+    add_warren_stress(28.0f);
+    last_event_msg_ = "[SPELLBLADE] Blue-Fire Blade Infused (8s, +38% DMG)";
+    std::cout << "[RPG] " << last_event_msg_ << "\n";
+    return true;
+}
+
+bool FirstPersonCombat::trigger_shadow_blink() {
+    if (!player_.alive || player_.warren_overheated || player_.shadow_blink_cooldown > 0.0f || player_.mana < 26.0f) {
+        return false;
+    }
+    player_.mana -= 26.0f;
+    player_.shadow_blink_cooldown = 3.5f;
+    player_.dodge_timer = std::max(player_.dodge_timer, 0.30f);
+    player_.blink_backstab_window = 1.80f;
+    player_.cast_flash = 0.95f;
+    regen_delay_ = 0.45f;
+
+    const glm::vec3 start_pos = player_.feet_pos;
+    pending_vfx_.push_back({start_pos + glm::vec3(0.0f, 1.1f, 0.0f), WarrenSpellPreset::MeanasShadow, 0.95f});
+
+    // If a hostile is locked/focused within 11m, blink directly behind their back for a Backstab!
+    int tidx = focused_target_index();
+    bool blinked_behind = false;
+    if (tidx >= 0 && tidx < static_cast<int>(actors_.size())) {
+        const auto& tgt = actors_[static_cast<size_t>(tidx)];
+        const float dist = glm::length(glm::vec2(tgt.position.x - start_pos.x, tgt.position.z - start_pos.z));
+        if (tgt.alive && tgt.hostile && dist <= 11.0f) {
+            const glm::vec3 enemy_fwd(std::sin(tgt.facing_yaw), 0.0f, std::cos(tgt.facing_yaw));
+            glm::vec3 dest = tgt.position - enemy_fwd * 1.85f;
+            dest.y = support_height_at(dest.x, dest.z, tgt.position.y, player_.radius);
+            resolve_circle_world_collision(dest, nullptr, player_.radius, player_.eye_height + 0.15f);
+            player_.feet_pos = dest;
+            // Face directly toward target's back
+            const glm::vec2 to_tgt(tgt.position.x - dest.x, tgt.position.z - dest.z);
+            if (glm::length(to_tgt) > 0.05f) {
+                player_.yaw = std::atan2(to_tgt.y, to_tgt.x);
+            }
+            blinked_behind = true;
+        }
+    }
+
+    if (!blinked_behind) {
+        const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
+        glm::vec3 dest = start_pos;
+        constexpr int kSteps = 10;
+        const float step_dist = 6.5f / static_cast<float>(kSteps);
+        for (int s = 0; s < kSteps; ++s) {
+            glm::vec3 next = dest + flat_fwd * step_dist;
+            if (collides_building_wall(next, player_.radius, player_.eye_height + 0.15f)) break;
+            dest = next;
+        }
+        resolve_circle_world_collision(dest, nullptr, player_.radius, player_.eye_height + 0.15f);
+        dest.y = support_height_at(dest.x, dest.z, dest.y, player_.radius);
+        player_.feet_pos = dest;
+    }
+
+    pending_vfx_.push_back({player_.feet_pos + glm::vec3(0.0f, 1.1f, 0.0f), WarrenSpellPreset::MeanasShadow, 1.15f});
+    emit_sfx(CombatSfxId::ShadowBlink, 1.05f);
+    add_warren_stress(32.0f);
+    last_event_msg_ = blinked_behind
+        ? "[SHADOW BLINK] Teleported behind target! Backstab ready!"
+        : "[SHADOW BLINK] Meanas phase step!";
+    std::cout << "[RPG] " << last_event_msg_ << "\n";
+    return true;
+}
+
 void FirstPersonCombat::apply_posture_damage(RpgActor& actor, float posture_dmg) {
     if (!actor.alive || !actor.hostile || posture_dmg <= 0.0f) return;
     if (actor.ai_state == EnemyAIState::Exposed) return;
@@ -1295,6 +1436,7 @@ void FirstPersonCombat::apply_posture_damage(RpgActor& actor, float posture_dmg)
         last_impact_pos_ = actor.position;
         impact_ring_radius_ = 2.3f;
         impact_ring_timer_ = 0.36f;
+        emit_sfx(CombatSfxId::GuardBreak, 1.05f, &actor.position);
         last_event_msg_ = "[EXPOSED] " + actor.name + " posture broken! LMB to RIPOSTE!";
         std::cout << "[RPG] " << last_event_msg_ << "\n";
     }
@@ -1329,6 +1471,7 @@ void FirstPersonCombat::damage_actor(
             stats_.guard_breaks++;
             stagger = true;
             posture_dmg += 42.0f;
+            emit_sfx(CombatSfxId::GuardBreak, 1.0f, &actor.position);
             last_event_msg_ = "[GUARD BREAK] " + actor.name + " guard shattered!";
             std::cout << "[RPG] " << last_event_msg_ << "\n";
         } else {
@@ -1340,6 +1483,7 @@ void FirstPersonCombat::damage_actor(
             if (from_player) {
                 player_.hit_marker_timer = std::max(player_.hit_marker_timer, 0.16f);
                 actor.aggro_player_bias = std::min(6.0f, actor.aggro_player_bias + 1.5f);
+                emit_sfx(CombatSfxId::HitClang, 0.95f, &actor.position);
                 last_event_msg_ = "[CLANG] " + actor.name + " blocked! Hold LMB or press [E] Kick!";
             }
             apply_posture_damage(actor, std::max(10.0f, posture_dmg * 0.45f));
@@ -1362,7 +1506,25 @@ void FirstPersonCombat::damage_actor(
         actor.attack_unblockable = false;
     }
 
-    if (actor.hp > 0.0f && posture_dmg > 0.0f) {
+    if (actor.hp > 0.0f && actor.is_boss && actor.boss_phase == 1 && actor.hp <= actor.max_hp * 0.55f) {
+        actor.boss_phase = 2;
+        stats_.boss_phase2_triggered = true;
+        actor.posture = 0.0f;
+        actor.blocking = false;
+        actor.move_speed *= 1.22f;
+        actor.attack_damage *= 1.15f;
+        actor.boss_nova_cooldown = 2.8f;
+        actor.ai_state = EnemyAIState::Staggered;
+        actor.state_timer = 0.85f;
+        pending_vfx_.push_back({actor.position + glm::vec3(0.0f, 1.4f, 0.0f), WarrenSpellPreset::TelasFirestorm, 1.65f});
+        emit_sfx(CombatSfxId::BossRoar, 1.25f, &actor.position);
+        last_impact_pos_ = actor.position;
+        impact_ring_radius_ = 4.6f;
+        impact_ring_timer_ = 0.55f;
+        player_.camera_shake = std::max(player_.camera_shake, 0.65f);
+        last_event_msg_ = "[BOSS PHASE 2] " + actor.name + " unleashed Ascendant Overdrive!";
+        std::cout << "[RPG] " << last_event_msg_ << "\n";
+    } else if (actor.hp > 0.0f && posture_dmg > 0.0f) {
         apply_posture_damage(actor, posture_dmg);
     }
 
@@ -1429,6 +1591,7 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
                 pending_vfx_.push_back({attacker->position + glm::vec3(0.0f, 1.1f, 0.0f), WarrenSpellPreset::BlueFireGas, 0.9f});
             }
             stats_.parries++;
+            emit_sfx(CombatSfxId::ParryClang, 1.15f, &attacker_pos);
             last_event_msg_ = "[PARRY] Counter opening!";
             std::cout << "[RPG] [PARRY] Perfect parry! Attacker staggered (+56 posture).\n";
             return;
@@ -1439,6 +1602,7 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
         player_.stamina = std::max(0.0f, player_.stamina - 14.0f);
         player_.camera_shake = 0.28f;
         regen_delay_ = 0.6f;
+        emit_sfx(CombatSfxId::HitClang, 0.85f, &attacker_pos);
         last_event_msg_ = "[BLOCK] Mitigated hit";
         return;
     }
@@ -1447,6 +1611,7 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
     stats_.damage_taken += raw_damage;
     player_.damage_flash = unblockable ? 0.65f : 0.45f;
     player_.camera_shake = unblockable ? 0.72f : 0.55f;
+    emit_sfx(CombatSfxId::PlayerHit, unblockable ? 1.15f : 0.90f, &attacker_pos);
     if (unblockable && player_.blocking) {
         player_.blocking = false;
         last_event_msg_ = "[CRUSHED] Unblockable hit! Press [Q] to Dodge crimson strikes!";
@@ -1477,6 +1642,15 @@ void FirstPersonCombat::start_melee_attack(MeleeAttackKind kind) {
         const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
         player_.velocity.x += flat_fwd.x * def.lunge_speed;
         player_.velocity.z += flat_fwd.z * def.lunge_speed;
+    }
+    if (kind == MeleeAttackKind::Heavy) {
+        emit_sfx(CombatSfxId::HeavyCleave, 0.95f);
+    } else if (kind == MeleeAttackKind::Kick) {
+        emit_sfx(CombatSfxId::Kick, 0.90f);
+    } else if (kind == MeleeAttackKind::Riposte) {
+        emit_sfx(CombatSfxId::Riposte, 1.15f);
+    } else {
+        emit_sfx(CombatSfxId::SwordSwing, 0.75f);
     }
 }
 
@@ -1529,6 +1703,19 @@ void FirstPersonCombat::perform_melee_hit_check() {
             }
         }
 
+        // Phase 6B: Blue-Fire Blade Infusion & Shadow Blink Backstab Spellblade synergy
+        if (player_.blade_infusion_timer > 0.0f && player_.attack_kind != MeleeAttackKind::Kick) {
+            const float stress_mult = is_warren_overcharged() ? 1.25f : 1.0f;
+            final_dmg *= (1.38f * stress_mult);
+            final_posture *= 1.25f;
+            stats_.spellblade_combos++;
+        }
+        if (player_.blink_backstab_window > 0.0f && player_.attack_kind != MeleeAttackKind::Kick) {
+            final_dmg *= 1.25f;
+            stats_.spellblade_combos++;
+            player_.blink_backstab_window = 0.0f;
+        }
+
         // Kick environmental slam: if enemy is near a wall/pillar behind them, slam for bonus damage & posture!
         if (player_.attack_kind == MeleeAttackKind::Kick) {
             const glm::vec3 probe = a.position + knock * 1.45f;
@@ -1540,6 +1727,8 @@ void FirstPersonCombat::perform_melee_hit_check() {
         }
 
         damage_actor(a, final_dmg, knock, def.knock_speed, stagger, true, final_posture, breaks);
+        emit_sfx(player_.attack_kind == MeleeAttackKind::Riposte ? CombatSfxId::Riposte : CombatSfxId::HitFlesh,
+                 player_.attack_kind == MeleeAttackKind::Heavy ? 1.05f : 0.85f, &a.position);
         const glm::vec3 hit_pt = a.position + glm::vec3(0.0f, 1.15f, 0.0f);
         pending_vfx_.push_back({hit_pt, (player_.attack_kind == MeleeAttackKind::Heavy || player_.attack_kind == MeleeAttackKind::Riposte) ? WarrenSpellPreset::TelasFirestorm : WarrenSpellPreset::BlueFireGas, player_.attack_kind == MeleeAttackKind::Riposte ? 1.15f : 0.55f});
         last_impact_pos_ = a.position;
@@ -1605,8 +1794,15 @@ void FirstPersonCombat::fire_projectile(WeaponSlot slot) {
         preset = WarrenSpellPreset::BlueFireGas;
     }
 
+    if (player_.warren_overheated && !is_bomb) {
+        last_event_msg_ = "[OVERHEATED] Warren venting — use Blade or Moranth Bomb!";
+        return;
+    }
     if (player_.mana < mana_cost || player_.cast_cooldown > 0.0f) {
         return;
+    }
+    if (!is_bomb && is_warren_overcharged()) {
+        damage *= 1.25f;
     }
 
     auto it = std::find_if(projectiles_.begin(), projectiles_.end(), [](const RpgProjectile& p) { return !p.active; });
@@ -1631,6 +1827,10 @@ void FirstPersonCombat::fire_projectile(WeaponSlot slot) {
     it->damage = damage;
     it->life = 4.0f;
     pending_vfx_.push_back({it->position, preset, 0.45f});
+    emit_sfx(CombatSfxId::WarrenCast, is_bomb ? 0.80f : 0.95f);
+    if (!is_bomb) {
+        add_warren_stress(slot == WeaponSlot::BlueFire ? 20.0f : 16.0f);
+    }
 }
 
 void FirstPersonCombat::detonate_explosion(
@@ -1643,6 +1843,7 @@ void FirstPersonCombat::detonate_explosion(
     bool hostile_blast
 ) {
     pending_vfx_.push_back({pos, preset, 1.35f});
+    emit_sfx(CombatSfxId::GasExplosion, 1.05f, &pos);
     last_impact_pos_ = {pos.x, std::max(kStreetY, pos.y - 0.1f), pos.z};
     impact_ring_radius_ = radius * 0.85f;
     impact_ring_timer_ = 0.42f;
@@ -1846,8 +2047,28 @@ void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& 
         player_.block_alpha = std::max(0.0f, player_.block_alpha - dt * 9.0f);
     }
 
-    // Quick-cast hotkeys
-    if (input.quick_warren_pressed) {
+    // Phase 6B timers: Blade Infusion, Shadow Blink cooldown, Warren Stress cooling
+    player_.blade_infusion_timer = std::max(0.0f, player_.blade_infusion_timer - dt);
+    player_.shadow_blink_cooldown = std::max(0.0f, player_.shadow_blink_cooldown - dt);
+    player_.blink_backstab_window = std::max(0.0f, player_.blink_backstab_window - dt);
+    if (player_.warren_overheated) {
+        player_.warren_stress = std::max(0.0f, player_.warren_stress - 34.0f * dt);
+        if (player_.warren_stress <= 0.0f) {
+            player_.warren_overheated = false;
+            last_event_msg_ = "Warren cooled — spellcasting ready";
+        }
+    } else if (player_.stress_decay_delay > 0.0f) {
+        player_.stress_decay_delay = std::max(0.0f, player_.stress_decay_delay - dt);
+    } else if (player_.warren_stress > 0.0f) {
+        player_.warren_stress = std::max(0.0f, player_.warren_stress - 14.0f * dt);
+    }
+
+    // Quick-cast & Spellblade hotkeys
+    if (input.blade_infuse_pressed) {
+        trigger_blade_infusion();
+    } else if (input.shadow_blink_pressed) {
+        trigger_shadow_blink();
+    } else if (input.quick_warren_pressed) {
         fire_projectile(WeaponSlot::MeanasBolt);
     } else if (input.quick_bomb_pressed) {
         fire_projectile(WeaponSlot::MoranthBomb);
@@ -2033,6 +2254,7 @@ void FirstPersonCombat::update_actors(float dt) {
 
         a.hit_flash_timer = std::max(0.0f, a.hit_flash_timer - dt);
         a.attack_cooldown = std::max(0.0f, a.attack_cooldown - dt);
+        a.boss_nova_cooldown = std::max(0.0f, a.boss_nova_cooldown - dt);
         a.attack_anim = std::max(0.0f, a.attack_anim - dt * 3.2f);
         a.aggro_player_bias = std::max(0.0f, a.aggro_player_bias - dt * 0.45f);
         a.velocity *= std::exp(-8.5f * dt);
@@ -2240,15 +2462,31 @@ void FirstPersonCombat::update_actors(float dt) {
                                 a.attack_unblockable = true;
                                 a.did_attack_hit = false;
                             }
+                        } else if (a.archetype == EnemyArchetype::BossCommander && a.boss_phase >= 2 &&
+                                   a.boss_nova_cooldown <= 0.0f && horiz_dist >= 3.0f && horiz_dist <= 9.5f) {
+                            // Phase 2 Signature: Crimson Unblockable Shadow-Fire Nova Leap
+                            a.blocking = false;
+                            a.ai_state = EnemyAIState::Windup;
+                            a.attack_unblockable = true;
+                            a.boss_nova_attack = true;
+                            a.state_timer = 0.95f;
+                            a.did_attack_hit = false;
+                            emit_sfx(CombatSfxId::BossRoar, 0.95f, &a.position);
                         } else if (horiz_dist <= a.attack_range) {
                             a.blocking = false;
                             a.ai_state = EnemyAIState::Windup;
+                            a.boss_nova_attack = false;
                             a.attack_counter++;
-                            // Boss Commander unleashes crimson unblockable heavy cleave every 3rd swing!
-                            const bool unblock = (a.archetype == EnemyArchetype::BossCommander) && ((a.attack_counter % 3) == 0);
+                            // Boss Commander unleashes crimson unblockable heavy cleave every 3rd swing (every 2nd in Phase 2)!
+                            const int unblock_mod = (a.boss_phase >= 2) ? 2 : 3;
+                            const bool unblock = (a.archetype == EnemyArchetype::BossCommander) && ((a.attack_counter % unblock_mod) == 0);
                             a.attack_unblockable = unblock;
-                            a.state_timer = unblock ? 0.86f : 0.68f;
+                            const float p2_speed = (a.boss_phase >= 2) ? 0.85f : 1.0f;
+                            a.state_timer = (unblock ? 0.86f : 0.68f) * p2_speed;
                             a.did_attack_hit = false;
+                            if (a.archetype == EnemyArchetype::BossCommander && a.boss_phase >= 2 && !unblock && a.boss_flurry_remaining == 0) {
+                                a.boss_flurry_remaining = 1;
+                            }
                         } else if (horiz_dist > 1e-3f) {
                             const glm::vec3 dir = glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z));
                             a.position += dir * (a.move_speed * dt);
@@ -2264,7 +2502,17 @@ void FirstPersonCombat::update_actors(float dt) {
                         a.state_timer -= dt;
                         a.blocking = false;
                         if (a.state_timer <= 0.0f) {
-                            if (a.archetype == EnemyArchetype::Sapper) {
+                            if (a.boss_nova_attack) {
+                                a.boss_nova_attack = false;
+                                a.boss_nova_cooldown = 7.5f;
+                                const glm::vec3 lunge = (horiz_dist > 1e-3f)
+                                    ? glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z))
+                                    : glm::vec3(0.0f, 0.0f, 1.0f);
+                                a.position += lunge * std::min(3.6f, std::max(0.0f, horiz_dist - 1.6f));
+                                detonate_explosion(a.position + glm::vec3(0.0f, 0.8f, 0.0f), 3.8f, a.attack_damage * 1.25f,
+                                                   WarrenSpellPreset::TelasFirestorm, true, false, true);
+                                a.attack_anim = 1.0f;
+                            } else if (a.archetype == EnemyArchetype::Sapper) {
                                 fire_actor_spell(a, target_pos, true);
                                 a.attack_cooldown = 3.2f;
                                 a.attack_anim = 1.0f;
@@ -2284,8 +2532,17 @@ void FirstPersonCombat::update_actors(float dt) {
                                 a.attack_anim = 1.0f;
                             }
                             a.attack_unblockable = false;
-                            a.ai_state = EnemyAIState::Recover;
-                            a.state_timer = 0.72f;
+                            if (a.boss_flurry_remaining > 0 && target_alive && horiz_dist <= a.attack_range + 1.2f) {
+                                a.boss_flurry_remaining--;
+                                a.ai_state = EnemyAIState::Windup;
+                                a.attack_unblockable = false;
+                                a.state_timer = 0.44f;
+                                a.did_attack_hit = false;
+                            } else {
+                                a.boss_flurry_remaining = 0;
+                                a.ai_state = EnemyAIState::Recover;
+                                a.state_timer = (a.boss_phase >= 2) ? 0.56f : 0.72f;
+                            }
                         }
                         break;
 
@@ -2600,6 +2857,10 @@ void FirstPersonCombat::append_dynamic_lights(DynamicLightGPU* lights, uint32_t&
             lights[light_idx].position_radius = {a.position + glm::vec3(0.0f, 1.15f, 0.0f), 6.0f};
             lights[light_idx].color_intensity = {1.00f, 0.88f, 0.24f, 32.0f};
             light_idx++;
+        } else if (a.is_boss && a.boss_phase >= 2) {
+            lights[light_idx].position_radius = {a.position + glm::vec3(0.0f, 1.45f, 0.0f), 7.5f};
+            lights[light_idx].color_intensity = {0.78f, 0.14f, 0.96f, 22.0f};
+            light_idx++;
         }
     }
     // Player active spell-focus or block-ward diegetic light so combat stance is immediately readable in 3D
@@ -2608,6 +2869,10 @@ void FirstPersonCombat::append_dynamic_lights(DynamicLightGPU* lights, uint32_t&
         if (player_.blocking || player_.parry_flash > 0.05f) {
             lights[light_idx].position_radius = {hand_pos, 5.5f};
             lights[light_idx].color_intensity = {1.00f, 0.84f, 0.28f, 12.0f + player_.parry_flash * 26.0f};
+            light_idx++;
+        } else if (player_.blade_infusion_timer > 0.0f) {
+            lights[light_idx].position_radius = {hand_pos, 7.2f};
+            lights[light_idx].color_intensity = {0.14f, 0.88f, 1.00f, 20.0f + player_.cast_flash * 18.0f};
             light_idx++;
         } else if (player_.active_slot != WeaponSlot::Blade || player_.cast_flash > 0.05f) {
             glm::vec3 scol = {0.65f, 0.22f, 1.00f};
@@ -2640,6 +2905,12 @@ int FirstPersonCombat::enemy_windup_alert_level() const {
 std::vector<RpgVfxEvent> FirstPersonCombat::consume_vfx_events() {
     std::vector<RpgVfxEvent> out;
     out.swap(pending_vfx_);
+    return out;
+}
+
+std::vector<RpgSfxEvent> FirstPersonCombat::consume_sfx_events() {
+    std::vector<RpgSfxEvent> out;
+    out.swap(pending_sfx_);
     return out;
 }
 
@@ -2717,8 +2988,8 @@ std::string FirstPersonCombat::battle_summary_report() const {
         "  Time        : %.1f s\n"
         "  Kills       : %d\n"
         "  Parries     : %d  (Ripostes: %d | Guard Breaks: %d)\n"
-        "  Dodges      : %d\n"
-        "  Gas Chains  : %d\n"
+        "  Dodges      : %d  (Spellblade Combos: %d)\n"
+        "  Gas Chains  : %d  (Boss Phase 2: %s)\n"
         "  Damage Taken: %.0f\n"
         "  Grade       : %c\n"
         "==================================================",
@@ -2729,7 +3000,9 @@ std::string FirstPersonCombat::battle_summary_report() const {
         stats_.ripostes,
         stats_.guard_breaks,
         stats_.dodges,
+        stats_.spellblade_combos,
         stats_.gas_chains,
+        stats_.boss_phase2_triggered ? "YES" : "NO",
         stats_.damage_taken,
         stats_.grade
     );

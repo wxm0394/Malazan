@@ -25,12 +25,12 @@ layout(push_constant) uniform PostPush {
     float charge_ratio;
     float target_hp_ratio;
     float target_posture_ratio;
-    int target_flags;   // bit0=show, bit1=exposed(riposte), bit2=enemy_blocking, bit3=unblockable
+    int target_flags;   // bit0=show, bit1=exposed(riposte), bit2=enemy_blocking, bit3=unblockable, bit4=boss_phase2
     float hit_dir_angle;
     float hit_dir_alpha;
-    float pad1;
-    float pad2;
-    float pad3;
+    float warren_stress;
+    float infusion_ratio;
+    int spell_flags;    // bit0=overheated, bit1=overcharged, bit2=blink_ready
 } pc;
 
 // AgX Filmic Tonemapping (dark-fantasy chiaroscuro calibration)
@@ -126,6 +126,9 @@ void main() {
     if (pc.cast_flash > 0.001) {
         float edge = smoothstep(0.45, 1.40, r2) * clamp(pc.cast_flash, 0.0, 1.0);
         mapped = mix(mapped, slotAccentColor(pc.active_slot), edge * 0.36);
+    } else if (pc.infusion_ratio > 0.01) {
+        float edge = smoothstep(0.68, 1.48, r2) * clamp(pc.infusion_ratio, 0.25, 1.0);
+        mapped = mix(mapped, vec3(0.14, 0.84, 1.00), edge * 0.16);
     }
 
     // Aspect-corrected screen-center crosshair, hitmarker, charge bar, target frame & bottom HUD
@@ -191,9 +194,11 @@ void main() {
             bool is_exposed = ((pc.target_flags & 2) != 0);
             bool is_blocking = ((pc.target_flags & 4) != 0);
             bool is_unblock = ((pc.target_flags & 8) != 0);
+            bool is_boss_p2 = ((pc.target_flags & 16) != 0);
             vec3 frame_col = vec3(0.04, 0.05, 0.07);
             if (is_exposed) frame_col = vec3(0.95, 0.76, 0.18);       // Gold Riposte Ready!
             else if (is_unblock) frame_col = vec3(0.85, 0.12, 0.12);  // Red Unblockable
+            else if (is_boss_p2) frame_col = vec3(0.76, 0.16, 0.92);  // Ascendant Boss Phase 2
             else if (is_blocking) frame_col = vec3(0.32, 0.56, 0.88); // Steel Guard Up
 
             // Target HP bar (top center)
@@ -205,11 +210,23 @@ void main() {
                        pos_col, frame_col);
         }
 
-        // Bottom-left compact HP / Stamina / Mana bars
+        // Bottom-left compact HP / Stamina / Mana / Warren Stress bars
         vec3 std_border = vec3(0.04, 0.05, 0.07);
-        drawHudBar(mapped, inUV, vec2(0.035, 0.885), vec2(0.245, 0.903), pc.hp_ratio,      vec3(0.86, 0.16, 0.20), std_border);
-        drawHudBar(mapped, inUV, vec2(0.035, 0.913), vec2(0.215, 0.926), pc.stamina_ratio, vec3(0.32, 0.82, 0.42), std_border);
-        drawHudBar(mapped, inUV, vec2(0.035, 0.936), vec2(0.215, 0.949), pc.mana_ratio,    vec3(0.42, 0.56, 1.00), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.868), vec2(0.245, 0.886), pc.hp_ratio,      vec3(0.86, 0.16, 0.20), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.896), vec2(0.215, 0.909), pc.stamina_ratio, vec3(0.32, 0.82, 0.42), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.919), vec2(0.215, 0.932), pc.mana_ratio,    vec3(0.42, 0.56, 1.00), std_border);
+        bool is_overheated = ((pc.spell_flags & 1) != 0);
+        bool is_overcharged = ((pc.spell_flags & 2) != 0);
+        vec3 stress_col = is_overheated ? vec3(0.98, 0.14, 0.18)
+                        : (is_overcharged ? vec3(0.96, 0.64, 0.14) : vec3(0.58, 0.28, 0.92));
+        vec3 stress_border = is_overheated ? vec3(0.95, 0.20, 0.20) : std_border;
+        drawHudBar(mapped, inUV, vec2(0.035, 0.942), vec2(0.185, 0.953), pc.warren_stress, stress_col, stress_border);
+
+        // Blue-Fire Blade Infusion bar right above weapon slot pills
+        if (pc.infusion_ratio > 0.01) {
+            drawHudBar(mapped, inUV, vec2(0.415, 0.896), vec2(0.583, 0.905), pc.infusion_ratio,
+                       vec3(0.16, 0.88, 1.00), vec3(0.08, 0.32, 0.45));
+        }
 
         // Bottom-center 4 Weapon / Warren Slot pills (1=Blade, 2=Meanas, 3=Moranth, 4=BlueFire)
         for (int s = 0; s < 4; ++s) {

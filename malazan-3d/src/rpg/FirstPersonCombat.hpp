@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assets/GltfLoader.hpp"
+#include "audio/CombatAudio.hpp"
 #include "core/Types.hpp"
 #include <filesystem>
 #include "scene/Camera.hpp"
@@ -32,6 +33,8 @@ struct BattleStats {
     int guard_breaks = 0;
     int dodges = 0;
     int gas_chains = 0;
+    int spellblade_combos = 0;
+    bool boss_phase2_triggered = false;
     float damage_taken = 0.0f;
     char grade = 'C';
 };
@@ -163,6 +166,10 @@ struct RpgActor {
     float strafe_dir = 1.0f;
     float strafe_timer = 0.0f;
     int attack_counter = 0;
+    int boss_phase = 1;
+    float boss_nova_cooldown = 0.0f;
+    int boss_flurry_remaining = 0;
+    bool boss_nova_attack = false;
 
     float state_timer = 0.0f;
     float hit_flash_timer = 0.0f;
@@ -203,6 +210,8 @@ struct PlayerInputState {
     bool block_held = false;
     bool quick_warren_pressed = false;
     bool quick_bomb_pressed = false;
+    bool shadow_blink_pressed = false;
+    bool blade_infuse_pressed = false;
 };
 
 struct PlayerState {
@@ -251,6 +260,13 @@ struct PlayerState {
     float cast_recoil = 0.0f;
     float cast_flash = 0.0f;
     float parry_flash = 0.0f;
+    // Phase 6B: Warren Spellblade (Blue-Fire Infusion, Shadow Blink, Warren Stress)
+    float warren_stress = 0.0f;
+    float stress_decay_delay = 0.0f;
+    bool warren_overheated = false;
+    float blade_infusion_timer = 0.0f;
+    float shadow_blink_cooldown = 0.0f;
+    float blink_backstab_window = 0.0f;
     float block_alpha = 0.0f;
     float melee_duration = 0.14f;
     float damage_flash = 0.0f;
@@ -336,6 +352,9 @@ public:
 
     // Pops GPU particle VFX bursts emitted by spells, bombs, and gas-lamp chain explosions.
     std::vector<RpgVfxEvent> consume_vfx_events();
+    std::vector<RpgSfxEvent> consume_sfx_events();
+    [[nodiscard]] bool is_warren_overcharged() const { return !player_.warren_overheated && player_.warren_stress >= 65.0f; }
+    [[nodiscard]] bool is_blade_infused() const { return player_.blade_infusion_timer > 0.0f; }
 
     // Adds dynamic point lights for flying Warren/Moranth projectiles.
     void append_dynamic_lights(DynamicLightGPU* lights, uint32_t& light_idx, uint32_t max_lights) const;
@@ -385,6 +404,10 @@ private:
     void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker, bool unblockable = false);
     void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger, bool from_player = true, float posture_dmg = 0.0f, bool breaks_guard = false);
     void apply_posture_damage(RpgActor& actor, float posture_dmg);
+    void emit_sfx(CombatSfxId id, float volume = 1.0f, const glm::vec3* world_pos = nullptr);
+    void add_warren_stress(float amount);
+    bool trigger_blade_infusion();
+    bool trigger_shadow_blink();
 
     [[nodiscard]] float support_height_at(float x, float z, float current_y, float radius) const;
     [[nodiscard]] bool collides_building_wall(const glm::vec3& pos, float radius, float player_height) const;
@@ -402,6 +425,7 @@ private:
     std::vector<RpgActor> actors_;
     std::vector<RpgProjectile> projectiles_;
     std::vector<RpgVfxEvent> pending_vfx_;
+    std::vector<RpgSfxEvent> pending_sfx_;
 
     glm::vec3 last_impact_pos_{0.0f, -40.0f, 0.0f};
     float impact_ring_timer_ = 0.0f;

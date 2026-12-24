@@ -81,6 +81,7 @@ add_custom_target(malazan3d_shaders ALL DEPENDS ${COMPILED_SHADERS})
 add_library(malazan3d_core STATIC
     src/assets/GltfLoader.cpp
     src/assets/ProceduralTextures.cpp
+    src/audio/CombatAudio.cpp
     src/rpg/FirstPersonCombat.cpp
     src/scene/Camera.cpp
     src/scene/ProceduralMesh.cpp
@@ -123,6 +124,7 @@ if(MALAZAN3D_BUILD_APP)
 
     add_executable(malazan3d_demo
         src/main.cpp
+        src/audio/SdlCombatAudio.cpp
         src/rhi/VulkanContext.cpp
     )
     add_dependencies(malazan3d_demo malazan3d_shaders)
