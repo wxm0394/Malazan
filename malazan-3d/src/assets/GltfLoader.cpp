@@ -7,6 +7,7 @@
 #include "stb_image.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -19,6 +20,34 @@ namespace malazan3d {
 namespace {
 
 using json = nlohmann::json;
+
+bool decode_base64_data_uri(const std::string& uri, std::vector<uint8_t>& out) {
+    const size_t marker = uri.find(";base64,");
+    if (marker == std::string::npos) return false;
+    const size_t start = marker + 8;
+    out.clear();
+    out.reserve(((uri.size() - start) * 3) / 4);
+    int val = 0;
+    int valb = -8;
+    for (size_t i = start; i < uri.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(uri[i]);
+        int d = -1;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '+') d = 62;
+        else if (c == '/') d = 63;
+        else if (c == '=') break;
+        else continue;
+        val = (val << 6) + d;
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<uint8_t>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return !out.empty();
+}
 
 bool read_file_bytes(const std::filesystem::path& path, std::vector<uint8_t>& out) {
     std::ifstream f(path, std::ios::ate | std::ios::binary);
@@ -178,8 +207,11 @@ bool decode_gltf_image(
         raw_len = len;
     } else if (img_j.contains("uri") && img_j["uri"].is_string()) {
         const std::string uri = img_j["uri"].get<std::string>();
-        if (uri.rfind("data:", 0) == 0) return false;
-        if (!read_file_bytes(base_dir / uri, file_bytes)) return false;
+        if (uri.rfind("data:", 0) == 0) {
+            if (!decode_base64_data_uri(uri, file_bytes)) return false;
+        } else {
+            if (!read_file_bytes(base_dir / uri, file_bytes)) return false;
+        }
         raw_ptr = file_bytes.data();
         raw_len = file_bytes.size();
     } else {
@@ -621,11 +653,33 @@ void add_skinned_box(
 
 } // namespace
 
-void GltfSkeleton::evaluate(float time_sec, SkinningUBO& out_ubo, size_t clip_index) const {
-    for (uint32_t i = 0; i < kMaxSkinJoints; ++i) {
-        out_ubo.joint_matrices[i] = glm::mat4(1.0f);
+size_t GltfSkeleton::find_clip_index(const std::vector<std::string>& keywords) const {
+    if (animations.empty()) return 0;
+    for (const auto& kw : keywords) {
+        std::string lkw = kw;
+        std::transform(lkw.begin(), lkw.end(), lkw.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        for (size_t i = 0; i < animations.size(); ++i) {
+            std::string lname = animations[i].name;
+            std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lname.find(lkw) != std::string::npos) {
+                return i;
+            }
+        }
     }
-    if (nodes.empty() || joint_nodes.empty()) return;
+    return 0;
+}
+
+uint32_t GltfSkeleton::evaluate_into(
+    float time_sec,
+    SkinningUBO& out_ubo,
+    uint32_t joint_offset,
+    uint32_t max_joints,
+    const glm::mat4& world_xform,
+    size_t clip_index
+) const {
+    if (nodes.empty() || joint_nodes.empty() || joint_offset >= kMaxSkinJoints || max_joints == 0) {
+        return 0;
+    }
 
     std::vector<glm::vec3> T(nodes.size());
     std::vector<glm::quat> R(nodes.size());
@@ -686,6 +740,7 @@ void GltfSkeleton::evaluate(float time_sec, SkinningUBO& out_ubo, size_t clip_in
         }
     }
 
+    const glm::mat4 combined_root = world_xform * root_transform;
     std::vector<glm::mat4> global_m(nodes.size(), glm::mat4(1.0f));
     std::vector<uint8_t> visited(nodes.size(), 0);
     auto compute_global = [&](auto&& self, size_t idx) -> const glm::mat4& {
@@ -694,19 +749,31 @@ void GltfSkeleton::evaluate(float time_sec, SkinningUBO& out_ubo, size_t clip_in
         if (nodes[idx].parent >= 0 && static_cast<size_t>(nodes[idx].parent) < nodes.size()) {
             global_m[idx] = self(self, static_cast<size_t>(nodes[idx].parent)) * local_m[idx];
         } else {
-            global_m[idx] = root_transform * local_m[idx];
+            global_m[idx] = combined_root * local_m[idx];
         }
         return global_m[idx];
     };
 
-    const size_t joint_count = std::min(joint_nodes.size(), static_cast<size_t>(kMaxSkinJoints));
-    for (size_t j = 0; j < joint_count; ++j) {
+    const uint32_t avail = std::min(max_joints, kMaxSkinJoints - joint_offset);
+    const uint32_t count = static_cast<uint32_t>(std::min(joint_nodes.size(), static_cast<size_t>(avail)));
+    for (uint32_t j = 0; j < count; ++j) {
         const int ni = joint_nodes[j];
-        if (ni < 0 || static_cast<size_t>(ni) >= nodes.size()) continue;
+        if (ni < 0 || static_cast<size_t>(ni) >= nodes.size()) {
+            out_ubo.joint_matrices[joint_offset + j] = combined_root;
+            continue;
+        }
         const glm::mat4& gm = compute_global(compute_global, static_cast<size_t>(ni));
         const glm::mat4& ibm = (j < inverse_bind_matrices.size()) ? inverse_bind_matrices[j] : glm::mat4(1.0f);
-        out_ubo.joint_matrices[j] = gm * ibm;
+        out_ubo.joint_matrices[joint_offset + j] = gm * ibm;
     }
+    return count;
+}
+
+void GltfSkeleton::evaluate(float time_sec, SkinningUBO& out_ubo, size_t clip_index) const {
+    for (uint32_t i = 0; i < kMaxSkinJoints; ++i) {
+        out_ubo.joint_matrices[i] = glm::mat4(1.0f);
+    }
+    evaluate_into(time_sec, out_ubo, 0u, kMaxSkinJoints, glm::mat4(1.0f), clip_index);
 }
 
 GltfLoadResult GltfLoader::load_file(const std::filesystem::path& path) {
@@ -779,7 +846,13 @@ GltfLoadResult GltfLoader::load_file(const std::filesystem::path& path) {
             const auto& bj = root["buffers"][i];
             if (bj.contains("uri") && bj["uri"].is_string()) {
                 const std::string uri = bj["uri"].get<std::string>();
-                if (uri.rfind("data:", 0) == 0) continue;
+                if (uri.rfind("data:", 0) == 0) {
+                    if (!decode_base64_data_uri(uri, buffers[i])) {
+                        res.error = "Failed to decode embedded base64 glTF buffer.";
+                        return res;
+                    }
+                    continue;
+                }
                 const auto bin_path = base_dir / uri;
                 if (!read_file_bytes(bin_path, buffers[i])) {
                     res.error = "Failed to read external glTF buffer: " + bin_path.string();
@@ -840,11 +913,30 @@ void GltfLoader::normalize_and_ground(GltfLoadResult& asset, float target_height
     }
     if (asset.mesh.vertices.empty()) return;
 
+    // Evaluate rest-pose joint matrices (with identity root_transform) so Mixamo/Blender cm-scale
+    // armature node transforms are accounted for accurately when computing character height.
+    GltfSkeleton rest_skel = asset.skeleton;
+    rest_skel.root_transform = glm::mat4(1.0f);
+    rest_skel.animations.clear();
+    SkinningUBO rest_ubo{};
+    rest_skel.evaluate(0.0f, rest_ubo, 0);
+
     glm::vec3 bmin(std::numeric_limits<float>::max());
     glm::vec3 bmax(std::numeric_limits<float>::lowest());
     for (const auto& v : asset.mesh.vertices) {
-        bmin = glm::min(bmin, v.position);
-        bmax = glm::max(bmax, v.position);
+        glm::vec3 p = v.position;
+        const float wsum = v.weights.x + v.weights.y + v.weights.z + v.weights.w;
+        if (wsum > 1e-4f) {
+            const glm::vec4 w = v.weights / wsum;
+            const glm::mat4 sm =
+                w.x * rest_ubo.joint_matrices[std::min(v.joints.x, kMaxSkinJoints - 1u)] +
+                w.y * rest_ubo.joint_matrices[std::min(v.joints.y, kMaxSkinJoints - 1u)] +
+                w.z * rest_ubo.joint_matrices[std::min(v.joints.z, kMaxSkinJoints - 1u)] +
+                w.w * rest_ubo.joint_matrices[std::min(v.joints.w, kMaxSkinJoints - 1u)];
+            p = glm::vec3(sm * glm::vec4(v.position, 1.0f));
+        }
+        bmin = glm::min(bmin, p);
+        bmax = glm::max(bmax, p);
     }
 
     const float height = std::max(bmax.y - bmin.y, 1e-4f);
@@ -855,6 +947,33 @@ void GltfLoader::normalize_and_ground(GltfLoadResult& asset, float target_height
         glm::translate(glm::mat4(1.0f), ground_anchor) *
         glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
         glm::translate(glm::mat4(1.0f), -bottom_center);
+}
+
+void GltfLoader::bake_rest_pose(GltfLoadResult& asset) {
+    if (!asset.skeleton.has_skin() || asset.mesh.vertices.empty()) return;
+
+    GltfSkeleton rest_skel = asset.skeleton;
+    rest_skel.animations.clear();
+    SkinningUBO rest_ubo{};
+    rest_skel.evaluate(0.0f, rest_ubo, 0);
+
+    for (auto& v : asset.mesh.vertices) {
+        const float wsum = v.weights.x + v.weights.y + v.weights.z + v.weights.w;
+        if (wsum > 1e-4f) {
+            const glm::vec4 w = v.weights / wsum;
+            const glm::mat4 sm =
+                w.x * rest_ubo.joint_matrices[std::min(v.joints.x, kMaxSkinJoints - 1u)] +
+                w.y * rest_ubo.joint_matrices[std::min(v.joints.y, kMaxSkinJoints - 1u)] +
+                w.z * rest_ubo.joint_matrices[std::min(v.joints.z, kMaxSkinJoints - 1u)] +
+                w.w * rest_ubo.joint_matrices[std::min(v.joints.w, kMaxSkinJoints - 1u)];
+            v.position = glm::vec3(sm * glm::vec4(v.position, 1.0f));
+            const glm::vec3 n = glm::mat3(sm) * v.normal;
+            const float nlen = glm::length(n);
+            v.normal = (nlen > 1e-5f) ? (n / nlen) : glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+        v.joints = {0u, 0u, 0u, 0u};
+        v.weights = {0.0f, 0.0f, 0.0f, 0.0f};
+    }
 }
 
 void GltfLoader::append_mesh(MeshData& dst, const MeshData& src) {

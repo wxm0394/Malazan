@@ -169,12 +169,12 @@ void build_cobble_textures(uint32_t size, TextureImageData& albedo_ao, TextureIm
             const float sid = stone_id_buf[i];
             const float grime = tile_fbm(u, v, 8, 3, 919);
 
-            // Dark Darujhistan wet basalt/slate cobblestones
-            const float r = (0.045f * (1.0f - m) + (0.14f + 0.08f * sid) * m) * (0.82f + 0.28f * grime);
-            const float g = (0.052f * (1.0f - m) + (0.155f + 0.08f * sid) * m) * (0.82f + 0.28f * grime);
-            const float b = (0.068f * (1.0f - m) + (0.19f + 0.09f * sid) * m) * (0.82f + 0.28f * grime);
-            const float ao = 0.38f + 0.62f * m;
-            const float rough = 0.88f * (1.0f - m) + (0.34f + 0.26f * grime) * m;
+            // Dark Darujhistan wet basalt/slate cobblestones (deepened for chiaroscuro contrast)
+            const float r = (0.028f * (1.0f - m) + (0.095f + 0.062f * sid) * m) * (0.76f + 0.30f * grime);
+            const float g = (0.032f * (1.0f - m) + (0.104f + 0.062f * sid) * m) * (0.76f + 0.30f * grime);
+            const float b = (0.042f * (1.0f - m) + (0.125f + 0.068f * sid) * m) * (0.76f + 0.30f * grime);
+            const float ao = 0.28f + 0.72f * m;
+            const float rough = 0.90f * (1.0f - m) + (0.30f + 0.28f * grime) * m;
 
             const size_t px = i * 4;
             albedo_ao.rgba[px + 0] = to_u8(r);
@@ -224,10 +224,10 @@ void build_stone_textures(uint32_t size, TextureImageData& albedo_ao, TextureIma
 
             const float h = height[i];
             const size_t px = i * 4;
-            albedo_ao.rgba[px + 0] = to_u8(0.19f + 0.16f * h);
-            albedo_ao.rgba[px + 1] = to_u8(0.20f + 0.15f * h);
-            albedo_ao.rgba[px + 2] = to_u8(0.23f + 0.16f * h);
-            albedo_ao.rgba[px + 3] = to_u8(0.55f + 0.45f * h);
+            albedo_ao.rgba[px + 0] = to_u8(0.12f + 0.12f * h);
+            albedo_ao.rgba[px + 1] = to_u8(0.125f + 0.115f * h);
+            albedo_ao.rgba[px + 2] = to_u8(0.145f + 0.12f * h);
+            albedo_ao.rgba[px + 3] = to_u8(0.42f + 0.58f * h);
 
             normal_rgh.rgba[px + 0] = to_u8(nx * 0.5f + 0.5f);
             normal_rgh.rgba[px + 1] = to_u8(ny * 0.5f + 0.5f);

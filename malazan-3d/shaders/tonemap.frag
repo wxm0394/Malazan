@@ -59,10 +59,13 @@ vec3 agxTonemap(vec3 val) {
     val = agxDefaultContrastApprox(val);
     val = agx_mat_inv * val;
 
+    // Gritty dark-fantasy filmic contrast + subtle cool-shadow / warm-highlight split tone
     vec3 luma = vec3(dot(val, vec3(0.2126, 0.7152, 0.0722)));
-    val = pow(max(val, vec3(0.0)), vec3(1.06));
-    val = mix(luma, val, 1.12);
-    return clamp(val, 0.0, 1.0);
+    val = pow(max(val, vec3(0.0)), vec3(1.12));
+    val = mix(luma, val, 1.04);
+    float l = clamp(luma.x, 0.0, 1.0);
+    vec3 splitTint = mix(vec3(0.95, 0.98, 1.04), vec3(1.03, 1.00, 0.96), smoothstep(0.18, 0.78, l));
+    return clamp(val * splitTint, 0.0, 1.0);
 }
 
 vec3 slotAccentColor(int slot) {
@@ -77,14 +80,14 @@ void drawHudBar(inout vec3 color, vec2 uv, vec2 bmin, vec2 bmax, float fillRatio
     if (uv.x >= bmin.x - pad.x && uv.x <= bmax.x + pad.x &&
         uv.y >= bmin.y - pad.y && uv.y <= bmax.y + pad.y) {
         // Dark obsidian frame
-        color = mix(color, vec3(0.04, 0.05, 0.07), 0.78);
+        color = mix(color, vec3(0.04, 0.05, 0.07), 0.82);
         if (uv.x >= bmin.x && uv.x <= bmax.x && uv.y >= bmin.y && uv.y <= bmax.y) {
             float t = (uv.x - bmin.x) / max(bmax.x - bmin.x, 1e-4);
             if (t <= clamp(fillRatio, 0.0, 1.0)) {
                 float grad = 0.82 + 0.28 * (1.0 - (uv.y - bmin.y) / max(bmax.y - bmin.y, 1e-4));
                 color = mix(color, fillCol * grad, 0.92);
             } else {
-                color = mix(color, vec3(0.12, 0.13, 0.16), 0.70);
+                color = mix(color, vec3(0.10, 0.11, 0.14), 0.74);
             }
         }
     }
@@ -97,11 +100,11 @@ void main() {
 
     vec3 mapped = agxTonemap(combined);
 
-    // Subtle dark-fantasy vignette + crimson damage flash + golden parry/block rim
+    // Dark-fantasy cinematic vignette + crimson damage flash + golden parry/block rim
     vec2 centered = inUV * 2.0 - 1.0;
     float r2 = dot(centered, centered);
-    float vignette = 1.0 - r2 * 0.18;
-    mapped *= clamp(vignette, 0.62, 1.0);
+    float vignette = 1.0 - r2 * 0.25;
+    mapped *= clamp(vignette, 0.48, 1.0);
 
     if (pc.damage_vignette > 0.001) {
         float edge = smoothstep(0.22, 1.35, r2) * clamp(pc.damage_vignette, 0.0, 1.0);
@@ -119,7 +122,7 @@ void main() {
 
     if (pc.cast_flash > 0.001) {
         float edge = smoothstep(0.45, 1.40, r2) * clamp(pc.cast_flash, 0.0, 1.0);
-        mapped = mix(mapped, slotAccentColor(pc.active_slot), edge * 0.36);
+        mapped = mix(mapped, slotAccentColor(pc.active_slot), edge * 0.32);
     }
 
     // Aspect-corrected screen-center crosshair, hitmarker & bottom FP-ARPG HUD (zero extra render pass)
@@ -159,9 +162,9 @@ void main() {
         }
 
         // Bottom-left compact HP / Stamina / Mana bars (UV y=1 is bottom in Vulkan NDC)
-        drawHudBar(mapped, inUV, vec2(0.035, 0.885), vec2(0.245, 0.903), pc.hp_ratio,      vec3(0.86, 0.16, 0.20));
-        drawHudBar(mapped, inUV, vec2(0.035, 0.913), vec2(0.215, 0.926), pc.stamina_ratio, vec3(0.32, 0.82, 0.42));
-        drawHudBar(mapped, inUV, vec2(0.035, 0.936), vec2(0.215, 0.949), pc.mana_ratio,    vec3(0.42, 0.56, 1.00));
+        drawHudBar(mapped, inUV, vec2(0.035, 0.885), vec2(0.245, 0.903), pc.hp_ratio,      vec3(0.80, 0.14, 0.18));
+        drawHudBar(mapped, inUV, vec2(0.035, 0.913), vec2(0.215, 0.926), pc.stamina_ratio, vec3(0.28, 0.74, 0.38));
+        drawHudBar(mapped, inUV, vec2(0.035, 0.936), vec2(0.215, 0.949), pc.mana_ratio,    vec3(0.36, 0.50, 0.92));
 
         // Bottom-center 4 Weapon / Warren Slot pills (1=Blade, 2=Meanas, 3=Moranth, 4=BlueFire)
         for (int s = 0; s < 4; ++s) {

@@ -47,7 +47,7 @@ std::filesystem::path find_default_gltf_model(const char* argv0) {
             if (!entry.is_regular_file()) continue;
             const std::string ext = entry.path().extension().string();
             const std::string stem = entry.path().stem().string();
-            if (stem == "enemy_claw" || stem == "boss_commander" || stem == "ally_mage" || stem == "weapon_blade") {
+            if (stem == "enemy_claw" || stem == "boss_commander" || stem == "ally_mage" || stem == "ally_vanguard" || stem == "weapon_blade") {
                 continue; // Reserved for FirstPersonCombat dynamic actor/weapon slots
             }
             if (ext == ".glb" || ext == ".gltf" || ext == ".GLB" || ext == ".GLTF") {
@@ -122,7 +122,8 @@ int main(int argc, char** argv) {
     rpg.initialize();
     const auto rpg_assets = malazan3d::FirstPersonCombat::discover_model_assets(argc > 0 ? argv[0] : nullptr);
     malazan3d::TextureImageData rpg_primary_tex{};
-    rpg.append_scene_geometry(scene, rpg_assets, &rpg_primary_tex);
+    const bool allow_rpg_skel_pool = (!use_demo_rig && model_path.empty());
+    rpg.append_scene_geometry(scene, rpg_assets, &rpg_primary_tex, allow_rpg_skel_pool);
 
     std::string loaded_model_tag;
     malazan3d::GltfLoadResult loaded_asset{};
@@ -172,7 +173,8 @@ int main(int argc, char** argv) {
 
     std::cout << "[Malazan3D] Phase 5 FP-ARPG Ready on GPU: " << vk.gpu_name()
               << " | Hostiles: " << rpg.alive_hostile_count()
-              << " | GasLamps: " << rpg.gas_lamps().size() << "\n"
+              << " | GasLamps: " << rpg.gas_lamps().size()
+              << " | SkinnedActors: " << rpg.skinned_actor_count() << "\n"
               << "[Controls] Enter/左鍵 開始戰鬥 | WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避(無敵幀) | 左鍵 揮砍連擊/施法 | 右鍵長按 格擋/彈反\n"
               << "           1-4 切武器(彎刀/暗影球/莫蘭斯彈/藍火槍) | F 快捷暗影球 | G 快捷莫蘭斯炸彈 | R 重置戰鬥 | V 除錯自由視角 | Esc 釋放/退出\n";
 
@@ -340,9 +342,9 @@ int main(int argc, char** argv) {
         ubo.inv_view_proj = glm::inverse(ubo.view_proj);
         ubo.light_view_proj = light_vp;
         ubo.camera_pos_time = {camera.position(), elapsed};
-        ubo.sun_dir_intensity = {moon_dir, 0.95f};
-        ubo.sun_color_ambient = {0.48f, 0.64f, 0.96f, 0.06f};
-        ubo.fog_color_density = {0.010f, 0.020f, 0.042f, 0.015f};
+        ubo.sun_dir_intensity = {moon_dir, 0.52f};
+        ubo.sun_color_ambient = {0.38f, 0.48f, 0.68f, 0.03f};
+        ubo.fog_color_density = {0.005f, 0.008f, 0.014f, 0.018f};
 
         uint32_t light_idx = 0;
         for (size_t i = 0; i < scene.lanterns.size() && light_idx < malazan3d::kMaxDynamicLights; ++i) {
@@ -356,7 +358,7 @@ int main(int argc, char** argv) {
         const glm::vec3 spell_col = preset_light_color(active_preset);
         const float rift_pulse = 1.0f + 0.22f * std::sin(elapsed * 4.2f);
         ubo.lights[light_idx].position_radius = {scene.rift_origin + glm::vec3(0.0f, 0.4f, 0.0f), 19.0f};
-        ubo.lights[light_idx].color_intensity = {spell_col, 32.0f * rift_pulse};
+        ubo.lights[light_idx].color_intensity = {spell_col, 16.0f * rift_pulse};
         light_idx++;
 
         // Dynamic lights from flying Warren/Moranth projectiles
@@ -380,9 +382,9 @@ int main(int argc, char** argv) {
         part_pc.curl_strength = 3.2f;
 
         malazan3d::PostProcessPush post_pc{};
-        post_pc.exposure = 1.08f;
-        post_pc.bloom_strength = 0.34f;
-        post_pc.threshold = 1.35f;
+        post_pc.exposure = 0.92f;
+        post_pc.bloom_strength = 0.18f;
+        post_pc.threshold = 1.85f;
         post_pc.horizontal = 1;
         post_pc.damage_vignette = std::clamp(rpg.player().damage_flash * 2.1f, 0.0f, 1.0f);
         post_pc.hit_marker = std::clamp(rpg.player().hit_marker_timer * 4.5f, 0.0f, 1.0f);

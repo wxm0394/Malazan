@@ -286,6 +286,115 @@ void test_demo_arcane_sentinel_rig() {
 }
 
 
+void test_rpg_live_gltf_skeletal_skinning_and_offhand_hide() {
+    namespace fs = std::filesystem;
+    // Build a minimal 2-bone skinned + animated .glb on disk to test FirstPersonCombat's [0..63] bone pool
+    const float positions[9] = {0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.25f, 1.5f, 0.0f};
+    const uint8_t joints[12] = {0,1,0,0, 0,1,0,0, 1,0,0,0};
+    const float weights[12] = {0.8f,0.2f,0,0, 0.8f,0.2f,0,0, 1,0,0,0};
+    const uint16_t indices[3] = {0, 1, 2};
+    const float anim_times[2] = {0.0f, 2.0f};
+    const float anim_trans[6] = {0.0f, 0.75f, 0.0f, 0.0f, 1.25f, 0.0f};
+
+    std::vector<uint8_t> bin;
+    auto append_aligned = [&](const void* data, size_t n) -> size_t {
+        while ((bin.size() % 4u) != 0u) bin.push_back(0);
+        const size_t off = bin.size();
+        bin.resize(off + n);
+        std::memcpy(bin.data() + off, data, n);
+        return off;
+    };
+    const size_t off_pos = append_aligned(positions, sizeof(positions));
+    const size_t off_jnt = append_aligned(joints, sizeof(joints));
+    const size_t off_wgt = append_aligned(weights, sizeof(weights));
+    const size_t off_idx = append_aligned(indices, sizeof(indices));
+    const size_t off_tm  = append_aligned(anim_times, sizeof(anim_times));
+    const size_t off_tr  = append_aligned(anim_trans, sizeof(anim_trans));
+    while ((bin.size() % 4u) != 0u) bin.push_back(0);
+
+    std::string json = R"({
+      "asset": {"version": "2.0"},
+      "scene": 0,
+      "scenes": [{"nodes": [0, 1]}],
+      "nodes": [
+        {"mesh": 0, "skin": 0},
+        {"translation": [0.0, 0.0, 0.0], "children": [2]},
+        {"translation": [0.0, 0.75, 0.0]}
+      ],
+      "skins": [{"joints": [1, 2]}],
+      "animations": [{
+        "name": "walk_cycle",
+        "samplers": [{"input": 4, "output": 5, "interpolation": "LINEAR"}],
+        "channels": [{"sampler": 0, "target": {"node": 2, "path": "translation"}}]
+      }],
+      "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2}, "indices": 3}]}],
+      "buffers": [{"byteLength": )" + std::to_string(bin.size()) + R"(}],
+      "bufferViews": [
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_pos) + R"(, "byteLength": 36},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_jnt) + R"(, "byteLength": 12},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_wgt) + R"(, "byteLength": 48},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_idx) + R"(, "byteLength": 6},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_tm)  + R"(, "byteLength": 8},
+        {"buffer": 0, "byteOffset": )" + std::to_string(off_tr)  + R"(, "byteLength": 24}
+      ],
+      "accessors": [
+        {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+        {"bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4"},
+        {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"},
+        {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"},
+        {"bufferView": 4, "componentType": 5126, "count": 2, "type": "SCALAR"},
+        {"bufferView": 5, "componentType": 5126, "count": 2, "type": "VEC3"}
+      ]
+    })";
+    while ((json.size() % 4u) != 0u) json.push_back(' ');
+
+    const uint32_t total_len = 12u + 8u + static_cast<uint32_t>(json.size()) + 8u + static_cast<uint32_t>(bin.size());
+    const fs::path tmp_glb = fs::temp_directory_path() / "malazan3d_test_rpg_skin.glb";
+    {
+        std::ofstream out(tmp_glb, std::ios::binary);
+        auto write_u32 = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+        write_u32(0x46546C67u);
+        write_u32(2u);
+        write_u32(total_len);
+        write_u32(static_cast<uint32_t>(json.size()));
+        write_u32(0x4E4F534Au);
+        out.write(json.data(), static_cast<std::streamsize>(json.size()));
+        write_u32(static_cast<uint32_t>(bin.size()));
+        write_u32(0x004E4942u);
+        out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+    }
+
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    malazan3d::RpgModelAssets assets{};
+    assets.enemy_claw = tmp_glb;
+    rpg.append_scene_geometry(scene, assets, nullptr, true);
+    fs::remove(tmp_glb);
+
+    expect(rpg.used_external_enemy_glb(), "FirstPersonCombat loaded external rigged enemy_claw.glb");
+    expect(rpg.skinned_actor_count() >= 2, "Skinned glTF actors allocated live bones in SkinningUBO [0..63]");
+
+    rpg.start_battle();
+    malazan3d::SkinningUBO skin{};
+    rpg.update(0.016f, 0.25f, malazan3d::PlayerInputState{}, skin);
+    const glm::vec3 oh_pos_blade = glm::vec3(skin.joint_matrices[malazan3d::FirstPersonCombat::kOffhandFocusJoint][3]);
+    expect(oh_pos_blade.y < -20.0f, "Offhand focus hidden while wielding Blade (no floating white cube)");
+
+    // Find the first alive Wave 1 skinned hostile and verify its child bone animates between t=0.25s and t=1.25s
+    uint32_t live_child_bone = 1;
+    for (const auto& a : rpg.actors()) {
+        if (a.alive && a.hostile && a.skel_index >= 0 && a.skel_bone_count >= 2) {
+            live_child_bone = a.skel_bone_offset + 1;
+            break;
+        }
+    }
+    const glm::vec3 b1_t0 = glm::vec3(skin.joint_matrices[live_child_bone][3]);
+    rpg.update(0.016f, 1.25f, malazan3d::PlayerInputState{}, skin);
+    const glm::vec3 b1_t1 = glm::vec3(skin.joint_matrices[live_child_bone][3]);
+    expect(glm::length(b1_t1 - b1_t0) > 0.01f, "Live glTF multi-bone skeletal animation updates SkinningUBO[0..63]");
+}
+
 void test_first_person_rpg_combat() {
     auto scene = malazan3d::build_darujhistan_courtyard();
     const size_t base_verts = scene.mesh.vertices.size();
@@ -487,6 +596,7 @@ int main() {
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();
     test_demo_arcane_sentinel_rig();
+    test_rpg_live_gltf_skeletal_skinning_and_offhand_hide();
     test_spirv_binaries_valid();
 
     if (g_failures == 0) {
