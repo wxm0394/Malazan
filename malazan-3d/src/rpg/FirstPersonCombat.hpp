@@ -28,6 +28,8 @@ struct BattleStats {
     float elapsed_seconds = 0.0f;
     int kills = 0;
     int parries = 0;
+    int ripostes = 0;
+    int guard_breaks = 0;
     int dodges = 0;
     int gas_chains = 0;
     float damage_taken = 0.0f;
@@ -44,10 +46,21 @@ enum class WeaponSlot : uint8_t {
 enum class EnemyAIState : uint8_t {
     Idle      = 0,
     Chase     = 1,
-    Windup    = 2,
-    Recover   = 3,
-    Staggered = 4,
-    Dead      = 5
+    Strafe    = 2, // Tactical ring circling while waiting for an Attack Token
+    Windup    = 3,
+    Recover   = 4,
+    Staggered = 5,
+    Exposed   = 6, // Posture broken — vulnerable to 2.2x Riposte finisher
+    Dead      = 7
+};
+
+enum class EnemyArchetype : uint8_t {
+    Assassin      = 0, // Agile flanker, strafes & occasionally guards
+    Duelist       = 1, // Disciplined guard stance — blocks light attacks until guard-broken
+    Sapper        = 2, // Mid-range Moranth bomber / skirmisher
+    BossCommander = 3, // High posture, alternates parriable combos & crimson unblockable cleaves
+    AllyMage      = 4, // Quick Ben ranged Warren caster
+    AllyVanguard  = 5  // Melee ally fighter
 };
 
 enum class MeleePhase : uint8_t {
@@ -55,6 +68,36 @@ enum class MeleePhase : uint8_t {
     Windup   = 1,
     Active   = 2,
     Recovery = 3
+};
+
+enum class MeleeAttackKind : uint8_t {
+    Light1  = 0,
+    Light2  = 1,
+    Light3  = 2,
+    Heavy   = 3, // Charged heavy cleave (breaks guard, high posture damage)
+    Kick    = 4, // E-key shove/kick (fast guard break, huge knockback + wall/lamp slam)
+    Riposte = 5  // High-damage finisher on Exposed enemy
+};
+
+enum class BufferedInput : uint8_t {
+    None        = 0,
+    LightAttack = 1,
+    HeavyAttack = 2,
+    Kick        = 3,
+    Dodge       = 4
+};
+
+struct CombatActionDef {
+    float windup = 0.10f;
+    float active = 0.15f;
+    float recovery = 0.18f;
+    float stamina_cost = 12.0f;
+    float damage = 26.0f;
+    float posture_damage = 22.0f;
+    float reach = 3.45f;
+    float knock_speed = 4.8f;
+    float lunge_speed = 0.0f;
+    bool breaks_guard = false;
 };
 
 struct AABB3 {
@@ -108,7 +151,19 @@ struct RpgActor {
     float attack_damage = 14.0f;
 
     bool is_ranged = false;
+    EnemyArchetype archetype = EnemyArchetype::Assassin;
     EnemyAIState ai_state = EnemyAIState::Idle;
+    float posture = 0.0f;
+    float max_posture = 100.0f;
+    float posture_decay_delay = 0.0f;
+    bool blocking = false;
+    float block_timer = 0.0f;
+    bool attack_unblockable = false;
+    bool has_attack_token = false;
+    float strafe_dir = 1.0f;
+    float strafe_timer = 0.0f;
+    int attack_counter = 0;
+
     float state_timer = 0.0f;
     float hit_flash_timer = 0.0f;
     float attack_cooldown = 0.0f;
@@ -123,6 +178,7 @@ struct RpgActor {
 struct RpgProjectile {
     bool active = false;
     bool from_player = true;
+    bool hostile_projectile = false;
     bool is_bomb = false;
     WarrenSpellPreset preset = WarrenSpellPreset::MeanasShadow;
     glm::vec3 position{0.0f};
@@ -141,6 +197,9 @@ struct PlayerInputState {
     bool jump_pressed = false;
     bool dodge_pressed = false;
     bool primary_attack_pressed = false;
+    bool primary_attack_held = false;
+    bool kick_pressed = false;
+    bool lock_toggle_pressed = false;
     bool block_held = false;
     bool quick_warren_pressed = false;
     bool quick_bomb_pressed = false;
@@ -165,13 +224,20 @@ struct PlayerState {
 
     WeaponSlot active_slot = WeaponSlot::Blade;
 
-    // Melee combo state
+    // Melee combo, heavy charge, kick/riposte & input buffer
     MeleePhase melee_phase = MeleePhase::Ready;
+    MeleeAttackKind attack_kind = MeleeAttackKind::Light1;
     int combo_step = 0; // 0, 1, 2
     float melee_timer = 0.0f;
     float combo_reset_timer = 0.0f;
-    uint32_t melee_hit_mask = 0; // Bitmask of actors already hit during current active swing
+    float heavy_charge = 0.0f;      // 0..1 while holding LMB on Blade
+    bool charging_heavy = false;
+    BufferedInput buffered_input = BufferedInput::None;
+    float buffer_timer = 0.0f;
+    uint32_t melee_hit_mask = 0;    // Bitmask of actors already hit during current active swing
     float hit_marker_timer = 0.0f;
+    float hit_dir_angle = 0.0f;     // Relative angle to last incoming attacker
+    float hit_dir_alpha = 0.0f;
 
     // Block / parry / dodge
     bool blocking = false;
@@ -282,6 +348,12 @@ public:
     [[nodiscard]] size_t alive_ally_count() const;
     [[nodiscard]] const std::vector<CylinderCollider>& pillars() const { return pillars_; }
     [[nodiscard]] bool enemy_windup_nearby() const;
+    // 0=none, 1=parriable windup (amber), 2=unblockable heavy windup (crimson)
+    [[nodiscard]] int enemy_windup_alert_level() const;
+    [[nodiscard]] int locked_target_index() const { return locked_actor_idx_; }
+    [[nodiscard]] int focused_target_index() const;
+    void toggle_target_lock();
+    static CombatActionDef action_def(MeleeAttackKind kind);
     [[nodiscard]] bool used_external_enemy_glb() const { return loaded_enemy_glb_; }
     [[nodiscard]] bool used_external_ally_glb() const { return loaded_ally_glb_; }
     [[nodiscard]] bool used_external_weapon_glb() const { return loaded_weapon_glb_; }
@@ -299,18 +371,20 @@ public:
 private:
     void resolve_player_movement(float dt, const PlayerInputState& input);
     void resolve_player_combat(float dt, const PlayerInputState& input);
+    void start_melee_attack(MeleeAttackKind kind);
     void perform_melee_hit_check();
     void fire_projectile(WeaponSlot slot);
     void update_projectiles(float dt);
-    void detonate_explosion(const glm::vec3& pos, float radius, float damage, WarrenSpellPreset preset, bool can_chain_gas, bool from_player = true);
+    void detonate_explosion(const glm::vec3& pos, float radius, float damage, WarrenSpellPreset preset, bool can_chain_gas, bool from_player = true, bool hostile_blast = false);
     void activate_wave(int wave_num);
     void advance_battle_phase(float dt);
     void finalize_battle(bool victory);
     void update_actors(float dt);
-    void fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos);
+    void fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos, bool hostile_bomb = false);
     void update_skinning(float elapsed, SkinningUBO& skin_ubo) const;
-    void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker);
-    void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger, bool from_player = true);
+    void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker, bool unblockable = false);
+    void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger, bool from_player = true, float posture_dmg = 0.0f, bool breaks_guard = false);
+    void apply_posture_damage(RpgActor& actor, float posture_dmg);
 
     [[nodiscard]] float support_height_at(float x, float z, float current_y, float radius) const;
     [[nodiscard]] bool collides_building_wall(const glm::vec3& pos, float radius, float player_height) const;
@@ -352,6 +426,11 @@ private:
     bool loaded_boss_glb_ = false;
     bool loaded_ally_glb_ = false;
     bool loaded_weapon_glb_ = false;
+
+    int locked_actor_idx_ = -1;
+    int last_hit_actor_idx_ = -1;
+    float last_hit_focus_timer_ = 0.0f;
+    static constexpr int kMaxAttackTokens = 2;
 
     std::string last_event_msg_ = "Press [Enter] or LMB to Start";
 };

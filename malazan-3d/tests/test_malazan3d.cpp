@@ -31,7 +31,7 @@ void test_gpu_struct_alignment() {
     expect(sizeof(malazan3d::SkinningUBO) == malazan3d::kMaxSkinJoints * 64, "SkinningUBO size == 8192 (128 mat4)");
     expect(sizeof(malazan3d::ParticleGPU) == 64, "ParticleGPU size == 64");
     expect(sizeof(malazan3d::ParticleComputePush) <= 128, "ParticleComputePush fits in 128B Vulkan minimum push constants");
-    expect(sizeof(malazan3d::PostProcessPush) == 64, "PostProcessPush size == 64");
+    expect(sizeof(malazan3d::PostProcessPush) == 96, "PostProcessPush size == 96");
 }
 
 void test_camera_vulkan_clip_space() {
@@ -585,6 +585,64 @@ void test_spirv_binaries_valid() {
 
 } // namespace
 
+
+void test_phase6a_combat_depth() {
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    rpg.append_scene_geometry(scene, {}, nullptr, false);
+
+    malazan3d::SkinningUBO skin{};
+    rpg.start_battle();
+
+    // 1. Verify data-driven action table (Heavy & Kick break guard, Riposte has critical damage)
+    const auto light_def = malazan3d::FirstPersonCombat::action_def(malazan3d::MeleeAttackKind::Light1);
+    const auto heavy_def = malazan3d::FirstPersonCombat::action_def(malazan3d::MeleeAttackKind::Heavy);
+    const auto kick_def  = malazan3d::FirstPersonCombat::action_def(malazan3d::MeleeAttackKind::Kick);
+    const auto rip_def   = malazan3d::FirstPersonCombat::action_def(malazan3d::MeleeAttackKind::Riposte);
+    expect(!light_def.breaks_guard && heavy_def.breaks_guard && kick_def.breaks_guard,
+           "Phase 6A: Heavy & Kick break guard while Light does not");
+    expect(rip_def.damage > heavy_def.damage && heavy_def.posture_damage > light_def.posture_damage,
+           "Phase 6A: Riposte deals critical damage and Heavy deals superior posture damage");
+
+    // 2. Verify Charged Heavy Attack via LMB hold >= 0.34s
+    {
+        malazan3d::PlayerInputState hold{};
+        hold.primary_attack_pressed = true;
+        hold.primary_attack_held = true;
+        rpg.update(0.02f, 0.02f, hold, skin);
+        expect(rpg.player().charging_heavy, "Phase 6A: Holding LMB enters Heavy Charge state");
+        hold.primary_attack_pressed = false;
+        for (int i = 0; i < 20; ++i) {
+            rpg.update(0.02f, 0.04f + 0.02f * i, hold, skin);
+        }
+        expect(rpg.player().attack_kind == malazan3d::MeleeAttackKind::Heavy,
+               "Phase 6A: Full LMB hold unleashes Charged Heavy attack");
+    }
+
+    // 3. Verify E-key Kick & Target Lock-On
+    rpg.reset_encounter(true);
+    {
+        malazan3d::PlayerInputState lock_inp{};
+        lock_inp.lock_toggle_pressed = true;
+        rpg.update(0.02f, 0.02f, lock_inp, skin);
+        expect(rpg.locked_target_index() >= 0, "Phase 6A: Tab/MMB locks onto visible hostile");
+
+        malazan3d::PlayerInputState kick_inp{};
+        kick_inp.kick_pressed = true;
+        rpg.update(0.02f, 0.04f, kick_inp, skin);
+        expect(rpg.player().attack_kind == malazan3d::MeleeAttackKind::Kick,
+               "Phase 6A: E key triggers Kick guard-breaker");
+    }
+
+    // 4. Verify Attack Token cap (<= 2 hostiles hold attack tokens simultaneously)
+    int token_count = 0;
+    for (const auto& a : rpg.actors()) {
+        if (a.alive && a.hostile && a.has_attack_token) ++token_count;
+    }
+    expect(token_count <= 2, "Phase 6A: Attack Token scheduler caps simultaneous player attackers <= 2");
+}
+
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
@@ -592,6 +650,7 @@ int main() {
     test_tactical_bridge_ecs_and_skinning();
     test_first_person_rpg_combat();
     test_full_battle_loop_demo();
+    test_phase6a_combat_depth();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

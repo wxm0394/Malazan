@@ -94,13 +94,22 @@ struct alignas(16) PostProcessPush {
     int32_t active_slot = 0;    // 0=Blade, 1=MeanasBolt, 2=MoranthBomb, 3=BlueFire
     float cast_flash = 0.0f;
     float blocking_alpha = 0.0f;
-    float pad0 = 0.0f;
+    float charge_ratio = 0.0f;  // Phase 6A: 0..1 heavy attack charge indicator
+    // Phase 6A: Target Lock-On HP/Posture HUD + Directional Hit Indicator (96B <= 128B Vulkan floor)
+    float target_hp_ratio = 0.0f;
+    float target_posture_ratio = 0.0f;
+    int32_t target_flags = 0;   // bit0=visible/locked, bit1=exposed(riposte), bit2=blocking, bit3=unblockable
+    float hit_dir_angle = 0.0f; // radians relative to player forward (0=front, +pi/2=right)
+    float hit_dir_alpha = 0.0f;
+    float pad1 = 0.0f;
+    float pad2 = 0.0f;
+    float pad3 = 0.0f;
 };
 
 static_assert(sizeof(DynamicLightGPU) == 32, "DynamicLightGPU must match std140/std430 32-byte stride");
 static_assert(sizeof(SkinningUBO) == kMaxSkinJoints * 64, "SkinningUBO must match std140 mat4[128] layout");
 static_assert(sizeof(ParticleGPU) == 64, "ParticleGPU must match std430 64-byte stride");
 static_assert(sizeof(ParticleComputePush) == 48, "ParticleComputePush must fit in 128-byte push constants");
-static_assert(sizeof(PostProcessPush) == 64, "PostProcessPush must be 64 bytes");
+static_assert(sizeof(PostProcessPush) == 96, "PostProcessPush must be 96 bytes");
 
 } // namespace malazan3d

@@ -184,6 +184,7 @@ int main(int argc, char** argv) {
 
     auto active_preset = malazan3d::WarrenSpellPreset::BlueFireGas;
     bool running = true;
+    bool lmb_held = false;
     bool rmb_held = false;
     float burst_flash = 0.0f;
     glm::vec3 burst_pos = scene.rift_origin;
@@ -218,6 +219,7 @@ int main(int argc, char** argv) {
                 vk.request_resize();
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 if (ev.button.button == SDL_BUTTON_LEFT) {
+                    lmb_held = true;
                     if (!mouse_captured && !free_fly_mode) {
                         mouse_captured = true;
                         SDL_SetWindowRelativeMouseMode(window, true);
@@ -228,6 +230,8 @@ int main(int argc, char** argv) {
                             input.primary_attack_pressed = true;
                         }
                     }
+                } else if (ev.button.button == SDL_BUTTON_MIDDLE) {
+                    if (!free_fly_mode) input.lock_toggle_pressed = true;
                 } else if (ev.button.button == SDL_BUTTON_RIGHT) {
                     rmb_held = true;
                     if (free_fly_mode) {
@@ -235,7 +239,9 @@ int main(int argc, char** argv) {
                     }
                 }
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-                if (ev.button.button == SDL_BUTTON_RIGHT) {
+                if (ev.button.button == SDL_BUTTON_LEFT) {
+                    lmb_held = false;
+                } else if (ev.button.button == SDL_BUTTON_RIGHT) {
                     rmb_held = false;
                     if (free_fly_mode) {
                         SDL_SetWindowRelativeMouseMode(window, false);
@@ -284,6 +290,10 @@ int main(int argc, char** argv) {
                     if (!free_fly_mode) input.jump_pressed = true;
                 } else if (ev.key.key == SDLK_Q) {
                     if (!free_fly_mode) input.dodge_pressed = true;
+                } else if (ev.key.key == SDLK_E) {
+                    if (!free_fly_mode) input.kick_pressed = true;
+                } else if (ev.key.key == SDLK_TAB) {
+                    if (!free_fly_mode) input.lock_toggle_pressed = true;
                 } else if (ev.key.key == SDLK_F) {
                     if (!free_fly_mode) input.quick_warren_pressed = true;
                 } else if (ev.key.key == SDLK_G) {
@@ -308,6 +318,7 @@ int main(int argc, char** argv) {
             input.move_forward = fwd;
             input.move_right = right;
             input.sprint = sprint;
+            input.primary_attack_held = lmb_held;
             input.block_held = rmb_held;
         }
 
@@ -396,10 +407,27 @@ int main(int argc, char** argv) {
         post_pc.active_slot = static_cast<int32_t>(rpg.player().active_slot);
         post_pc.cast_flash = std::clamp(rpg.player().cast_flash, 0.0f, 1.0f);
         post_pc.blocking_alpha = std::clamp(rpg.player().block_alpha, 0.0f, 1.0f);
+        post_pc.charge_ratio = std::clamp(rpg.player().heavy_charge, 0.0f, 1.0f);
+        post_pc.hit_dir_angle = rpg.player().hit_dir_angle;
+        post_pc.hit_dir_alpha = std::clamp(rpg.player().hit_dir_alpha, 0.0f, 1.0f);
+        const int fidx = rpg.focused_target_index();
+        if (!free_fly_mode && fidx >= 0 && fidx < static_cast<int>(rpg.actors().size())) {
+            const auto& tgt = rpg.actors()[static_cast<size_t>(fidx)];
+            post_pc.target_hp_ratio = std::clamp(tgt.hp / std::max(1.0f, tgt.max_hp), 0.0f, 1.0f);
+            post_pc.target_posture_ratio = std::clamp(tgt.posture / std::max(1.0f, tgt.max_posture), 0.0f, 1.0f);
+            int32_t flags = 1;
+            if (tgt.ai_state == malazan3d::EnemyAIState::Exposed) flags |= 2;
+            if (tgt.blocking) flags |= 4;
+            if (tgt.ai_state == malazan3d::EnemyAIState::Windup && tgt.attack_unblockable) flags |= 8;
+            post_pc.target_flags = flags;
+        }
+        const int alert_lvl = rpg.enemy_windup_alert_level();
         if (free_fly_mode) {
             post_pc.crosshair_mode = 0;
-        } else if (rpg.enemy_windup_nearby()) {
-            post_pc.crosshair_mode = 3;
+        } else if (alert_lvl >= 2) {
+            post_pc.crosshair_mode = 4; // Crimson unblockable cleave alert
+        } else if (alert_lvl == 1) {
+            post_pc.crosshair_mode = 3; // Amber parriable attack alert
         } else if (rpg.player().blocking) {
             post_pc.crosshair_mode = 2;
         } else {
