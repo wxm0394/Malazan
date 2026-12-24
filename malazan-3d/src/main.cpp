@@ -1,13 +1,14 @@
 #include "assets/GltfLoader.hpp"
 #include "core/Types.hpp"
 #include "rhi/VulkanContext.hpp"
+#include "rpg/FirstPersonCombat.hpp"
 #include "scene/Camera.hpp"
 #include "scene/ProceduralMesh.hpp"
-#include "tactical/TacticalBridge.hpp"
 
 #include <SDL3/SDL.h>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -100,7 +101,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "Malazan 3D Phase 4 (Vulkan 1.2 + 3D Tactical Isometric + Live malazan-engine ECS)",
+        "Malazan 3D Phase 5 (First-Person Real-Time Action RPG | Vulkan 1.2 + MoltenVK)",
         1280, 720,
         SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -112,10 +113,10 @@ int main(int argc, char** argv) {
 
     auto scene = malazan3d::build_darujhistan_courtyard();
 
-    // Phase 4: Initialize live malazan-engine ECS tactical battlefield and append 3D rooftops, actors, and rings
-    malazan3d::TacticalBridge tactical;
-    tactical.initialize();
-    tactical.append_tactical_geometry(scene);
+    // Phase 5: First-Person Real-Time Action RPG combat engine using malazan-engine world/actor/gas-lamp data
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    rpg.append_scene_geometry(scene);
 
     std::string loaded_model_tag;
     malazan3d::GltfLoadResult loaded_asset{};
@@ -128,7 +129,6 @@ int main(int argc, char** argv) {
             gltf_tex_ptr = &loaded_asset.base_color_texture;
         }
         loaded_model_tag = " | DemoRig";
-        std::cout << "[Malazan3D] Loaded built-in 3-bone animated Arcane Sentinel (--demo-rig)\n";
     } else if (!model_path.empty()) {
         loaded_asset = malazan3d::GltfLoader::load_file(model_path);
         if (loaded_asset.ok) {
@@ -138,9 +138,6 @@ int main(int argc, char** argv) {
                 gltf_tex_ptr = &loaded_asset.base_color_texture;
             }
             loaded_model_tag = " | glTF: " + model_path.filename().string();
-            std::cout << "[Malazan3D] Loaded glTF 2.0 asset: " << model_path
-                      << " (" << loaded_asset.mesh.vertices.size() << " verts, "
-                      << (loaded_asset.mesh.indices.size() / 3) << " tris)\n";
         } else {
             std::cerr << "[Malazan3D] Failed to load glTF '" << model_path << "': " << loaded_asset.error << "\n";
         }
@@ -157,24 +154,25 @@ int main(int argc, char** argv) {
     }
 
     const bool has_gltf_skin = loaded_asset.ok && loaded_asset.skeleton.has_skin();
+    bool free_fly_mode = start_free_fly;
+    bool mouse_captured = !free_fly_mode;
+    if (mouse_captured) {
+        SDL_SetWindowRelativeMouseMode(window, true);
+    }
 
-    std::cout << "[Malazan3D] Ready on GPU: " << vk.gpu_name()
-              << " | Tactical ECS Actors: " << tactical.alive_actor_count()
-              << " | ShadowMap: " << malazan3d::kShadowMapSize << "x" << malazan3d::kShadowMapSize << " (live tactical)\n"
-              << "[Controls] [V] 切换战术/自由视角 | [左键] 移动/锁定目标 | [方向键] 战术移动 | [F] 沃伦法术 | [G] 莫兰斯炸药 | [R] 屋顶伏击 | [Y] 切换小队 | [H] 警戒 | [Space] 待命 | [C] 聚焦主角 | [1/2/3] 粒子预设\n";
+    std::cout << "[Malazan3D] Phase 5 FP-ARPG Ready on GPU: " << vk.gpu_name()
+              << " | Hostiles: " << rpg.alive_hostile_count()
+              << " | GasLamps: " << rpg.gas_lamps().size() << "\n"
+              << "[Controls] Enter/左鍵 開始戰鬥 | WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避(無敵幀) | 左鍵 揮砍連擊/施法 | 右鍵長按 格擋/彈反\n"
+              << "           1-4 切武器(彎刀/暗影球/莫蘭斯彈/藍火槍) | F 快捷暗影球 | G 快捷莫蘭斯炸彈 | R 重置戰鬥 | V 除錯自由視角 | Esc 釋放/退出\n";
 
     malazan3d::Camera camera;
-    if (start_free_fly) {
-        camera.set_mode(malazan3d::CameraMode::FreeFly);
-        camera.look_at({0.0f, 4.4f, 15.2f}, {0.0f, 2.1f, 0.0f});
-    } else {
-        camera.set_mode(malazan3d::CameraMode::TacticalIsometric);
-        camera.focus_tactical(tactical.controlled_world_pos(), true);
-    }
+    camera.set_mode(malazan3d::CameraMode::FreeFly);
+    rpg.apply_to_camera(camera);
 
     auto active_preset = malazan3d::WarrenSpellPreset::BlueFireGas;
     bool running = true;
-    bool looking = false;
+    bool rmb_held = false;
     float burst_flash = 0.0f;
     glm::vec3 burst_pos = scene.rift_origin;
 
@@ -198,11 +196,7 @@ int main(int argc, char** argv) {
         fps_frames++;
 
         float trigger_burst = 0.0f;
-
-        int win_w = 1280, win_h = 720;
-        SDL_GetWindowSize(window, &win_w, &win_h);
-        const float fwin_w = static_cast<float>(std::max(1, win_w));
-        const float fwin_h = static_cast<float>(std::max(1, win_h));
+        malazan3d::PlayerInputState input{};
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -210,91 +204,84 @@ int main(int argc, char** argv) {
                 running = false;
             } else if (ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 vk.request_resize();
-            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_RIGHT) {
-                looking = true;
-                SDL_SetWindowRelativeMouseMode(window, true);
-            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_RIGHT) {
-                looking = false;
-                SDL_SetWindowRelativeMouseMode(window, false);
-            } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-                if (looking) {
-                    if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                        camera.orbit_tactical(ev.motion.xrel * 0.0045f, ev.motion.yrel * 0.0035f);
-                    } else {
-                        camera.rotate(ev.motion.xrel * 0.0028f, -ev.motion.yrel * 0.0028f);
-                    }
-                } else if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                    const float pick_y = malazan3d::TacticalBridge::elevation_to_y(tactical.controlled_elevation());
-                    auto hit = camera.screen_to_plane(ev.motion.x, ev.motion.y, fwin_w, fwin_h, pick_y);
-                    tactical.set_hover_world_pos(hit);
-                }
-            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
-                if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                    // Try controlled elevation first, fallback to street plane
-                    const float pick_y = malazan3d::TacticalBridge::elevation_to_y(tactical.controlled_elevation());
-                    auto hit = camera.screen_to_plane(ev.button.x, ev.button.y, fwin_w, fwin_h, pick_y);
-                    if (!hit.has_value() || !tactical.world_to_grid(*hit).has_value()) {
-                        hit = camera.screen_to_plane(ev.button.x, ev.button.y, fwin_w, fwin_h, malazan3d::TacticalBridge::kStreetY);
-                    }
-                    if (hit.has_value()) {
-                        if (auto tile = tactical.world_to_grid(*hit); tile.has_value()) {
-                            tactical.handle_tile_click(*tile);
+            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (!mouse_captured && !free_fly_mode) {
+                        mouse_captured = true;
+                        SDL_SetWindowRelativeMouseMode(window, true);
+                    } else if (!free_fly_mode) {
+                        if (rpg.battle_phase() == malazan3d::BattlePhase::Briefing) {
+                            rpg.start_battle();
+                        } else {
+                            input.primary_attack_pressed = true;
                         }
                     }
+                } else if (ev.button.button == SDL_BUTTON_RIGHT) {
+                    rmb_held = true;
+                    if (free_fly_mode) {
+                        SDL_SetWindowRelativeMouseMode(window, true);
+                    }
+                }
+            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                if (ev.button.button == SDL_BUTTON_RIGHT) {
+                    rmb_held = false;
+                    if (free_fly_mode) {
+                        SDL_SetWindowRelativeMouseMode(window, false);
+                    }
+                }
+            } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+                if (free_fly_mode) {
+                    if (rmb_held) {
+                        camera.rotate(ev.motion.xrel * 0.0028f, -ev.motion.yrel * 0.0028f);
+                    }
+                } else if (mouse_captured) {
+                    rpg.rotate_look(ev.motion.xrel * 0.0026f, -ev.motion.yrel * 0.0026f);
                 }
             } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
-                if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                    camera.zoom_tactical(ev.wheel.y);
-                } else {
+                if (free_fly_mode) {
                     camera.adjust_speed(ev.wheel.y);
+                } else if (ev.wheel.y > 0.1f) {
+                    rpg.cycle_weapon_slot(1);
+                } else if (ev.wheel.y < -0.1f) {
+                    rpg.cycle_weapon_slot(-1);
                 }
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-                if (ev.key.key == SDLK_ESCAPE) running = false;
-                else if (ev.key.key == SDLK_V) {
-                    camera.toggle_mode();
-                    if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                        camera.focus_tactical(tactical.controlled_world_pos(), false);
-                    }
-                }
-                else if (ev.key.key == SDLK_C) {
-                    camera.focus_tactical(tactical.controlled_world_pos(), false);
-                }
-                else if (ev.key.key == SDLK_1) active_preset = malazan3d::WarrenSpellPreset::BlueFireGas;
-                else if (ev.key.key == SDLK_2) active_preset = malazan3d::WarrenSpellPreset::MeanasShadow;
-                else if (ev.key.key == SDLK_3) active_preset = malazan3d::WarrenSpellPreset::TelasFirestorm;
-                else if (ev.key.key == SDLK_UP)    tactical.dispatch_action(Malazan::GameAction::MoveNorth);
-                else if (ev.key.key == SDLK_DOWN)  tactical.dispatch_action(Malazan::GameAction::MoveSouth);
-                else if (ev.key.key == SDLK_LEFT)  tactical.dispatch_action(Malazan::GameAction::MoveWest);
-                else if (ev.key.key == SDLK_RIGHT) tactical.dispatch_action(Malazan::GameAction::MoveEast);
-                else if (ev.key.key == SDLK_F)     tactical.dispatch_action(Malazan::GameAction::CastWarren);
-                else if (ev.key.key == SDLK_G)     tactical.dispatch_action(Malazan::GameAction::ThrowMoranth);
-                else if (ev.key.key == SDLK_R)     tactical.dispatch_action(Malazan::GameAction::PlungingAmbush);
-                else if (ev.key.key == SDLK_H)     tactical.dispatch_action(Malazan::GameAction::Overwatch);
-                else if (ev.key.key == SDLK_Y) {
-                    tactical.dispatch_action(Malazan::GameAction::CycleSquad);
-                    if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                        camera.focus_tactical(tactical.controlled_world_pos(), false);
-                    }
-                }
-                else if (ev.key.key == SDLK_SPACE) {
-                    if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-                        tactical.dispatch_action(Malazan::GameAction::Wait);
+                if (ev.key.key == SDLK_ESCAPE) {
+                    if (mouse_captured && !free_fly_mode) {
+                        mouse_captured = false;
+                        SDL_SetWindowRelativeMouseMode(window, false);
                     } else {
-                        trigger_burst = 1.0f;
-                        burst_flash = 1.0f;
-                        burst_pos = camera.position() + camera.forward() * 6.5f;
-                        burst_pos.y = std::max(burst_pos.y, 1.4f);
+                        running = false;
                     }
+                } else if (ev.key.key == SDLK_V) {
+                    free_fly_mode = !free_fly_mode;
+                    mouse_captured = !free_fly_mode;
+                    SDL_SetWindowRelativeMouseMode(window, mouse_captured);
+                } else if (ev.key.key == SDLK_1) {
+                    rpg.select_weapon_slot(malazan3d::WeaponSlot::Blade);
+                } else if (ev.key.key == SDLK_2) {
+                    rpg.select_weapon_slot(malazan3d::WeaponSlot::MeanasBolt);
+                    active_preset = malazan3d::WarrenSpellPreset::MeanasShadow;
+                } else if (ev.key.key == SDLK_3) {
+                    rpg.select_weapon_slot(malazan3d::WeaponSlot::MoranthBomb);
+                    active_preset = malazan3d::WarrenSpellPreset::TelasFirestorm;
+                } else if (ev.key.key == SDLK_4) {
+                    rpg.select_weapon_slot(malazan3d::WeaponSlot::BlueFire);
+                    active_preset = malazan3d::WarrenSpellPreset::BlueFireGas;
+                } else if (ev.key.key == SDLK_SPACE) {
+                    if (!free_fly_mode) input.jump_pressed = true;
+                } else if (ev.key.key == SDLK_Q) {
+                    if (!free_fly_mode) input.dodge_pressed = true;
+                } else if (ev.key.key == SDLK_F) {
+                    if (!free_fly_mode) input.quick_warren_pressed = true;
+                } else if (ev.key.key == SDLK_G) {
+                    if (!free_fly_mode) input.quick_bomb_pressed = true;
+                } else if (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) {
+                    if (!free_fly_mode) rpg.start_battle();
+                } else if (ev.key.key == SDLK_R) {
+                    rpg.reset_encounter(true);
                 }
             }
-        }
-
-        // Consume any 3D GPU particle bursts emitted by real ECS Warren spells / Moranth bombs
-        for (const auto& vfx : tactical.consume_vfx_events()) {
-            active_preset = vfx.preset;
-            burst_pos = vfx.world_pos;
-            trigger_burst = std::max(trigger_burst, vfx.power);
-            burst_flash = 1.0f;
         }
 
         const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -303,21 +290,36 @@ int main(int argc, char** argv) {
         const float up = (keys[SDL_SCANCODE_E] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_Q] ? 1.0f : 0.0f);
         const bool sprint = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
 
-        if (camera.mode() == malazan3d::CameraMode::TacticalIsometric) {
-            camera.pan_tactical(fwd, right, dt, sprint);
-            if (std::abs(up) > 0.01f) {
-                camera.orbit_tactical(up * 1.45f * dt, 0.0f);
-            }
-            camera.update(dt);
-        } else {
+        if (free_fly_mode) {
             camera.move_local(fwd, right, up, dt, sprint);
+        } else {
+            input.move_forward = fwd;
+            input.move_right = right;
+            input.sprint = sprint;
+            input.block_held = rmb_held;
+        }
+
+        if (has_gltf_skin) {
+            loaded_asset.skeleton.evaluate(elapsed, skin_ubo, 0);
+        }
+
+        rpg.update(dt, elapsed, input, skin_ubo);
+        if (!free_fly_mode) {
+            rpg.apply_to_camera(camera);
+        }
+
+        for (const auto& vfx : rpg.consume_vfx_events()) {
+            active_preset = vfx.preset;
+            burst_pos = vfx.world_pos;
+            trigger_burst = std::max(trigger_burst, vfx.power);
+            burst_flash = 1.0f;
         }
 
         const auto ext = vk.swapchain_extent();
         camera.set_perspective(
-            camera.mode() == malazan3d::CameraMode::TacticalIsometric ? 44.0f : 55.0f,
+            free_fly_mode ? 55.0f : 68.0f,
             static_cast<float>(ext.width) / std::max(1.0f, static_cast<float>(ext.height)),
-            0.1f,
+            0.08f,
             180.0f
         );
 
@@ -330,7 +332,7 @@ int main(int argc, char** argv) {
         ubo.camera_pos_time = {camera.position(), elapsed};
         ubo.sun_dir_intensity = {moon_dir, 0.95f};
         ubo.sun_color_ambient = {0.48f, 0.64f, 0.96f, 0.06f};
-        ubo.fog_color_density = {0.010f, 0.020f, 0.042f, 0.016f};
+        ubo.fog_color_density = {0.010f, 0.020f, 0.042f, 0.015f};
 
         uint32_t light_idx = 0;
         for (size_t i = 0; i < scene.lanterns.size() && light_idx < malazan3d::kMaxDynamicLights; ++i) {
@@ -347,27 +349,17 @@ int main(int argc, char** argv) {
         ubo.lights[light_idx].color_intensity = {spell_col, 32.0f * rift_pulse};
         light_idx++;
 
-        // Warm tactical lantern light tracking the controlled squad member
-        if (light_idx < malazan3d::kMaxDynamicLights) {
-            ubo.lights[light_idx].position_radius = {tactical.controlled_world_pos() + glm::vec3(0.0f, 1.8f, 0.0f), 11.0f};
-            ubo.lights[light_idx].color_intensity = {0.26f, 0.85f, 1.00f, 16.0f};
-            light_idx++;
-        }
+        // Dynamic lights from flying Warren/Moranth projectiles
+        rpg.append_dynamic_lights(ubo.lights, light_idx, malazan3d::kMaxDynamicLights);
 
         if (burst_flash > 0.01f && light_idx < malazan3d::kMaxDynamicLights) {
-            ubo.lights[light_idx].position_radius = {burst_pos, 24.0f};
-            ubo.lights[light_idx].color_intensity = {spell_col, 75.0f * burst_flash};
+            ubo.lights[light_idx].position_radius = {burst_pos, 26.0f};
+            ubo.lights[light_idx].color_intensity = {spell_col, 82.0f * burst_flash};
             light_idx++;
             burst_flash = std::max(0.0f, burst_flash - dt * 2.2f);
         }
 
         ubo.light_count_preset = {light_idx, static_cast<uint32_t>(active_preset), 0, 0};
-
-        // Evaluate optional glTF rig into slots [0..63] and live tactical actors into slots [64..114]
-        if (has_gltf_skin) {
-            loaded_asset.skeleton.evaluate(elapsed, skin_ubo, 0);
-        }
-        tactical.update(dt, elapsed, skin_ubo);
 
         malazan3d::ParticleComputePush part_pc{};
         part_pc.emitter_origin_dt = {scene.rift_origin, dt};
@@ -378,8 +370,8 @@ int main(int argc, char** argv) {
         part_pc.curl_strength = 3.2f;
 
         malazan3d::PostProcessPush post_pc{};
-        post_pc.exposure = 1.08f;
-        post_pc.bloom_strength = 0.34f;
+        post_pc.exposure = 1.08f + rpg.player().damage_flash * 0.35f;
+        post_pc.bloom_strength = 0.34f + rpg.player().damage_flash * 0.22f;
         post_pc.threshold = 1.35f;
         post_pc.horizontal = 1;
 
@@ -388,15 +380,15 @@ int main(int argc, char** argv) {
             break;
         }
 
-        if (fps_accum >= 0.45f) {
+        if (fps_accum >= 0.35f) {
             const float avg_fps = static_cast<float>(fps_frames) / fps_accum;
             const float avg_ms = (fps_accum * 1000.0f) / std::max(1, fps_frames);
             char perf_buf[64];
             std::snprintf(perf_buf, sizeof(perf_buf), "%.0f FPS (%.2f ms)", avg_fps, avg_ms);
-            const char* mode_tag = (camera.mode() == malazan3d::CameraMode::TacticalIsometric) ? "[战术视角]" : "[自由漫游]";
+            const char* mode_tag = free_fly_mode ? "[自由視角]" : "[第一人稱RPG]";
             const std::string title =
                 "Malazan 3D " + std::string(mode_tag) + " [" + vk.gpu_name() + "] " + perf_buf +
-                loaded_model_tag + " | " + tactical.hud_status_line();
+                loaded_model_tag + " | " + rpg.hud_status_line();
             SDL_SetWindowTitle(window, title.c_str());
             fps_accum = 0.0f;
             fps_frames = 0;
