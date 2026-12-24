@@ -14,7 +14,7 @@ layout(push_constant) uniform PostPush {
     float damage_vignette;
     float hit_marker;
     float hud_aspect;
-    int crosshair_mode;
+    int crosshair_mode; // 0=off, 1=normal, 2=blocking, 3=parriable_windup(amber), 4=unblockable_windup(crimson)
     float hp_ratio;
     float stamina_ratio;
     float mana_ratio;
@@ -22,10 +22,18 @@ layout(push_constant) uniform PostPush {
     int active_slot;
     float cast_flash;
     float blocking_alpha;
-    float pad0;
+    float charge_ratio;
+    float target_hp_ratio;
+    float target_posture_ratio;
+    int target_flags;   // bit0=show, bit1=exposed(riposte), bit2=enemy_blocking, bit3=unblockable
+    float hit_dir_angle;
+    float hit_dir_alpha;
+    float pad1;
+    float pad2;
+    float pad3;
 } pc;
 
-// AgX Filmic Tonemapping (Troy Sobotka / Blender 4.0 / modern next-gen standard)
+// AgX Filmic Tonemapping (dark-fantasy chiaroscuro calibration)
 vec3 agxDefaultContrastApprox(vec3 x) {
     vec3 x2 = x * x;
     vec3 x4 = x2 * x2;
@@ -59,13 +67,10 @@ vec3 agxTonemap(vec3 val) {
     val = agxDefaultContrastApprox(val);
     val = agx_mat_inv * val;
 
-    // Gritty dark-fantasy filmic contrast + subtle cool-shadow / warm-highlight split tone
     vec3 luma = vec3(dot(val, vec3(0.2126, 0.7152, 0.0722)));
     val = pow(max(val, vec3(0.0)), vec3(1.12));
     val = mix(luma, val, 1.04);
-    float l = clamp(luma.x, 0.0, 1.0);
-    vec3 splitTint = mix(vec3(0.95, 0.98, 1.04), vec3(1.03, 1.00, 0.96), smoothstep(0.18, 0.78, l));
-    return clamp(val * splitTint, 0.0, 1.0);
+    return clamp(val, 0.0, 1.0);
 }
 
 vec3 slotAccentColor(int slot) {
@@ -75,19 +80,18 @@ vec3 slotAccentColor(int slot) {
     return vec3(0.84, 0.90, 0.96);                // Darujhistan Blade (steel silver)
 }
 
-void drawHudBar(inout vec3 color, vec2 uv, vec2 bmin, vec2 bmax, float fillRatio, vec3 fillCol) {
+void drawHudBar(inout vec3 color, vec2 uv, vec2 bmin, vec2 bmax, float fillRatio, vec3 fillCol, vec3 borderCol) {
     vec2 pad = vec2(0.0022, 0.0032);
     if (uv.x >= bmin.x - pad.x && uv.x <= bmax.x + pad.x &&
         uv.y >= bmin.y - pad.y && uv.y <= bmax.y + pad.y) {
-        // Dark obsidian frame
-        color = mix(color, vec3(0.04, 0.05, 0.07), 0.82);
+        color = mix(color, borderCol, 0.82);
         if (uv.x >= bmin.x && uv.x <= bmax.x && uv.y >= bmin.y && uv.y <= bmax.y) {
             float t = (uv.x - bmin.x) / max(bmax.x - bmin.x, 1e-4);
             if (t <= clamp(fillRatio, 0.0, 1.0)) {
                 float grad = 0.82 + 0.28 * (1.0 - (uv.y - bmin.y) / max(bmax.y - bmin.y, 1e-4));
                 color = mix(color, fillCol * grad, 0.92);
             } else {
-                color = mix(color, vec3(0.10, 0.11, 0.14), 0.74);
+                color = mix(color, vec3(0.10, 0.11, 0.14), 0.72);
             }
         }
     }
@@ -100,10 +104,10 @@ void main() {
 
     vec3 mapped = agxTonemap(combined);
 
-    // Dark-fantasy cinematic vignette + crimson damage flash + golden parry/block rim
+    // Dark-fantasy moody vignette + crimson damage flash + golden parry/block rim
     vec2 centered = inUV * 2.0 - 1.0;
     float r2 = dot(centered, centered);
-    float vignette = 1.0 - r2 * 0.25;
+    float vignette = 1.0 - r2 * 0.28;
     mapped *= clamp(vignette, 0.48, 1.0);
 
     if (pc.damage_vignette > 0.001) {
@@ -115,17 +119,16 @@ void main() {
         float edge = smoothstep(0.18, 1.25, r2) * clamp(pc.parry_flash, 0.0, 1.0);
         mapped = mix(mapped, vec3(1.00, 0.84, 0.30), edge * 0.65);
     } else if (pc.blocking_alpha > 0.05) {
-        // Subtle warm-gold ward glow along lower/side edges while actively holding RMB block
         float edge = smoothstep(0.55, 1.45, r2) * clamp(pc.blocking_alpha, 0.0, 1.0);
         mapped = mix(mapped, vec3(0.92, 0.76, 0.34), edge * 0.24);
     }
 
     if (pc.cast_flash > 0.001) {
         float edge = smoothstep(0.45, 1.40, r2) * clamp(pc.cast_flash, 0.0, 1.0);
-        mapped = mix(mapped, slotAccentColor(pc.active_slot), edge * 0.32);
+        mapped = mix(mapped, slotAccentColor(pc.active_slot), edge * 0.36);
     }
 
-    // Aspect-corrected screen-center crosshair, hitmarker & bottom FP-ARPG HUD (zero extra render pass)
+    // Aspect-corrected screen-center crosshair, hitmarker, charge bar, target frame & bottom HUD
     if (pc.crosshair_mode > 0) {
         vec2 p = inUV - vec2(0.5);
         p.x *= max(pc.hud_aspect, 0.5);
@@ -133,23 +136,45 @@ void main() {
         float dist = length(p);
 
         float gap = (pc.crosshair_mode == 2) ? 0.0095 : 0.0055;
-        float len = (pc.crosshair_mode == 3) ? 0.0185 : 0.0135;
+        float len = (pc.crosshair_mode >= 3) ? 0.0195 : 0.0135;
         float thick = 0.0017;
 
         bool hbar = (ap.y < thick) && (ap.x > gap) && (ap.x < len);
         bool vbar = (ap.x < thick) && (ap.y > gap) && (ap.y < len);
         bool dot_c = (dist < 0.0020);
-        // Subtle shield bracket arc when actively blocking (mode 2)
         bool block_ring = (pc.crosshair_mode == 2) && (abs(dist - 0.024) < 0.0018) && (ap.x > 0.012);
+        // Unblockable diamond warning frame when crosshair_mode == 4
+        bool unblock_diamond = (pc.crosshair_mode == 4) && (abs((ap.x + ap.y) - 0.028) < 0.0022);
 
-        if (hbar || vbar || dot_c || block_ring) {
+        if (hbar || vbar || dot_c || block_ring || unblock_diamond) {
             vec3 retCol = slotAccentColor(pc.active_slot);
             if (pc.crosshair_mode == 2) {
                 retCol = vec3(1.00, 0.86, 0.32); // Blocking gold
             } else if (pc.crosshair_mode == 3) {
-                retCol = vec3(1.00, 0.16, 0.16); // Enemy windup parry/dodge alert!
+                retCol = vec3(1.00, 0.74, 0.16); // Parriable enemy windup (amber-gold)
+            } else if (pc.crosshair_mode == 4) {
+                retCol = vec3(1.00, 0.12, 0.14); // UNBLOCKABLE heavy attack (crimson — DODGE!)
             }
-            mapped = mix(mapped, retCol, 0.92);
+            mapped = mix(mapped, retCol, 0.94);
+        }
+
+        // Heavy-attack charge progress bar just beneath crosshair while holding LMB
+        if (pc.charge_ratio > 0.02) {
+            vec2 cmin = vec2(0.465, 0.538);
+            vec2 cmax = vec2(0.535, 0.545);
+            vec3 ccol = (pc.charge_ratio >= 0.99) ? vec3(1.00, 0.82, 0.24) : vec3(0.86, 0.54, 0.22);
+            drawHudBar(mapped, inUV, cmin, cmax, pc.charge_ratio, ccol, vec3(0.05, 0.05, 0.07));
+        }
+
+        // Directional incoming hit arc around center (points toward attacker direction)
+        if (pc.hit_dir_alpha > 0.01 && dist > 0.068 && dist < 0.088) {
+            // p.y < 0 is top of screen (forward), p.x > 0 is right
+            float pix_ang = atan(p.x, -p.y);
+            float diff = abs(atan(sin(pix_ang - pc.hit_dir_angle), cos(pix_ang - pc.hit_dir_angle)));
+            if (diff < 0.42) {
+                float fade = (1.0 - diff / 0.42) * clamp(pc.hit_dir_alpha, 0.0, 1.0);
+                mapped = mix(mapped, vec3(0.96, 0.14, 0.12), fade * 0.85);
+            }
         }
 
         // Diagonal X hitmarker on confirmed melee/spell impact
@@ -161,10 +186,30 @@ void main() {
             }
         }
 
-        // Bottom-left compact HP / Stamina / Mana bars (UV y=1 is bottom in Vulkan NDC)
-        drawHudBar(mapped, inUV, vec2(0.035, 0.885), vec2(0.245, 0.903), pc.hp_ratio,      vec3(0.80, 0.14, 0.18));
-        drawHudBar(mapped, inUV, vec2(0.035, 0.913), vec2(0.215, 0.926), pc.stamina_ratio, vec3(0.28, 0.74, 0.38));
-        drawHudBar(mapped, inUV, vec2(0.035, 0.936), vec2(0.215, 0.949), pc.mana_ratio,    vec3(0.36, 0.50, 0.92));
+        // Top-center Target Lock-On / Focused Enemy HP + Posture Gauge
+        if ((pc.target_flags & 1) != 0) {
+            bool is_exposed = ((pc.target_flags & 2) != 0);
+            bool is_blocking = ((pc.target_flags & 4) != 0);
+            bool is_unblock = ((pc.target_flags & 8) != 0);
+            vec3 frame_col = vec3(0.04, 0.05, 0.07);
+            if (is_exposed) frame_col = vec3(0.95, 0.76, 0.18);       // Gold Riposte Ready!
+            else if (is_unblock) frame_col = vec3(0.85, 0.12, 0.12);  // Red Unblockable
+            else if (is_blocking) frame_col = vec3(0.32, 0.56, 0.88); // Steel Guard Up
+
+            // Target HP bar (top center)
+            drawHudBar(mapped, inUV, vec2(0.36, 0.045), vec2(0.64, 0.062), pc.target_hp_ratio,
+                       vec3(0.84, 0.16, 0.20), frame_col);
+            // Target Posture / Stagger bar right underneath (fills amber -> bright gold when Exposed)
+            vec3 pos_col = is_exposed ? vec3(1.00, 0.90, 0.32) : vec3(0.92, 0.64, 0.18);
+            drawHudBar(mapped, inUV, vec2(0.38, 0.068), vec2(0.62, 0.078), pc.target_posture_ratio,
+                       pos_col, frame_col);
+        }
+
+        // Bottom-left compact HP / Stamina / Mana bars
+        vec3 std_border = vec3(0.04, 0.05, 0.07);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.885), vec2(0.245, 0.903), pc.hp_ratio,      vec3(0.86, 0.16, 0.20), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.913), vec2(0.215, 0.926), pc.stamina_ratio, vec3(0.32, 0.82, 0.42), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.936), vec2(0.215, 0.949), pc.mana_ratio,    vec3(0.42, 0.56, 1.00), std_border);
 
         // Bottom-center 4 Weapon / Warren Slot pills (1=Blade, 2=Meanas, 3=Moranth, 4=BlueFire)
         for (int s = 0; s < 4; ++s) {

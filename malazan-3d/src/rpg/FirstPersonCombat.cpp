@@ -430,7 +430,24 @@ void FirstPersonCombat::initialize() {
         a.move_speed = wd.speed;
         a.attack_damage = wd.dmg;
         a.aggro_range = 28.0f;
-        a.attack_range = wd.boss ? 2.55f : 2.05f;
+        a.attack_range = wd.boss ? 2.65f : 2.05f;
+        if (wd.boss) {
+            a.archetype = EnemyArchetype::BossCommander;
+            a.max_posture = 140.0f;
+        } else if (std::string(wd.name).find("Sapper") != std::string::npos) {
+            a.archetype = EnemyArchetype::Sapper;
+            a.is_ranged = true;
+            a.attack_range = 10.5f;
+            a.max_posture = 75.0f;
+        } else if (std::string(wd.name).find("Duelist") != std::string::npos ||
+                   std::string(wd.name).find("Vanguard") != std::string::npos) {
+            a.archetype = EnemyArchetype::Duelist;
+            a.max_posture = 105.0f;
+        } else {
+            a.archetype = EnemyArchetype::Assassin;
+            a.max_posture = 85.0f;
+        }
+        a.strafe_dir = ((slot % 2) == 0) ? 1.0f : -1.0f;
         a.alive = false; // Activated cleanly wave-by-wave
         actors_.push_back(a);
         ++slot;
@@ -470,6 +487,13 @@ void FirstPersonCombat::activate_wave(int wave_num) {
             a.hp = a.max_hp;
             a.alive = true;
             a.ai_state = EnemyAIState::Chase;
+            a.posture = 0.0f;
+            a.posture_decay_delay = 0.0f;
+            a.blocking = false;
+            a.block_timer = 0.0f;
+            a.attack_unblockable = false;
+            a.has_attack_token = false;
+            a.attack_counter = 0;
             a.state_timer = 0.0f;
             a.hit_flash_timer = 0.0f;
             a.did_attack_hit = false;
@@ -606,8 +630,17 @@ void FirstPersonCombat::reset_encounter(bool auto_start) {
     player_.alive = true;
     player_.kills = 0;
     player_.melee_phase = MeleePhase::Ready;
+    player_.attack_kind = MeleeAttackKind::Light1;
     player_.combo_step = 0;
+    player_.heavy_charge = 0.0f;
+    player_.charging_heavy = false;
+    player_.buffered_input = BufferedInput::None;
+    player_.buffer_timer = 0.0f;
+    player_.hit_dir_alpha = 0.0f;
     player_.blocking = false;
+    locked_actor_idx_ = -1;
+    last_hit_actor_idx_ = -1;
+    last_hit_focus_timer_ = 0.0f;
     player_.damage_flash = 0.0f;
     player_.parry_flash = 0.0f;
     player_.cast_flash = 0.0f;
@@ -621,6 +654,13 @@ void FirstPersonCombat::reset_encounter(bool auto_start) {
         a.hp = a.max_hp;
         a.alive = !a.hostile;
         a.ai_state = EnemyAIState::Idle;
+        a.posture = 0.0f;
+        a.posture_decay_delay = 0.0f;
+        a.blocking = false;
+        a.block_timer = 0.0f;
+        a.attack_unblockable = false;
+        a.has_attack_token = false;
+        a.attack_counter = 0;
         a.state_timer = 0.0f;
         a.hit_flash_timer = 0.0f;
         a.attack_cooldown = a.is_ranged ? 1.2f : 0.4f;
@@ -1138,8 +1178,20 @@ void FirstPersonCombat::resolve_player_movement(float dt, const PlayerInputState
         player_.dodge_timer = std::max(0.0f, player_.dodge_timer - dt);
     }
 
-    // Dodge dash (i-frames + quick burst)
-    if (input.dodge_pressed && player_.dodge_cooldown <= 0.0f && player_.stamina >= 24.0f) {
+    // Dodge dash (i-frames + quick burst; cancels melee recovery or charging)
+    const bool wants_dodge = input.dodge_pressed || (player_.buffered_input == BufferedInput::Dodge && player_.buffer_timer > 0.0f);
+    const bool can_dodge_now = (player_.melee_phase == MeleePhase::Ready || player_.melee_phase == MeleePhase::Recovery);
+    if (wants_dodge && can_dodge_now && player_.dodge_cooldown <= 0.0f && player_.stamina >= 24.0f) {
+        if (player_.melee_phase == MeleePhase::Recovery) {
+            player_.melee_phase = MeleePhase::Ready;
+            player_.melee_timer = 0.0f;
+        }
+        player_.charging_heavy = false;
+        player_.heavy_charge = 0.0f;
+        if (player_.buffered_input == BufferedInput::Dodge) {
+            player_.buffered_input = BufferedInput::None;
+            player_.buffer_timer = 0.0f;
+        }
         glm::vec3 dir = flat_fwd * input.move_forward + flat_right * input.move_right;
         if (glm::length(dir) < 0.1f) dir = flat_fwd;
         player_.dodge_dir = glm::normalize(dir);
@@ -1208,8 +1260,93 @@ void FirstPersonCombat::resolve_player_movement(float dt, const PlayerInputState
     }
 }
 
-void FirstPersonCombat::damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger, bool from_player) {
+CombatActionDef FirstPersonCombat::action_def(MeleeAttackKind kind) {
+    switch (kind) {
+        case MeleeAttackKind::Light1:
+            return {0.09f, 0.14f, 0.17f, 11.0f, 24.0f, 20.0f, 3.45f, 4.4f, 2.0f, false};
+        case MeleeAttackKind::Light2:
+            return {0.08f, 0.14f, 0.17f, 11.0f, 28.0f, 24.0f, 3.55f, 4.8f, 2.4f, false};
+        case MeleeAttackKind::Light3:
+            return {0.11f, 0.16f, 0.22f, 15.0f, 40.0f, 34.0f, 3.90f, 7.2f, 3.8f, false};
+        case MeleeAttackKind::Heavy:
+            return {0.13f, 0.17f, 0.25f, 22.0f, 58.0f, 52.0f, 4.05f, 8.6f, 5.8f, true};
+        case MeleeAttackKind::Kick:
+            return {0.08f, 0.13f, 0.18f, 16.0f, 10.0f, 42.0f, 2.95f, 10.5f, 3.2f, true};
+        case MeleeAttackKind::Riposte:
+            return {0.08f, 0.16f, 0.24f, 10.0f, 98.0f, 0.0f,  3.15f, 7.5f, 4.5f, true};
+        default:
+            return {};
+    }
+}
+
+void FirstPersonCombat::apply_posture_damage(RpgActor& actor, float posture_dmg) {
+    if (!actor.alive || !actor.hostile || posture_dmg <= 0.0f) return;
+    if (actor.ai_state == EnemyAIState::Exposed) return;
+    actor.posture = std::min(actor.max_posture, actor.posture + posture_dmg);
+    actor.posture_decay_delay = 3.2f;
+    if (actor.posture >= actor.max_posture) {
+        actor.ai_state = EnemyAIState::Exposed;
+        actor.state_timer = 2.60f;
+        actor.blocking = false;
+        actor.block_timer = 0.0f;
+        actor.attack_unblockable = false;
+        actor.did_attack_hit = false;
+        pending_vfx_.push_back({actor.position + glm::vec3(0.0f, 1.25f, 0.0f), WarrenSpellPreset::TelasFirestorm, 0.95f});
+        last_impact_pos_ = actor.position;
+        impact_ring_radius_ = 2.3f;
+        impact_ring_timer_ = 0.36f;
+        last_event_msg_ = "[EXPOSED] " + actor.name + " posture broken! LMB to RIPOSTE!";
+        std::cout << "[RPG] " << last_event_msg_ << "\n";
+    }
+}
+
+void FirstPersonCombat::damage_actor(
+    RpgActor& actor,
+    float damage,
+    const glm::vec3& knock_dir,
+    float knock_speed,
+    bool stagger,
+    bool from_player,
+    float posture_dmg,
+    bool breaks_guard
+) {
     if (!actor.alive) return;
+
+    // Track focused hostile for top-center Target HP/Posture HUD
+    if (from_player && actor.hostile) {
+        const ptrdiff_t idx = &actor - actors_.data();
+        if (idx >= 0 && idx < static_cast<ptrdiff_t>(actors_.size())) {
+            last_hit_actor_idx_ = static_cast<int>(idx);
+            last_hit_focus_timer_ = 4.5f;
+        }
+    }
+
+    // Enemy Guard / Guard-Break Rock-Paper-Scissors
+    if (actor.hostile && actor.blocking && actor.ai_state != EnemyAIState::Exposed) {
+        if (breaks_guard) {
+            actor.blocking = false;
+            actor.block_timer = 0.0f;
+            stats_.guard_breaks++;
+            stagger = true;
+            posture_dmg += 42.0f;
+            last_event_msg_ = "[GUARD BREAK] " + actor.name + " guard shattered!";
+            std::cout << "[RPG] " << last_event_msg_ << "\n";
+        } else {
+            // Light attack clangs off enemy guard: reduced chip damage, no stagger
+            const float chip = std::max(3.0f, damage * 0.22f);
+            actor.hp = std::max(1.0f, actor.hp - chip);
+            actor.hit_flash_timer = 0.10f;
+            actor.velocity += knock_dir * (knock_speed * 0.35f);
+            if (from_player) {
+                player_.hit_marker_timer = std::max(player_.hit_marker_timer, 0.16f);
+                actor.aggro_player_bias = std::min(6.0f, actor.aggro_player_bias + 1.5f);
+                last_event_msg_ = "[CLANG] " + actor.name + " blocked! Hold LMB or press [E] Kick!";
+            }
+            apply_posture_damage(actor, std::max(10.0f, posture_dmg * 0.45f));
+            return;
+        }
+    }
+
     actor.hp -= damage;
     actor.hit_flash_timer = 0.16f;
     if (from_player && actor.hostile) {
@@ -1217,16 +1354,24 @@ void FirstPersonCombat::damage_actor(RpgActor& actor, float damage, const glm::v
         actor.aggro_player_bias = std::min(6.0f, actor.aggro_player_bias + 2.5f);
     }
     actor.velocity += knock_dir * knock_speed;
-    if (stagger) {
+
+    if (stagger && actor.ai_state != EnemyAIState::Exposed) {
         actor.ai_state = EnemyAIState::Staggered;
-        actor.state_timer = actor.is_boss ? 0.26f : 0.42f;
+        actor.state_timer = actor.is_boss ? 0.28f : 0.44f;
         actor.did_attack_hit = false;
+        actor.attack_unblockable = false;
+    }
+
+    if (actor.hp > 0.0f && posture_dmg > 0.0f) {
+        apply_posture_damage(actor, posture_dmg);
     }
 
     char buf[128];
     if (actor.hp <= 0.0f) {
         actor.hp = 0.0f;
         actor.alive = false;
+        actor.blocking = false;
+        actor.has_attack_token = false;
         actor.ai_state = EnemyAIState::Dead;
         if (actor.hostile) {
             player_.kills++;
@@ -1245,20 +1390,27 @@ void FirstPersonCombat::damage_actor(RpgActor& actor, float damage, const glm::v
     }
 }
 
-void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker) {
+void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker, bool unblockable) {
     if (!player_.alive) return;
     if (player_.dodge_timer > 0.0f) {
-        last_event_msg_ = "[DODGE] Evaded!";
+        last_event_msg_ = unblockable ? "[DODGE] Evaded UNBLOCKABLE cleave!" : "[DODGE] Evaded!";
         return;
     }
 
-    const glm::vec3 to_att = glm::normalize(glm::vec3(attacker_pos.x - player_.feet_pos.x, 0.0f, attacker_pos.z - player_.feet_pos.z));
+    const glm::vec3 flat_delta{attacker_pos.x - player_.feet_pos.x, 0.0f, attacker_pos.z - player_.feet_pos.z};
+    const float fd_len = glm::length(flat_delta);
+    const glm::vec3 to_att = (fd_len > 1e-3f) ? (flat_delta / fd_len) : glm::vec3(0.0f, 0.0f, -1.0f);
     const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
+    const glm::vec3 flat_right = glm::normalize(glm::cross(flat_fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
     const bool facing_attacker = glm::dot(to_att, flat_fwd) > 0.25f;
 
-    if (player_.blocking && facing_attacker) {
+    // Record directional hit indicator angle (0 = front, +pi/2 = right, pi = behind)
+    player_.hit_dir_angle = std::atan2(glm::dot(to_att, flat_right), glm::dot(to_att, flat_fwd));
+    player_.hit_dir_alpha = 1.0f;
+
+    if (!unblockable && player_.blocking && facing_attacker) {
         if (player_.block_elapsed <= 0.32f) {
-            // Perfect Parry! Golden flash + stamina refund + heavy stagger
+            // Perfect Parry! Golden flash + stamina refund + massive posture damage
             player_.hitstop_timer = 0.075f;
             player_.camera_shake = 0.38f;
             player_.parry_flash = 1.0f;
@@ -1267,8 +1419,10 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
                 attacker->ai_state = EnemyAIState::Staggered;
                 attacker->state_timer = 1.45f;
                 attacker->did_attack_hit = false;
+                attacker->blocking = false;
                 const glm::vec3 push = glm::normalize(glm::vec3(attacker->position.x - player_.feet_pos.x, 0.0f, attacker->position.z - player_.feet_pos.z) + glm::vec3(0.0f, 0.0f, 1e-4f));
                 attacker->velocity += push * 5.2f;
+                apply_posture_damage(*attacker, 56.0f);
                 last_impact_pos_ = attacker->position;
                 impact_ring_radius_ = 2.2f;
                 impact_ring_timer_ = 0.34f;
@@ -1276,7 +1430,7 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
             }
             stats_.parries++;
             last_event_msg_ = "[PARRY] Counter opening!";
-            std::cout << "[RPG] [PARRY] Perfect parry! Attacker staggered.\n";
+            std::cout << "[RPG] [PARRY] Perfect parry! Attacker staggered (+56 posture).\n";
             return;
         }
         const float reduced = raw_damage * 0.25f;
@@ -1291,8 +1445,12 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
 
     player_.hp = std::max(0.0f, player_.hp - raw_damage);
     stats_.damage_taken += raw_damage;
-    player_.damage_flash = 0.45f;
-    player_.camera_shake = 0.55f;
+    player_.damage_flash = unblockable ? 0.65f : 0.45f;
+    player_.camera_shake = unblockable ? 0.72f : 0.55f;
+    if (unblockable && player_.blocking) {
+        player_.blocking = false;
+        last_event_msg_ = "[CRUSHED] Unblockable hit! Press [Q] to Dodge crimson strikes!";
+    }
     if (player_.hp <= 0.0f) {
         player_.alive = false;
         last_event_msg_ = "[DEAD] Press [R] to respawn";
@@ -1300,11 +1458,32 @@ void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacke
     }
 }
 
+void FirstPersonCombat::start_melee_attack(MeleeAttackKind kind) {
+    const CombatActionDef def = action_def(kind);
+    if (player_.stamina < def.stamina_cost) return;
+
+    player_.attack_kind = kind;
+    player_.melee_phase = MeleePhase::Windup;
+    player_.melee_duration = def.windup;
+    player_.melee_timer = def.windup;
+    player_.melee_hit_mask = 0;
+    player_.stamina = std::max(0.0f, player_.stamina - def.stamina_cost);
+    player_.charging_heavy = false;
+    player_.heavy_charge = 0.0f;
+    regen_delay_ = 0.55f;
+
+    // Forward combat lunge impulse for crisp melee momentum
+    if (def.lunge_speed > 0.01f) {
+        const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
+        player_.velocity.x += flat_fwd.x * def.lunge_speed;
+        player_.velocity.z += flat_fwd.z * def.lunge_speed;
+    }
+}
+
 void FirstPersonCombat::perform_melee_hit_check() {
+    const CombatActionDef def = action_def(player_.attack_kind);
     const glm::vec2 flat_fwd = glm::normalize(glm::vec2(std::cos(player_.yaw), std::sin(player_.yaw)));
-    const float reach = (player_.combo_step == 2) ? 3.95f : 3.45f;
-    const float min_dot_xz = 0.28f; // Wide ~148-degree horizontal slash arc
-    const float dmg = (player_.combo_step == 2) ? 44.0f : (player_.combo_step == 1 ? 30.0f : 26.0f);
+    const float min_dot_xz = (player_.attack_kind == MeleeAttackKind::Kick || player_.attack_kind == MeleeAttackKind::Riposte) ? 0.45f : 0.28f;
 
     bool landed = false;
     for (size_t i = 0; i < actors_.size() && i < 32; ++i) {
@@ -1315,7 +1494,7 @@ void FirstPersonCombat::perform_melee_hit_check() {
 
         const glm::vec2 d_xz(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z);
         const float dist_xz = glm::length(d_xz);
-        if (dist_xz > reach) continue;
+        if (dist_xz > def.reach) continue;
 
         const float align_xz = (dist_xz > 0.05f) ? glm::dot(d_xz / dist_xz, flat_fwd) : 1.0f;
         const bool in_arc = (align_xz >= min_dot_xz) || (dist_xz <= 1.75f && align_xz >= 0.0f);
@@ -1325,32 +1504,75 @@ void FirstPersonCombat::perform_melee_hit_check() {
         const glm::vec3 knock = (dist_xz > 0.05f)
             ? glm::vec3(d_xz.x / dist_xz, 0.0f, d_xz.y / dist_xz)
             : glm::vec3(flat_fwd.x, 0.0f, flat_fwd.y);
-        damage_actor(a, dmg, knock, player_.combo_step == 2 ? 7.8f : 4.8f, true);
+
+        float final_dmg = def.damage;
+        float final_posture = def.posture_damage;
+        bool breaks = def.breaks_guard;
+        bool stagger = true;
+
+        // Riposte finisher on Exposed enemy
+        if (player_.attack_kind == MeleeAttackKind::Riposte && a.ai_state == EnemyAIState::Exposed) {
+            a.posture = 0.0f;
+            a.ai_state = EnemyAIState::Staggered;
+            a.state_timer = 0.65f;
+            stats_.ripostes++;
+            last_event_msg_ = "[RIPOSTE] Critical execution on " + a.name + "!";
+            std::cout << "[RPG] [RIPOSTE] Critical finisher on " << a.name << " (-" << final_dmg << " HP)!\n";
+        } else {
+            // Backstab check: player striking from behind enemy's facing vector
+            const glm::vec2 enemy_fwd(std::sin(a.facing_yaw), std::cos(a.facing_yaw));
+            const glm::vec2 attack_dir = (dist_xz > 0.05f) ? (d_xz / dist_xz) : flat_fwd;
+            if (glm::dot(attack_dir, enemy_fwd) > 0.45f && player_.attack_kind != MeleeAttackKind::Kick) {
+                final_dmg *= 1.50f;
+                final_posture *= 1.60f;
+                breaks = true;
+            }
+        }
+
+        // Kick environmental slam: if enemy is near a wall/pillar behind them, slam for bonus damage & posture!
+        if (player_.attack_kind == MeleeAttackKind::Kick) {
+            const glm::vec3 probe = a.position + knock * 1.45f;
+            if (collides_building_wall(probe, 0.48f, 1.75f)) {
+                final_dmg += 24.0f;
+                final_posture += 26.0f;
+                last_event_msg_ = "[WALL SLAM] Kicked " + a.name + " into stone!";
+            }
+        }
+
+        damage_actor(a, final_dmg, knock, def.knock_speed, stagger, true, final_posture, breaks);
         const glm::vec3 hit_pt = a.position + glm::vec3(0.0f, 1.15f, 0.0f);
-        pending_vfx_.push_back({hit_pt, WarrenSpellPreset::BlueFireGas, 0.55f});
+        pending_vfx_.push_back({hit_pt, (player_.attack_kind == MeleeAttackKind::Heavy || player_.attack_kind == MeleeAttackKind::Riposte) ? WarrenSpellPreset::TelasFirestorm : WarrenSpellPreset::BlueFireGas, player_.attack_kind == MeleeAttackKind::Riposte ? 1.15f : 0.55f});
         last_impact_pos_ = a.position;
-        impact_ring_radius_ = 1.4f;
-        impact_ring_timer_ = 0.22f;
+        impact_ring_radius_ = (player_.attack_kind == MeleeAttackKind::Riposte || player_.attack_kind == MeleeAttackKind::Heavy) ? 2.1f : 1.4f;
+        impact_ring_timer_ = 0.25f;
         landed = true;
     }
 
-    // Melee can also shatter a blue-fire gas lamp!
+    // Melee or Kick can shatter a blue-fire gas lamp!
     for (auto& g : gas_lamps_) {
         if (!g.intact) continue;
         const glm::vec2 d_xz(g.position.x - player_.feet_pos.x, g.position.z - player_.feet_pos.z);
         const float dist_xz = glm::length(d_xz);
         const float align_xz = (dist_xz > 0.05f) ? glm::dot(d_xz / dist_xz, flat_fwd) : 1.0f;
-        if (dist_xz <= reach && align_xz >= 0.30f) {
+        if (dist_xz <= def.reach && align_xz >= 0.30f) {
             g.intact = false;
-            detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true);
+            detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true, true, false);
             landed = true;
         }
     }
 
     if (landed) {
         player_.hit_marker_timer = 0.24f;
-        player_.hitstop_timer = (player_.combo_step == 2) ? 0.065f : 0.042f;
-        player_.camera_shake = (player_.combo_step == 2) ? 0.45f : 0.22f;
+        if (player_.attack_kind == MeleeAttackKind::Riposte) {
+            player_.hitstop_timer = 0.090f;
+            player_.camera_shake = 0.60f;
+        } else if (player_.attack_kind == MeleeAttackKind::Heavy || player_.attack_kind == MeleeAttackKind::Light3) {
+            player_.hitstop_timer = 0.065f;
+            player_.camera_shake = 0.45f;
+        } else {
+            player_.hitstop_timer = 0.040f;
+            player_.camera_shake = 0.22f;
+        }
     }
 }
 
@@ -1399,6 +1621,7 @@ void FirstPersonCombat::fire_projectile(WeaponSlot slot) {
     const glm::vec3 fwd = look_forward();
     it->active = true;
     it->from_player = true;
+    it->hostile_projectile = false;
     it->is_bomb = is_bomb;
     it->preset = preset;
     it->position = eye_position() + fwd * 0.85f + glm::vec3(0.0f, -0.10f, 0.0f);
@@ -1416,13 +1639,36 @@ void FirstPersonCombat::detonate_explosion(
     float damage,
     WarrenSpellPreset preset,
     bool can_chain_gas,
-    bool from_player
+    bool from_player,
+    bool hostile_blast
 ) {
     pending_vfx_.push_back({pos, preset, 1.35f});
     last_impact_pos_ = {pos.x, std::max(kStreetY, pos.y - 0.1f), pos.z};
     impact_ring_radius_ = radius * 0.85f;
     impact_ring_timer_ = 0.42f;
-    player_.camera_shake = std::max(player_.camera_shake, 0.52f);
+    player_.camera_shake = std::max(player_.camera_shake, 0.48f);
+
+    if (hostile_blast) {
+        // Hostile Moranth Sapper bomb damages player & allies within radius
+        if (player_.alive) {
+            const float dp = glm::length((player_.feet_pos + glm::vec3(0.0f, 0.9f, 0.0f)) - pos);
+            if (dp <= radius) {
+                const float falloff = 1.0f - 0.45f * (dp / std::max(radius, 0.01f));
+                damage_player(damage * falloff, pos, nullptr, true);
+            }
+        }
+        for (auto& a : actors_) {
+            if (!a.alive || a.hostile) continue;
+            const glm::vec3 diff = (a.position + glm::vec3(0.0f, 0.9f, 0.0f)) - pos;
+            const float dist = glm::length(diff);
+            if (dist <= radius) {
+                const float falloff = 1.0f - 0.45f * (dist / std::max(radius, 0.01f));
+                const glm::vec3 knock = (dist > 0.05f) ? glm::normalize(glm::vec3(diff.x, 0.0f, diff.z)) : glm::vec3(0.0f, 0.0f, 1.0f);
+                damage_actor(a, damage * falloff * 0.7f, knock, 4.5f, false, false, 0.0f, true);
+            }
+        }
+        return;
+    }
 
     for (auto& a : actors_) {
         if (!a.alive || !a.hostile) continue;
@@ -1431,7 +1677,7 @@ void FirstPersonCombat::detonate_explosion(
         if (dist <= radius) {
             const float falloff = 1.0f - 0.45f * (dist / std::max(radius, 0.01f));
             const glm::vec3 knock = (dist > 0.05f) ? glm::normalize(glm::vec3(diff.x, 0.0f, diff.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
-            damage_actor(a, damage * falloff, knock, from_player ? 6.8f : 3.2f, from_player, from_player);
+            damage_actor(a, damage * falloff, knock, from_player ? 6.8f : 3.2f, from_player, from_player, from_player ? 28.0f : 6.0f, true);
         }
     }
 
@@ -1442,7 +1688,7 @@ void FirstPersonCombat::detonate_explosion(
                 g.intact = false;
                 stats_.gas_chains++;
                 std::cout << "[RPG] [GAS-CHAIN] Blue-Fire gas lamp ruptured!\n";
-                detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true);
+                detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true, from_player, false);
             }
         }
     }
@@ -1472,7 +1718,11 @@ void FirstPersonCombat::update_projectiles(float dt) {
                 }
             }
         }
-        if (!hit) {
+        if (!hit && p.hostile_projectile) {
+            if (player_.alive && glm::length(p.position - (player_.feet_pos + glm::vec3(0.0f, 0.95f, 0.0f))) <= 0.72f + p.radius) {
+                hit = true;
+            }
+        } else if (!hit) {
             for (const auto& a : actors_) {
                 if (!a.alive || !a.hostile) continue;
                 const glm::vec3 center = a.position + glm::vec3(0.0f, 0.95f, 0.0f);
@@ -1482,7 +1732,7 @@ void FirstPersonCombat::update_projectiles(float dt) {
                 }
             }
         }
-        if (!hit) {
+        if (!hit && !p.hostile_projectile) {
             for (const auto& g : gas_lamps_) {
                 if (g.intact && glm::length(p.position - g.position) <= 0.80f + p.radius) {
                     hit = true;
@@ -1493,22 +1743,100 @@ void FirstPersonCombat::update_projectiles(float dt) {
 
         if (hit) {
             p.active = false;
-            detonate_explosion(p.position, p.blast_radius, p.damage, p.preset, p.from_player, p.from_player);
+            detonate_explosion(p.position, p.blast_radius, p.damage, p.preset, p.from_player && !p.hostile_projectile, p.from_player, p.hostile_projectile);
         }
     }
+}
+
+void FirstPersonCombat::toggle_target_lock() {
+    if (locked_actor_idx_ >= 0 && locked_actor_idx_ < static_cast<int>(actors_.size()) &&
+        actors_[static_cast<size_t>(locked_actor_idx_)].alive) {
+        locked_actor_idx_ = -1;
+        last_event_msg_ = "Target lock released";
+        return;
+    }
+    const glm::vec2 flat_fwd = glm::normalize(glm::vec2(std::cos(player_.yaw), std::sin(player_.yaw)));
+    int best = -1;
+    float best_score = 1e9f;
+    for (size_t i = 0; i < actors_.size(); ++i) {
+        const auto& a = actors_[i];
+        if (!a.alive || !a.hostile) continue;
+        const glm::vec2 d(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z);
+        const float dist = glm::length(d);
+        if (dist > 18.0f || dist < 0.1f) continue;
+        const float align = glm::dot(d / dist, flat_fwd);
+        if (align < 0.15f) continue;
+        const float score = dist * (1.35f - align);
+        if (score < best_score) {
+            best_score = score;
+            best = static_cast<int>(i);
+        }
+    }
+    locked_actor_idx_ = best;
+    if (best >= 0) {
+        last_event_msg_ = "[LOCKED] " + actors_[static_cast<size_t>(best)].name;
+    }
+}
+
+int FirstPersonCombat::focused_target_index() const {
+    if (locked_actor_idx_ >= 0 && locked_actor_idx_ < static_cast<int>(actors_.size()) &&
+        actors_[static_cast<size_t>(locked_actor_idx_)].alive && actors_[static_cast<size_t>(locked_actor_idx_)].hostile) {
+        return locked_actor_idx_;
+    }
+    if (last_hit_focus_timer_ > 0.0f && last_hit_actor_idx_ >= 0 &&
+        last_hit_actor_idx_ < static_cast<int>(actors_.size()) &&
+        actors_[static_cast<size_t>(last_hit_actor_idx_)].alive && actors_[static_cast<size_t>(last_hit_actor_idx_)].hostile) {
+        return last_hit_actor_idx_;
+    }
+    return -1;
 }
 
 void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& input) {
     player_.cast_cooldown = std::max(0.0f, player_.cast_cooldown - dt);
     player_.cast_recoil = std::max(0.0f, player_.cast_recoil - dt * 5.0f);
     player_.combo_reset_timer = std::max(0.0f, player_.combo_reset_timer - dt);
+    player_.buffer_timer = std::max(0.0f, player_.buffer_timer - dt);
+    if (player_.buffer_timer <= 0.0f) {
+        player_.buffered_input = BufferedInput::None;
+    }
     if (player_.combo_reset_timer <= 0.0f && player_.melee_phase == MeleePhase::Ready) {
         player_.combo_step = 0;
     }
 
-    // Block state
-    const bool wants_block = input.block_held && player_.melee_phase == MeleePhase::Ready && player_.stamina > 2.0f;
+    if (input.lock_toggle_pressed) {
+        toggle_target_lock();
+    }
+
+    // Soft lock-on gentle camera tracking while locked
+    if (locked_actor_idx_ >= 0) {
+        if (locked_actor_idx_ >= static_cast<int>(actors_.size()) || !actors_[static_cast<size_t>(locked_actor_idx_)].alive) {
+            locked_actor_idx_ = -1;
+        } else {
+            const auto& tgt = actors_[static_cast<size_t>(locked_actor_idx_)];
+            const glm::vec3 d = (tgt.position + glm::vec3(0.0f, 1.15f, 0.0f)) - eye_position();
+            const float dist = glm::length(d);
+            if (dist > 22.0f) {
+                locked_actor_idx_ = -1;
+            } else if (dist > 0.25f) {
+                const float target_yaw = std::atan2(d.z, d.x);
+                const float target_pitch = std::clamp(std::asin(std::clamp(d.y / dist, -0.9f, 0.9f)), -0.85f, 0.85f);
+                const float alpha = 1.0f - std::exp(-7.5f * dt);
+                player_.yaw += wrap_angle(target_yaw - player_.yaw) * alpha;
+                player_.pitch = glm::mix(player_.pitch, target_pitch, alpha * 0.7f);
+            }
+        }
+    }
+
+    // Block state (can cancel Recovery frames for crisp defensive response!)
+    const bool can_block = (player_.melee_phase == MeleePhase::Ready || player_.melee_phase == MeleePhase::Recovery);
+    const bool wants_block = input.block_held && can_block && player_.stamina > 2.0f;
     if (wants_block) {
+        if (player_.melee_phase == MeleePhase::Recovery) {
+            player_.melee_phase = MeleePhase::Ready;
+            player_.melee_timer = 0.0f;
+        }
+        player_.charging_heavy = false;
+        player_.heavy_charge = 0.0f;
         player_.blocking = true;
         player_.block_elapsed += dt;
         player_.block_alpha = std::min(1.0f, player_.block_alpha + dt * 9.0f);
@@ -1518,46 +1846,111 @@ void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& 
         player_.block_alpha = std::max(0.0f, player_.block_alpha - dt * 9.0f);
     }
 
-    // Quick-cast hotkeys (usable regardless of held blade)
+    // Quick-cast hotkeys
     if (input.quick_warren_pressed) {
         fire_projectile(WeaponSlot::MeanasBolt);
     } else if (input.quick_bomb_pressed) {
         fire_projectile(WeaponSlot::MoranthBomb);
     }
 
-    // Primary attack
-    if (input.primary_attack_pressed && !player_.blocking) {
-        if (player_.active_slot == WeaponSlot::Blade) {
-            if (player_.melee_phase == MeleePhase::Ready && player_.stamina >= 12.0f) {
-                player_.melee_phase = MeleePhase::Windup;
-                player_.melee_duration = 0.10f;
-                player_.melee_timer = 0.10f;
-                player_.melee_hit_mask = 0;
-                player_.stamina -= 12.0f;
-                regen_delay_ = 0.55f;
+    // Helper: check if an Exposed enemy is right in front for a Riposte finisher
+    auto has_exposed_riposte_target = [&]() -> bool {
+        const glm::vec2 flat_fwd = glm::normalize(glm::vec2(std::cos(player_.yaw), std::sin(player_.yaw)));
+        for (const auto& a : actors_) {
+            if (!a.alive || !a.hostile || a.ai_state != EnemyAIState::Exposed) continue;
+            const glm::vec2 d(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z);
+            const float dist = glm::length(d);
+            if (dist <= 2.95f && (dist < 0.2f || glm::dot(d / dist, flat_fwd) > 0.35f)) {
+                return true;
             }
-        } else {
+        }
+        return false;
+    };
+
+    auto next_light_kind = [&]() -> MeleeAttackKind {
+        if (has_exposed_riposte_target()) return MeleeAttackKind::Riposte;
+        if (player_.combo_step == 1) return MeleeAttackKind::Light2;
+        if (player_.combo_step == 2) return MeleeAttackKind::Light3;
+        return MeleeAttackKind::Light1;
+    };
+
+    // Capture inputs into 0.16s input buffer if currently mid-swing
+    if (player_.melee_phase != MeleePhase::Ready) {
+        if (input.kick_pressed) {
+            player_.buffered_input = BufferedInput::Kick;
+            player_.buffer_timer = 0.16f;
+        } else if (input.primary_attack_pressed && player_.active_slot == WeaponSlot::Blade) {
+            player_.buffered_input = BufferedInput::LightAttack;
+            player_.buffer_timer = 0.16f;
+        } else if (input.dodge_pressed) {
+            player_.buffered_input = BufferedInput::Dodge;
+            player_.buffer_timer = 0.16f;
+        }
+    }
+
+    // Ready-state attack / kick / heavy-charge logic
+    if (!player_.blocking && player_.melee_phase == MeleePhase::Ready) {
+        if (input.kick_pressed || (player_.buffered_input == BufferedInput::Kick && player_.buffer_timer > 0.0f)) {
+            player_.buffered_input = BufferedInput::None;
+            player_.buffer_timer = 0.0f;
+            start_melee_attack(MeleeAttackKind::Kick);
+        } else if (player_.active_slot == WeaponSlot::Blade) {
+            if (player_.buffered_input == BufferedInput::LightAttack && player_.buffer_timer > 0.0f) {
+                player_.buffered_input = BufferedInput::None;
+                player_.buffer_timer = 0.0f;
+                start_melee_attack(next_light_kind());
+            } else if (input.primary_attack_pressed && !input.primary_attack_held) {
+                // Single-frame tap (or automated test click): immediate light/riposte
+                start_melee_attack(next_light_kind());
+            } else if (input.primary_attack_pressed && input.primary_attack_held) {
+                // Begin charging heavy (or immediate Riposte if an Exposed enemy is right in front!)
+                if (has_exposed_riposte_target()) {
+                    start_melee_attack(MeleeAttackKind::Riposte);
+                } else {
+                    player_.charging_heavy = true;
+                    player_.heavy_charge = 0.0f;
+                }
+            } else if (player_.charging_heavy) {
+                if (input.primary_attack_held) {
+                    player_.heavy_charge = std::min(1.0f, player_.heavy_charge + dt / 0.34f);
+                    if (player_.heavy_charge >= 1.0f) {
+                        start_melee_attack(MeleeAttackKind::Heavy);
+                    }
+                } else {
+                    // Released before full charge -> crisp light combo attack
+                    const bool full = (player_.heavy_charge >= 0.82f);
+                    start_melee_attack(full ? MeleeAttackKind::Heavy : next_light_kind());
+                }
+            }
+        } else if (input.primary_attack_pressed) {
             fire_projectile(player_.active_slot);
         }
     }
 
-    // Melee state machine
+    // Data-driven melee state machine
     if (player_.melee_phase != MeleePhase::Ready) {
+        const CombatActionDef def = action_def(player_.attack_kind);
         player_.melee_timer -= dt;
         if (player_.melee_phase == MeleePhase::Windup && player_.melee_timer <= 0.0f) {
             player_.melee_phase = MeleePhase::Active;
-            player_.melee_duration = 0.15f;
-            player_.melee_timer = 0.15f;
+            player_.melee_duration = def.active;
+            player_.melee_timer = def.active;
         } else if (player_.melee_phase == MeleePhase::Active) {
             perform_melee_hit_check();
             if (player_.melee_timer <= 0.0f) {
                 player_.melee_phase = MeleePhase::Recovery;
-                player_.melee_duration = 0.20f;
-                player_.melee_timer = 0.20f;
+                player_.melee_duration = def.recovery;
+                player_.melee_timer = def.recovery;
             }
         } else if (player_.melee_phase == MeleePhase::Recovery && player_.melee_timer <= 0.0f) {
             player_.melee_phase = MeleePhase::Ready;
-            player_.combo_step = (player_.combo_step + 1) % 3;
+            if (player_.attack_kind == MeleeAttackKind::Light1 ||
+                player_.attack_kind == MeleeAttackKind::Light2 ||
+                player_.attack_kind == MeleeAttackKind::Light3) {
+                player_.combo_step = (player_.combo_step + 1) % 3;
+            } else {
+                player_.combo_step = 0;
+            }
             player_.combo_reset_timer = 1.15f;
         }
     }
@@ -1571,30 +1964,64 @@ void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& 
     player_.mana = std::min(player_.max_mana, player_.mana + 11.5f * dt);
 }
 
-void FirstPersonCombat::fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos) {
+void FirstPersonCombat::fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos, bool hostile_bomb) {
     auto it = std::find_if(projectiles_.begin(), projectiles_.end(), [](const RpgProjectile& p) { return !p.active; });
     if (it == projectiles_.end()) return;
 
     const glm::vec3 origin = caster.position + glm::vec3(0.0f, 1.35f, 0.0f);
-    glm::vec3 dir = (target_pos + glm::vec3(0.0f, 1.0f, 0.0f)) - origin;
+    glm::vec3 dir = (target_pos + glm::vec3(0.0f, 0.9f, 0.0f)) - origin;
     const float len = glm::length(dir);
     dir = (len > 1e-3f) ? (dir / len) : glm::vec3(0.0f, 0.0f, -1.0f);
 
     it->active = true;
     it->from_player = false;
-    it->is_bomb = false;
-    it->preset = WarrenSpellPreset::MeanasShadow;
+    it->hostile_projectile = hostile_bomb;
+    it->is_bomb = hostile_bomb;
+    it->preset = hostile_bomb ? WarrenSpellPreset::TelasFirestorm : WarrenSpellPreset::MeanasShadow;
     it->position = origin + dir * 0.65f;
-    it->velocity = dir * 19.5f;
+    it->velocity = hostile_bomb
+        ? (dir * 11.5f + glm::vec3(0.0f, 4.8f, 0.0f))
+        : (dir * 19.5f);
     it->radius = 0.24f;
-    it->blast_radius = 2.6f;
+    it->blast_radius = hostile_bomb ? 3.1f : 2.6f;
     it->damage = caster.attack_damage;
     it->life = 3.2f;
-    pending_vfx_.push_back({it->position, WarrenSpellPreset::MeanasShadow, 0.40f});
+    pending_vfx_.push_back({it->position, it->preset, 0.40f});
 }
 
 void FirstPersonCombat::update_actors(float dt) {
-    // Count how many hostiles are currently focused on the player to prevent blind dogpiling
+    // 1. Attack Token Scheduler: at most kMaxAttackTokens (2) hostiles may engage player simultaneously
+    int active_tokens = 0;
+    for (auto& e : actors_) {
+        if (!e.alive || !e.hostile || e.target_actor_idx != -1 ||
+            e.ai_state == EnemyAIState::Exposed || e.ai_state == EnemyAIState::Staggered) {
+            e.has_attack_token = false;
+        } else if (e.has_attack_token) {
+            ++active_tokens;
+        }
+    }
+    if (active_tokens < kMaxAttackTokens) {
+        // Grant tokens to closest player-targeting hostiles
+        for (int pass = active_tokens; pass < kMaxAttackTokens; ++pass) {
+            int best_idx = -1;
+            float best_d = 1e9f;
+            for (size_t i = 0; i < actors_.size(); ++i) {
+                const auto& e = actors_[i];
+                if (!e.alive || !e.hostile || e.has_attack_token || e.target_actor_idx != -1) continue;
+                if (e.ai_state == EnemyAIState::Exposed || e.ai_state == EnemyAIState::Staggered) continue;
+                const float d = glm::length(glm::vec2(e.position.x - player_.feet_pos.x, e.position.z - player_.feet_pos.z));
+                const float priority = e.is_boss ? d * 0.65f : d;
+                if (priority < best_d) {
+                    best_d = priority;
+                    best_idx = static_cast<int>(i);
+                }
+            }
+            if (best_idx >= 0) {
+                actors_[static_cast<size_t>(best_idx)].has_attack_token = true;
+            }
+        }
+    }
+
     int enemies_on_player = 0;
     for (const auto& e : actors_) {
         if (e.alive && e.hostile && e.target_actor_idx == -1) ++enemies_on_player;
@@ -1610,10 +2037,23 @@ void FirstPersonCombat::update_actors(float dt) {
         a.aggro_player_bias = std::max(0.0f, a.aggro_player_bias - dt * 0.45f);
         a.velocity *= std::exp(-8.5f * dt);
 
+        // Posture natural decay when not recently struck
+        if (a.posture_decay_delay > 0.0f) {
+            a.posture_decay_delay = std::max(0.0f, a.posture_decay_delay - dt);
+        } else if (a.ai_state != EnemyAIState::Exposed && a.posture > 0.0f) {
+            a.posture = std::max(0.0f, a.posture - 14.0f * dt);
+        }
+
+        // Guard timer decay
+        if (a.block_timer > 0.0f) {
+            a.block_timer = std::max(0.0f, a.block_timer - dt);
+            if (a.block_timer <= 0.0f) a.blocking = false;
+        }
+
         const glm::vec3 prev_pos = a.position;
 
         if (!a.hostile) {
-            // === ACTIVE ALLY COMBAT AI (Quick Ben ranged mage & Bridgeburner melee vanguard) ===
+            // === ACTIVE ALLY COMBAT AI ===
             int best_enemy = -1;
             float best_dist = 1e9f;
             for (size_t j = 0; j < actors_.size(); ++j) {
@@ -1637,7 +2077,6 @@ void FirstPersonCombat::update_actors(float dt) {
                     a.state_timer -= dt;
                     if (a.state_timer <= 0.0f) a.ai_state = EnemyAIState::Chase;
                 } else if (a.is_ranged) {
-                    // Ranged mage: kite if too close, close in if too far, fire visible Meanas bolts
                     const glm::vec3 dir = (d > 1e-3f) ? glm::normalize(glm::vec3(to_t.x, 0.0f, to_t.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
                     if (d < 4.4f) {
                         a.position -= dir * (a.move_speed * 0.85f * dt);
@@ -1645,20 +2084,18 @@ void FirstPersonCombat::update_actors(float dt) {
                         a.position += dir * (a.move_speed * dt);
                     }
                     if (d <= 14.0f && a.attack_cooldown <= 0.0f) {
-                        fire_actor_spell(a, target.position);
+                        fire_actor_spell(a, target.position, false);
                         a.attack_cooldown = 3.40f;
                         a.attack_anim = 1.0f;
-                        // Pull partial aggro from struck enemy
                         target.aggro_player_bias = std::max(0.0f, target.aggro_player_bias - 1.5f);
                     }
                 } else {
-                    // Melee vanguard: charge into melee, slash hostiles, draw aggro
                     if (a.ai_state == EnemyAIState::Windup) {
                         a.state_timer -= dt;
                         if (a.state_timer <= 0.0f) {
                             if (d <= a.attack_range + 0.85f && target.alive) {
                                 const glm::vec3 knock = (d > 1e-3f) ? glm::normalize(glm::vec3(to_t.x, 0.0f, to_t.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
-                                damage_actor(target, a.attack_damage, knock, 4.2f, false, false);
+                                damage_actor(target, a.attack_damage, knock, 4.2f, false, false, 8.0f, false);
                                 pending_vfx_.push_back({target.position + glm::vec3(0.0f, 1.1f, 0.0f), WarrenSpellPreset::BlueFireGas, 0.42f});
                                 target.aggro_player_bias = std::max(0.0f, target.aggro_player_bias - 2.0f);
                                 a.attack_anim = 1.0f;
@@ -1679,7 +2116,6 @@ void FirstPersonCombat::update_actors(float dt) {
                     }
                 }
             } else {
-                // Out of combat: escort near player at comfortable flank distance
                 const glm::vec3 escort = player_.feet_pos + (a.is_ranged ? glm::vec3(-3.0f, 0.0f, 1.8f) : glm::vec3(3.0f, 0.0f, 1.5f));
                 const glm::vec3 to_e = escort - a.position;
                 const float de = glm::length(glm::vec2(to_e.x, to_e.z));
@@ -1691,105 +2127,185 @@ void FirstPersonCombat::update_actors(float dt) {
                 a.ai_state = EnemyAIState::Idle;
             }
         } else {
-            // === DYNAMIC MULTI-TARGET HOSTILE AI (splits aggro naturally between player & active allies) ===
-            int chosen_target = -1; // -1 = player
-            float best_score = 1e9f;
-
-            if (player_.alive) {
-                const float dp = glm::length(glm::vec2(player_.feet_pos.x - a.position.x, player_.feet_pos.z - a.position.z));
-                // Discourage >2 enemies from ignoring allies to dogpile player unless player recently hit them
-                const float dogpile_penalty = (enemies_on_player >= 2 && a.target_actor_idx != -1) ? 4.8f : 0.0f;
-                best_score = dp - a.aggro_player_bias + dogpile_penalty;
-                chosen_target = -1;
-            }
-            for (size_t j = 0; j < actors_.size(); ++j) {
-                const auto& ally = actors_[j];
-                if (!ally.alive || ally.hostile) continue;
-                const float da = glm::length(glm::vec2(ally.position.x - a.position.x, ally.position.z - a.position.z));
-                const float ally_score = da - (ally.is_ranged ? 0.4f : 1.4f); // Melee vanguard draws slightly more aggro
-                if (ally_score < best_score) {
-                    best_score = ally_score;
-                    chosen_target = static_cast<int>(j);
+            // === PHASE 6A HOSTILE AI: ARCHETYPES + ATTACK TOKENS + GUARD/STRAFE + EXPOSED ===
+            if (a.ai_state == EnemyAIState::Exposed) {
+                a.state_timer -= dt;
+                a.blocking = false;
+                if (a.state_timer <= 0.0f) {
+                    a.posture = 0.0f;
+                    a.ai_state = EnemyAIState::Chase;
                 }
-            }
+            } else {
+                int chosen_target = -1;
+                float best_score = 1e9f;
 
-            if (a.target_actor_idx != chosen_target) {
-                if (a.target_actor_idx == -1) enemies_on_player = std::max(0, enemies_on_player - 1);
-                if (chosen_target == -1) ++enemies_on_player;
-                a.target_actor_idx = chosen_target;
-            }
-
-            const bool target_is_player = (chosen_target < 0);
-            const glm::vec3 target_pos = target_is_player
-                ? player_.feet_pos
-                : actors_[static_cast<size_t>(chosen_target)].position;
-            const bool target_alive = target_is_player
-                ? player_.alive
-                : actors_[static_cast<size_t>(chosen_target)].alive;
-
-            const glm::vec3 to_target = target_pos - a.position;
-            const float horiz_dist = glm::length(glm::vec2(to_target.x, to_target.z));
-            const float desired_yaw = std::atan2(to_target.x, to_target.z);
-
-            if (a.ai_state != EnemyAIState::Idle) {
-                a.facing_yaw += wrap_angle(desired_yaw - a.facing_yaw) * (1.0f - std::exp(-8.5f * dt));
-            }
-
-            switch (a.ai_state) {
-                case EnemyAIState::Idle:
-                    if (target_alive && horiz_dist <= a.aggro_range) {
-                        a.ai_state = EnemyAIState::Chase;
+                if (player_.alive) {
+                    const float dp = glm::length(glm::vec2(player_.feet_pos.x - a.position.x, player_.feet_pos.z - a.position.z));
+                    const float dogpile_penalty = (enemies_on_player >= 2 && a.target_actor_idx != -1) ? 4.8f : 0.0f;
+                    best_score = dp - a.aggro_player_bias + dogpile_penalty;
+                    chosen_target = -1;
+                }
+                for (size_t j = 0; j < actors_.size(); ++j) {
+                    const auto& ally = actors_[j];
+                    if (!ally.alive || ally.hostile) continue;
+                    const float da = glm::length(glm::vec2(ally.position.x - a.position.x, ally.position.z - a.position.z));
+                    const float ally_score = da - (ally.is_ranged ? 0.4f : 1.4f);
+                    if (ally_score < best_score) {
+                        best_score = ally_score;
+                        chosen_target = static_cast<int>(j);
                     }
-                    break;
+                }
 
-                case EnemyAIState::Chase:
-                    if (!target_alive) {
-                        a.ai_state = EnemyAIState::Idle;
-                        break;
-                    }
-                    if (horiz_dist <= a.attack_range) {
-                        a.ai_state = EnemyAIState::Windup;
-                        a.state_timer = 0.68f;
-                        a.did_attack_hit = false;
-                    } else if (horiz_dist > 1e-3f) {
-                        const glm::vec3 dir = glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z));
-                        a.position += dir * (a.move_speed * dt);
-                    }
-                    break;
+                if (a.target_actor_idx != chosen_target) {
+                    if (a.target_actor_idx == -1) enemies_on_player = std::max(0, enemies_on_player - 1);
+                    if (chosen_target == -1) ++enemies_on_player;
+                    a.target_actor_idx = chosen_target;
+                }
 
-                case EnemyAIState::Windup:
-                    a.state_timer -= dt;
-                    if (a.state_timer <= 0.0f) {
-                        if (!a.did_attack_hit && horiz_dist <= a.attack_range + 0.78f &&
-                            std::abs(target_pos.y - a.position.y) < 1.8f) {
-                            if (target_is_player) {
-                                damage_player(a.attack_damage, a.position, &a);
-                            } else {
-                                auto& ally = actors_[static_cast<size_t>(chosen_target)];
-                                const glm::vec3 knock = (horiz_dist > 1e-3f)
-                                    ? glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z))
-                                    : glm::vec3(0.0f, 0.0f, 1.0f);
-                                damage_actor(ally, a.attack_damage * 1.15f, knock, 3.2f, false, false);
-                            }
-                            a.did_attack_hit = true;
-                            a.attack_anim = 1.0f;
+                const bool target_is_player = (chosen_target < 0);
+                const glm::vec3 target_pos = target_is_player
+                    ? player_.feet_pos
+                    : actors_[static_cast<size_t>(chosen_target)].position;
+                const bool target_alive = target_is_player
+                    ? player_.alive
+                    : actors_[static_cast<size_t>(chosen_target)].alive;
+
+                const glm::vec3 to_target = target_pos - a.position;
+                const float horiz_dist = glm::length(glm::vec2(to_target.x, to_target.z));
+                const float desired_yaw = std::atan2(to_target.x, to_target.z);
+
+                if (a.ai_state != EnemyAIState::Idle) {
+                    a.facing_yaw += wrap_angle(desired_yaw - a.facing_yaw) * (1.0f - std::exp(-8.5f * dt));
+                }
+
+                const bool allowed_to_attack = (!target_is_player) || a.has_attack_token;
+
+                switch (a.ai_state) {
+                    case EnemyAIState::Idle:
+                        if (target_alive && horiz_dist <= a.aggro_range) {
+                            a.ai_state = EnemyAIState::Chase;
                         }
-                        a.ai_state = EnemyAIState::Recover;
-                        a.state_timer = 0.70f;
-                    }
-                    break;
+                        break;
 
-                case EnemyAIState::Recover:
-                case EnemyAIState::Staggered:
-                    a.state_timer -= dt;
-                    if (a.state_timer <= 0.0f) {
-                        a.ai_state = EnemyAIState::Chase;
-                    }
-                    break;
+                    case EnemyAIState::Strafe:
+                        if (!target_alive) {
+                            a.ai_state = EnemyAIState::Idle;
+                            break;
+                        }
+                        a.strafe_timer -= dt;
+                        if (a.strafe_timer <= 0.0f) {
+                            a.strafe_dir = -a.strafe_dir;
+                            a.strafe_timer = 1.6f;
+                        }
+                        if (allowed_to_attack) {
+                            a.ai_state = EnemyAIState::Chase;
+                            a.blocking = false;
+                            break;
+                        }
+                        if (horiz_dist > 1e-3f) {
+                            const glm::vec3 dir = glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z));
+                            const glm::vec3 tangent{-dir.z * a.strafe_dir, 0.0f, dir.x * a.strafe_dir};
+                            float radial = 0.0f;
+                            if (horiz_dist > 5.0f) radial = 0.85f;
+                            else if (horiz_dist < 3.4f) radial = -0.65f;
+                            a.position += (tangent * 0.72f + dir * radial) * (a.move_speed * 0.78f * dt);
+                            if (a.archetype == EnemyArchetype::Duelist && !a.blocking) {
+                                a.blocking = true;
+                                a.block_timer = 1.4f;
+                            }
+                        }
+                        break;
 
-                case EnemyAIState::Dead:
-                default:
-                    break;
+                    case EnemyAIState::Chase:
+                        if (!target_alive) {
+                            a.ai_state = EnemyAIState::Idle;
+                            break;
+                        }
+                        if (!allowed_to_attack && horiz_dist <= 5.4f) {
+                            a.ai_state = EnemyAIState::Strafe;
+                            a.strafe_timer = 1.4f;
+                            break;
+                        }
+                        if (a.archetype == EnemyArchetype::Sapper) {
+                            // Sapper keeps mid-range and lobs Moranth bombs!
+                            const glm::vec3 dir = (horiz_dist > 1e-3f) ? glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z)) : glm::vec3(0.0f, 0.0f, 1.0f);
+                            if (horiz_dist < 5.5f) {
+                                a.position -= dir * (a.move_speed * 0.75f * dt);
+                            } else if (horiz_dist > 10.5f) {
+                                a.position += dir * (a.move_speed * dt);
+                            }
+                            if (horiz_dist <= 12.5f && a.attack_cooldown <= 0.0f) {
+                                a.ai_state = EnemyAIState::Windup;
+                                a.state_timer = 0.72f;
+                                a.attack_unblockable = true;
+                                a.did_attack_hit = false;
+                            }
+                        } else if (horiz_dist <= a.attack_range) {
+                            a.blocking = false;
+                            a.ai_state = EnemyAIState::Windup;
+                            a.attack_counter++;
+                            // Boss Commander unleashes crimson unblockable heavy cleave every 3rd swing!
+                            const bool unblock = (a.archetype == EnemyArchetype::BossCommander) && ((a.attack_counter % 3) == 0);
+                            a.attack_unblockable = unblock;
+                            a.state_timer = unblock ? 0.86f : 0.68f;
+                            a.did_attack_hit = false;
+                        } else if (horiz_dist > 1e-3f) {
+                            const glm::vec3 dir = glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z));
+                            a.position += dir * (a.move_speed * dt);
+                            // Duelists advance with guard raised until entering strike distance
+                            if (a.archetype == EnemyArchetype::Duelist && horiz_dist < 4.5f && !a.blocking) {
+                                a.blocking = true;
+                                a.block_timer = 1.2f;
+                            }
+                        }
+                        break;
+
+                    case EnemyAIState::Windup:
+                        a.state_timer -= dt;
+                        a.blocking = false;
+                        if (a.state_timer <= 0.0f) {
+                            if (a.archetype == EnemyArchetype::Sapper) {
+                                fire_actor_spell(a, target_pos, true);
+                                a.attack_cooldown = 3.2f;
+                                a.attack_anim = 1.0f;
+                            } else if (!a.did_attack_hit && horiz_dist <= a.attack_range + 0.78f &&
+                                std::abs(target_pos.y - a.position.y) < 1.8f) {
+                                const float strike_dmg = a.attack_unblockable ? (a.attack_damage * 1.35f) : a.attack_damage;
+                                if (target_is_player) {
+                                    damage_player(strike_dmg, a.position, &a, a.attack_unblockable);
+                                } else {
+                                    auto& ally = actors_[static_cast<size_t>(chosen_target)];
+                                    const glm::vec3 knock = (horiz_dist > 1e-3f)
+                                        ? glm::normalize(glm::vec3(to_target.x, 0.0f, to_target.z))
+                                        : glm::vec3(0.0f, 0.0f, 1.0f);
+                                    damage_actor(ally, strike_dmg * 1.15f, knock, 3.2f, false, false, 0.0f, true);
+                                }
+                                a.did_attack_hit = true;
+                                a.attack_anim = 1.0f;
+                            }
+                            a.attack_unblockable = false;
+                            a.ai_state = EnemyAIState::Recover;
+                            a.state_timer = 0.72f;
+                        }
+                        break;
+
+                    case EnemyAIState::Recover:
+                    case EnemyAIState::Staggered:
+                        a.state_timer -= dt;
+                        if (a.state_timer <= 0.0f) {
+                            // Duelists briefly raise guard after recovering
+                            if (a.archetype == EnemyArchetype::Duelist) {
+                                a.blocking = true;
+                                a.block_timer = 1.3f;
+                            }
+                            a.ai_state = allowed_to_attack ? EnemyAIState::Chase : EnemyAIState::Strafe;
+                        }
+                        break;
+
+                    case EnemyAIState::Dead:
+                    default:
+                        break;
+                }
             }
         }
 
@@ -1797,7 +2313,7 @@ void FirstPersonCombat::update_actors(float dt) {
         a.position.x += a.velocity.x * dt;
         a.position.z += a.velocity.z * dt;
 
-        // Hard actor-to-player collision separation so neither enemies nor allies clip inside the camera
+        // Hard actor-to-player collision separation
         const float min_player_sep = a.hostile ? 1.28f : 1.05f;
         const glm::vec2 from_p(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z);
         const float dp = glm::length(from_p);
@@ -1807,7 +2323,7 @@ void FirstPersonCombat::update_actors(float dt) {
             a.position.z = player_.feet_pos.z + push_dir.y * min_player_sep;
         }
 
-        // Soft actor-to-actor separation so squads fan out naturally
+        // Soft actor-to-actor separation
         constexpr float kMinActorSep = 1.05f;
         for (size_t j = 0; j < actors_.size(); ++j) {
             if (j == idx || !actors_[j].alive) continue;
@@ -1820,11 +2336,9 @@ void FirstPersonCombat::update_actors(float dt) {
             }
         }
 
-        // World obstacle collision (buildings & Gothic pillars) so NPCs never walk through walls
         resolve_circle_world_collision(a.position, &a.velocity, 0.42f, 1.80f);
         a.position.y = support_height_at(a.position.x, a.position.z, a.position.y, 0.35f);
 
-        // Advance organic stride animation phase proportional to ground speed
         const float moved = glm::length(glm::vec2(a.position.x - prev_pos.x, a.position.z - prev_pos.z));
         if (moved > 0.002f) {
             a.anim_phase += moved * 3.4f;
@@ -1892,6 +2406,10 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
             m = glm::rotate(m, stride_roll, glm::vec3(0.0f, 0.0f, 1.0f));
             if (a.ai_state == EnemyAIState::Windup) {
                 m = glm::rotate(m, -0.24f, glm::vec3(1.0f, 0.0f, 0.0f));
+            } else if (a.ai_state == EnemyAIState::Exposed) {
+                // Kneeling / slumped posture-broken pose (Riposte target)
+                m = glm::translate(m, glm::vec3(0.0f, -0.26f, 0.0f));
+                m = glm::rotate(m, 0.48f, glm::vec3(1.0f, 0.0f, 0.0f));
             } else if (a.ai_state == EnemyAIState::Staggered) {
                 m = glm::rotate(m, 0.28f, glm::vec3(1.0f, 0.0f, 0.0f));
             } else if (a.attack_anim > 0.05f) {
@@ -1934,10 +2452,23 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
         swing_pitch -= 0.32f;
     }
 
+    // Heavy attack wind-up charge pull-back while holding LMB
+    if (player_.charging_heavy && player_.heavy_charge > 0.02f) {
+        const float ch = smooth01(player_.heavy_charge);
+        vm_offset.x += 0.14f * ch;
+        vm_offset.y += 0.18f * ch;
+        vm_offset.z += 0.10f * ch;
+        swing_yaw -= 0.45f * ch;
+        swing_pitch += 0.78f * ch;
+        swing_roll -= 0.35f * ch;
+    }
+
     if (player_.melee_phase != MeleePhase::Ready) {
         const float u = smooth01(1.0f - player_.melee_timer / std::max(player_.melee_duration, 0.01f));
-        const float dir = (player_.combo_step == 1) ? -1.0f : 1.0f;
-        const bool overhead = (player_.combo_step == 2);
+        const float dir = (player_.attack_kind == MeleeAttackKind::Light2) ? -1.0f : 1.0f;
+        const bool overhead = (player_.attack_kind == MeleeAttackKind::Light3 ||
+                               player_.attack_kind == MeleeAttackKind::Heavy ||
+                               player_.attack_kind == MeleeAttackKind::Riposte);
         if (player_.melee_phase == MeleePhase::Windup) {
             swing_yaw   = glm::mix(0.0f, overhead ? -0.18f : -0.78f * dir, u);
             swing_pitch = glm::mix(0.0f, overhead ? 0.72f : 0.44f, u);
@@ -2019,6 +2550,8 @@ void FirstPersonCombat::update(float dt, float elapsed, const PlayerInputState& 
     player_.parry_flash = std::max(0.0f, player_.parry_flash - clamped_dt * 2.4f);
     player_.cast_flash = std::max(0.0f, player_.cast_flash - clamped_dt * 2.8f);
     player_.hit_marker_timer = std::max(0.0f, player_.hit_marker_timer - clamped_dt);
+    player_.hit_dir_alpha = std::max(0.0f, player_.hit_dir_alpha - clamped_dt * 1.45f);
+    last_hit_focus_timer_ = std::max(0.0f, last_hit_focus_timer_ - clamped_dt);
     player_.camera_shake = std::max(0.0f, player_.camera_shake - clamped_dt * 2.4f);
     impact_ring_timer_ = std::max(0.0f, impact_ring_timer_ - clamped_dt);
 
@@ -2054,12 +2587,20 @@ void FirstPersonCombat::append_dynamic_lights(DynamicLightGPU* lights, uint32_t&
         lights[light_idx].color_intensity = {col, 24.0f};
         light_idx++;
     }
-    // Bright crimson attack telegraph light on winding-up enemies so player can react & parry
+    // Combat telegraph lights: Amber = Parriable windup, Crimson = Unblockable (Dodge!), Gold = Exposed (Riposte!)
     for (const auto& a : actors_) {
-        if (!a.alive || !a.hostile || a.ai_state != EnemyAIState::Windup || light_idx >= max_lights) continue;
-        lights[light_idx].position_radius = {a.position + glm::vec3(0.0f, 1.35f, 0.0f), 6.5f};
-        lights[light_idx].color_intensity = {1.00f, 0.10f, 0.08f, 34.0f};
-        light_idx++;
+        if (!a.alive || !a.hostile || light_idx >= max_lights) continue;
+        if (a.ai_state == EnemyAIState::Windup) {
+            lights[light_idx].position_radius = {a.position + glm::vec3(0.0f, 1.35f, 0.0f), a.attack_unblockable ? 7.8f : 6.2f};
+            lights[light_idx].color_intensity = a.attack_unblockable
+                ? glm::vec4(1.00f, 0.08f, 0.08f, 42.0f)
+                : glm::vec4(1.00f, 0.72f, 0.14f, 28.0f);
+            light_idx++;
+        } else if (a.ai_state == EnemyAIState::Exposed) {
+            lights[light_idx].position_radius = {a.position + glm::vec3(0.0f, 1.15f, 0.0f), 6.0f};
+            lights[light_idx].color_intensity = {1.00f, 0.88f, 0.24f, 32.0f};
+            light_idx++;
+        }
     }
     // Player active spell-focus or block-ward diegetic light so combat stance is immediately readable in 3D
     if (player_.alive && light_idx < max_lights) {
@@ -2080,12 +2621,20 @@ void FirstPersonCombat::append_dynamic_lights(DynamicLightGPU* lights, uint32_t&
 }
 
 bool FirstPersonCombat::enemy_windup_nearby() const {
+    return enemy_windup_alert_level() > 0;
+}
+
+int FirstPersonCombat::enemy_windup_alert_level() const {
+    int level = 0;
     for (const auto& a : actors_) {
         if (!a.alive || !a.hostile || a.ai_state != EnemyAIState::Windup) continue;
         const float d = glm::length(glm::vec2(a.position.x - player_.feet_pos.x, a.position.z - player_.feet_pos.z));
-        if (d <= a.attack_range + 1.6f) return true;
+        const float alert_r = a.is_ranged ? 13.0f : (a.attack_range + 1.8f);
+        if (d <= alert_r) {
+            level = std::max(level, a.attack_unblockable ? 2 : 1);
+        }
     }
-    return false;
+    return level;
 }
 
 std::vector<RpgVfxEvent> FirstPersonCombat::consume_vfx_events() {
@@ -2167,7 +2716,7 @@ std::string FirstPersonCombat::battle_summary_report() const {
         "========== BATTLE REPORT (%s) ==========\n"
         "  Time        : %.1f s\n"
         "  Kills       : %d\n"
-        "  Parries     : %d\n"
+        "  Parries     : %d  (Ripostes: %d | Guard Breaks: %d)\n"
         "  Dodges      : %d\n"
         "  Gas Chains  : %d\n"
         "  Damage Taken: %.0f\n"
@@ -2177,6 +2726,8 @@ std::string FirstPersonCombat::battle_summary_report() const {
         stats_.elapsed_seconds,
         stats_.kills,
         stats_.parries,
+        stats_.ripostes,
+        stats_.guard_breaks,
         stats_.dodges,
         stats_.gas_chains,
         stats_.damage_taken,
