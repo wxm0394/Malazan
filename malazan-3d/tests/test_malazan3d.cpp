@@ -3,6 +3,7 @@
 #include "core/Types.hpp"
 #include "scene/Camera.hpp"
 #include "scene/ProceduralMesh.hpp"
+#include "rpg/FirstPersonCombat.hpp"
 #include "tactical/TacticalBridge.hpp"
 
 #include <cmath>
@@ -284,6 +285,63 @@ void test_demo_arcane_sentinel_rig() {
     expect(glm::length(glm::vec3(p1 - p0)) > 0.1f, "Demo rig crown animates smoothly between t=0s and t=1s");
 }
 
+
+void test_first_person_rpg_combat() {
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    const size_t base_verts = scene.mesh.vertices.size();
+
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    rpg.append_scene_geometry(scene);
+
+    expect(scene.mesh.vertices.size() > base_verts + 1000, "FirstPersonCombat appends buildings, actors, viewmodel & projectiles");
+    expect(rpg.alive_hostile_count() >= 4, "FirstPersonCombat spawns >= 4 real-time hostile enemies");
+
+    malazan3d::SkinningUBO skin{};
+    malazan3d::PlayerInputState inp{};
+    const float start_z = rpg.player().feet_pos.z;
+
+    // 1. Continuous 3D forward movement
+    inp.move_forward = 1.0f;
+    for (int i = 0; i < 15; ++i) {
+        rpg.update(0.016f, 0.016f * static_cast<float>(i), inp, skin);
+    }
+    expect(rpg.player().feet_pos.z < start_z - 0.5f, "FP player moves continuously forward along -Z");
+
+    // 2. Jump physics
+    inp.move_forward = 0.0f;
+    inp.jump_pressed = true;
+    rpg.update(0.016f, 0.3f, inp, skin);
+    expect(!rpg.player().grounded && rpg.player().velocity.y > 0.0f, "FP player jumps with upward velocity");
+    inp.jump_pressed = false;
+
+    // 3. Dodge dash consumes stamina & grants movement burst
+    const float sta_before = rpg.player().stamina;
+    inp.dodge_pressed = true;
+    rpg.update(0.016f, 0.32f, inp, skin);
+    expect(rpg.player().dodge_timer > 0.0f && rpg.player().stamina < sta_before, "Dodge dash activates i-frames and spends stamina");
+    inp.dodge_pressed = false;
+
+    // 4. Fire Meanas Shadow Warren projectile and verify active projectile slot
+    rpg.select_weapon_slot(malazan3d::WeaponSlot::MeanasBolt);
+    const float mana_before = rpg.player().mana;
+    inp.primary_attack_pressed = true;
+    rpg.update(0.016f, 0.35f, inp, skin);
+    expect(rpg.player().mana < mana_before && rpg.active_projectile_count() == 1,
+           "MeanasBolt spends mana and spawns flying 3D projectile");
+    inp.primary_attack_pressed = false;
+
+    // 5. Camera-attached weapon viewmodel matrix sits near eye position
+    const glm::vec3 eye = rpg.eye_position();
+    const glm::vec3 vm_pos = glm::vec3(skin.joint_matrices[malazan3d::FirstPersonCombat::kWeaponViewmodelJoint][3]);
+    expect(glm::length(vm_pos - eye) < 1.2f, "First-person weapon viewmodel tracks player camera");
+
+    // 6. Reset restores encounter cleanly
+    rpg.reset_encounter();
+    expect(rpg.player().alive && rpg.player().kills == 0 && rpg.active_projectile_count() == 0,
+           "reset_encounter restores player, kills, and clears projectiles");
+}
+
 void test_spirv_binaries_valid() {
     namespace fs = std::filesystem;
     const fs::path shader_dir = fs::path(MALAZAN3D_SHADER_BIN_DIR);
@@ -320,6 +378,7 @@ int main() {
     test_camera_vulkan_clip_space();
     test_camera_tactical_isometric_and_raycast();
     test_tactical_bridge_ecs_and_skinning();
+    test_first_person_rpg_combat();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();
@@ -327,7 +386,7 @@ int main() {
     test_spirv_binaries_valid();
 
     if (g_failures == 0) {
-        std::cout << "[PASS] All Malazan 3D Phase 4 tactical camera, live ECS bridge, PBR/glTF skinning, and 11 SPIR-V checks passed.\n";
+        std::cout << "[PASS] All Malazan 3D Phase 5 FP-ARPG combat, tactical camera, live ECS bridge, PBR/glTF skinning, and 11 SPIR-V checks passed.\n";
         return 0;
     }
     std::cerr << "[FAIL] " << g_failures << " check(s) failed.\n";

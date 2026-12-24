@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(malazan_3d VERSION 0.4.0 LANGUAGES CXX)
+project(malazan_3d VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,6 +81,7 @@ add_custom_target(malazan3d_shaders ALL DEPENDS ${COMPILED_SHADERS})
 add_library(malazan3d_core STATIC
     src/assets/GltfLoader.cpp
     src/assets/ProceduralTextures.cpp
+    src/rpg/FirstPersonCombat.cpp
     src/scene/Camera.cpp
     src/scene/ProceduralMesh.cpp
     src/tactical/TacticalBridge.cpp

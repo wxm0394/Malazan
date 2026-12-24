@@ -1,0 +1,1180 @@
+#include "rpg/FirstPersonCombat.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <iostream>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace malazan3d {
+
+namespace {
+
+constexpr float kPi = 3.14159265359f;
+constexpr float kGravity = 20.5f;
+constexpr float kJumpSpeed = 8.8f;
+
+void append_box(
+    MeshData& mesh,
+    const glm::vec3& center,
+    const glm::vec3& half_ext,
+    const glm::vec4& color,
+    const glm::vec4& material,
+    uint32_t joint_idx = 0,
+    bool skinned = false
+) {
+    struct Face {
+        glm::vec3 n;
+        glm::vec3 v[4];
+    };
+    const float x = half_ext.x, y = half_ext.y, z = half_ext.z;
+    const Face faces[6] = {
+        {{ 0, 1, 0}, {{-x, y,-z}, {-x, y, z}, { x, y, z}, { x, y,-z}}},
+        {{ 0,-1, 0}, {{-x,-y, z}, {-x,-y,-z}, { x,-y,-z}, { x,-y, z}}},
+        {{ 1, 0, 0}, {{ x,-y, z}, { x,-y,-z}, { x, y,-z}, { x, y, z}}},
+        {{-1, 0, 0}, {{-x,-y,-z}, {-x,-y, z}, {-x, y, z}, {-x, y,-z}}},
+        {{ 0, 0, 1}, {{-x,-y, z}, { x,-y, z}, { x, y, z}, {-x, y, z}}},
+        {{ 0, 0,-1}, {{ x,-y,-z}, {-x,-y,-z}, {-x, y,-z}, { x, y,-z}}}
+    };
+    const glm::vec2 uvs[4] = {{0,0}, {1,0}, {1,1}, {0,1}};
+
+    for (const auto& f : faces) {
+        const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
+        for (int i = 0; i < 4; ++i) {
+            Vertex v{};
+            v.position = center + f.v[i];
+            v.normal = f.n;
+            v.uv = uvs[i];
+            v.base_color = color;
+            v.material_params = material;
+            if (skinned) {
+                v.joints = {joint_idx, 0u, 0u, 0u};
+                v.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+            }
+            mesh.vertices.push_back(v);
+        }
+        mesh.indices.push_back(base + 0);
+        mesh.indices.push_back(base + 1);
+        mesh.indices.push_back(base + 2);
+        mesh.indices.push_back(base + 0);
+        mesh.indices.push_back(base + 2);
+        mesh.indices.push_back(base + 3);
+    }
+}
+
+void append_cylinder(
+    MeshData& mesh,
+    const glm::vec3& base_center,
+    float radius_bottom,
+    float radius_top,
+    float height,
+    int segments,
+    const glm::vec4& color,
+    const glm::vec4& material,
+    uint32_t joint_idx,
+    bool skinned
+) {
+    const uint32_t base_v = static_cast<uint32_t>(mesh.vertices.size());
+    for (int i = 0; i <= segments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(segments);
+        const float ang = u * 2.0f * kPi;
+        const float ca = std::cos(ang);
+        const float sa = std::sin(ang);
+        const glm::vec3 n = glm::normalize(glm::vec3(ca, (radius_bottom - radius_top) / std::max(height, 0.01f), sa));
+
+        Vertex vb{};
+        vb.position = base_center + glm::vec3(ca * radius_bottom, 0.0f, sa * radius_bottom);
+        vb.normal = n;
+        vb.uv = {u, 0.0f};
+        vb.base_color = color;
+        vb.material_params = material;
+        if (skinned) {
+            vb.joints = {joint_idx, 0u, 0u, 0u};
+            vb.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+        }
+
+        Vertex vt = vb;
+        vt.position = base_center + glm::vec3(ca * radius_top, height, sa * radius_top);
+        vt.uv = {u, 1.0f};
+
+        mesh.vertices.push_back(vb);
+        mesh.vertices.push_back(vt);
+    }
+    for (int i = 0; i < segments; ++i) {
+        const uint32_t a = base_v + static_cast<uint32_t>(i * 2);
+        const uint32_t b = a + 1;
+        const uint32_t c = a + 2;
+        const uint32_t d = a + 3;
+        mesh.indices.push_back(a);
+        mesh.indices.push_back(c);
+        mesh.indices.push_back(b);
+        mesh.indices.push_back(b);
+        mesh.indices.push_back(c);
+        mesh.indices.push_back(d);
+    }
+}
+
+void append_ring(
+    MeshData& mesh,
+    float inner_r,
+    float outer_r,
+    float height,
+    int segments,
+    const glm::vec4& color,
+    const glm::vec4& material,
+    uint32_t joint_idx
+) {
+    const uint32_t base_v = static_cast<uint32_t>(mesh.vertices.size());
+    for (int i = 0; i <= segments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(segments);
+        const float ang = u * 2.0f * kPi;
+        const float ca = std::cos(ang);
+        const float sa = std::sin(ang);
+
+        Vertex vi{};
+        vi.position = {ca * inner_r, height, sa * inner_r};
+        vi.normal = {0.0f, 1.0f, 0.0f};
+        vi.uv = {u, 0.0f};
+        vi.base_color = color;
+        vi.material_params = material;
+        vi.joints = {joint_idx, 0u, 0u, 0u};
+        vi.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+
+        Vertex vo = vi;
+        vo.position = {ca * outer_r, height, sa * outer_r};
+        vo.uv = {u, 1.0f};
+
+        mesh.vertices.push_back(vi);
+        mesh.vertices.push_back(vo);
+    }
+    for (int i = 0; i < segments; ++i) {
+        const uint32_t a = base_v + static_cast<uint32_t>(i * 2);
+        const uint32_t b = a + 1;
+        const uint32_t c = a + 2;
+        const uint32_t d = a + 3;
+        mesh.indices.push_back(a);
+        mesh.indices.push_back(b);
+        mesh.indices.push_back(c);
+        mesh.indices.push_back(b);
+        mesh.indices.push_back(d);
+        mesh.indices.push_back(c);
+    }
+}
+
+glm::vec4 faction_primary_color(Malazan::Faction faction) {
+    switch (faction) {
+        case Malazan::Faction::Bridgeburners:      return {0.16f, 0.56f, 0.78f, 1.0f};
+        case Malazan::Faction::ImperialClaw:       return {0.72f, 0.14f, 0.18f, 1.0f};
+        case Malazan::Faction::TisteAndii:         return {0.22f, 0.14f, 0.36f, 1.0f};
+        case Malazan::Faction::PhoenixInnCircle:   return {0.74f, 0.56f, 0.24f, 1.0f};
+        case Malazan::Faction::TlanImass:          return {0.66f, 0.58f, 0.46f, 1.0f};
+        case Malazan::Faction::JaghutTyrantRaest:  return {0.24f, 0.72f, 0.62f, 1.0f};
+        case Malazan::Faction::ShadowThrone:       return {0.42f, 0.16f, 0.68f, 1.0f};
+        case Malazan::Faction::ChaosVoidDemons:    return {0.90f, 0.28f, 0.08f, 1.0f};
+        default:                                   return {0.36f, 0.44f, 0.52f, 1.0f};
+    }
+}
+
+glm::vec4 faction_accent_color(Malazan::Faction faction) {
+    switch (faction) {
+        case Malazan::Faction::Bridgeburners:      return {0.22f, 0.88f, 1.00f, 1.0f};
+        case Malazan::Faction::ImperialClaw:       return {1.00f, 0.22f, 0.28f, 1.0f};
+        case Malazan::Faction::TisteAndii:         return {0.64f, 0.38f, 1.00f, 1.0f};
+        case Malazan::Faction::PhoenixInnCircle:   return {1.00f, 0.80f, 0.32f, 1.0f};
+        default:                                   return {0.62f, 0.78f, 0.92f, 1.0f};
+    }
+}
+
+bool is_hostile_faction(Malazan::Faction f) {
+    return f == Malazan::Faction::ImperialClaw ||
+           f == Malazan::Faction::JaghutTyrantRaest ||
+           f == Malazan::Faction::ChaosVoidDemons ||
+           f == Malazan::Faction::CityAssassinsGuild ||
+           f == Malazan::Faction::ShadowThrone;
+}
+
+float wrap_angle(float a) {
+    while (a > kPi) a -= 2.0f * kPi;
+    while (a < -kPi) a += 2.0f * kPi;
+    return a;
+}
+
+} // namespace
+
+glm::vec3 FirstPersonCombat::grid_to_world(Malazan::Vec2i coord, Malazan::ElevationLevel elev) const {
+    const auto& m = world_.active_map();
+    const float half_w = 0.5f * static_cast<float>(m.width() - 1);
+    const float half_h = 0.5f * static_cast<float>(m.height() - 1);
+    const float y = (elev == Malazan::ElevationLevel::Rooftop) ? kRooftopY : kStreetY;
+    return {
+        (static_cast<float>(coord.x) - half_w) * kTileSize,
+        y,
+        (static_cast<float>(coord.y) - half_h) * kTileSize
+    };
+}
+
+void FirstPersonCombat::initialize() {
+    reg_ = Malazan::Registry{};
+    world_ = Malazan::WorldManager::create_darujhistan_world();
+    state_ = Malazan::WorldState{};
+    boot_ = Malazan::GameBootstrap::new_game(reg_, world_, state_);
+
+    buildings_.clear();
+    gas_lamps_.clear();
+    actors_.clear();
+    pending_vfx_.clear();
+    projectiles_.assign(kMaxProjectiles, RpgProjectile{});
+    for (uint32_t i = 0; i < kMaxProjectiles; ++i) {
+        projectiles_[i].joint_idx = kProjectileJointBase + i;
+    }
+
+    // Extract real DarujhistanMap rooftops & gas lamps as 3D colliders
+    const auto& m = world_.active_map();
+    const float half_tile = kTileSize * 0.49f;
+    for (int32_t y = 0; y < m.height(); ++y) {
+        for (int32_t x = 0; x < m.width(); ++x) {
+            const Malazan::Vec2i c{x, y};
+            const auto& roof = m.get_cell(c, Malazan::ElevationLevel::Rooftop);
+            const auto& street = m.get_cell(c, Malazan::ElevationLevel::Street);
+            if (roof.terrain == Malazan::TileTerrain::SlateRooftop ||
+                roof.terrain == Malazan::TileTerrain::FlatTerrace) {
+                const glm::vec3 p = grid_to_world(c, Malazan::ElevationLevel::Street);
+                buildings_.push_back(AABB3{
+                    {p.x - half_tile, 0.0f, p.z - half_tile},
+                    {p.x + half_tile, kRooftopY, p.z + half_tile}
+                });
+            } else if (street.has_gas_lamp) {
+                const glm::vec3 p = grid_to_world(c, Malazan::ElevationLevel::Street);
+                gas_lamps_.push_back(RpgGasLamp{p + glm::vec3(0.0f, 1.78f, 0.0f), true, 5.4f, 70.0f});
+            }
+        }
+    }
+
+    // Pull real malazan-engine actors (stats, names, factions, spawn positions)
+    const auto active_sec = world_.active_sector_id();
+    uint32_t slot = 0;
+    for (auto [e, pos, act] : reg_.view<Malazan::PositionComponent, Malazan::ActorComponent>()) {
+        if (pos.sector != active_sec || e == boot_.kalam || slot >= kMaxActorSlots) {
+            continue;
+        }
+        RpgActor a{};
+        a.entity = e;
+        a.name = act.name;
+        a.faction = act.faction;
+        a.hostile = is_hostile_faction(act.faction);
+        a.body_joint = kJointBase + slot;
+        a.hp_joint = kHpBarJointBase + slot;
+        a.position = grid_to_world(pos.coord, pos.elevation);
+        a.home_pos = a.position;
+        a.max_hp = std::max(40.0f, static_cast<float>(act.max_hp));
+        a.hp = a.max_hp;
+        a.alive = act.is_alive && act.hp > 0;
+        if (a.hostile) {
+            a.move_speed = 4.2f;
+            a.attack_damage = 16.0f;
+            a.aggro_range = 18.0f;
+        }
+        actors_.push_back(a);
+        ++slot;
+    }
+
+    // Add 3 extra Claw Assassins so the first-person skirmish feels lively right away
+    const glm::vec3 extra_spawns[3] = {
+        { 3.5f, kStreetY,  0.5f},
+        {-4.0f, kStreetY, -1.5f},
+        { 1.2f, kStreetY, -5.5f}
+    };
+    const char* extra_names[3] = {"Claw Blade", "Claw Stalker", "Claw Sapper"};
+    for (int i = 0; i < 3 && slot < kMaxActorSlots; ++i) {
+        RpgActor a{};
+        a.name = extra_names[i];
+        a.faction = Malazan::Faction::ImperialClaw;
+        a.hostile = true;
+        a.body_joint = kJointBase + slot;
+        a.hp_joint = kHpBarJointBase + slot;
+        a.position = extra_spawns[i];
+        a.home_pos = extra_spawns[i];
+        a.max_hp = 85.0f;
+        a.hp = 85.0f;
+        a.move_speed = 4.3f + 0.25f * static_cast<float>(i);
+        a.attack_damage = 14.0f;
+        a.aggro_range = 20.0f;
+        a.alive = true;
+        actors_.push_back(a);
+        ++slot;
+    }
+
+    // Spawn player (Kalam) facing the courtyard skirmish on street level
+    player_ = PlayerState{};
+    player_.feet_pos = {0.0f, kStreetY, 10.2f};
+    player_.yaw = -1.5707963f; // Looking -Z straight into the courtyard
+    player_.pitch = -0.05f;
+    if (boot_.kalam != Malazan::NULL_ENTITY && reg_.has<Malazan::ActorComponent>(boot_.kalam)) {
+        const auto& kalam = reg_.get<Malazan::ActorComponent>(boot_.kalam);
+        player_.max_hp = std::max(120.0f, static_cast<float>(kalam.max_hp));
+        player_.hp = player_.max_hp;
+    }
+
+    last_event_msg_ = "FP-ARPG Ready";
+}
+
+void FirstPersonCombat::reset_encounter() {
+    player_.feet_pos = {0.0f, kStreetY, 10.2f};
+    player_.velocity = {0.0f, 0.0f, 0.0f};
+    player_.yaw = -1.5707963f;
+    player_.pitch = -0.05f;
+    player_.hp = player_.max_hp;
+    player_.stamina = player_.max_stamina;
+    player_.mana = player_.max_mana;
+    player_.alive = true;
+    player_.kills = 0;
+    player_.melee_phase = MeleePhase::Ready;
+    player_.combo_step = 0;
+    player_.blocking = false;
+    player_.damage_flash = 0.0f;
+    player_.hitstop_timer = 0.0f;
+    player_.camera_shake = 0.0f;
+
+    for (auto& a : actors_) {
+        a.position = a.home_pos;
+        a.velocity = {0.0f, 0.0f, 0.0f};
+        a.hp = a.max_hp;
+        a.alive = true;
+        a.ai_state = EnemyAIState::Idle;
+        a.state_timer = 0.0f;
+        a.hit_flash_timer = 0.0f;
+        a.did_attack_hit = false;
+    }
+    for (auto& g : gas_lamps_) {
+        g.intact = true;
+    }
+    for (auto& p : projectiles_) {
+        p.active = false;
+    }
+    last_event_msg_ = "Encounter reset";
+    std::cout << "[RPG] Encounter reset — all enemies & blue-fire gas lamps restored.\n";
+}
+
+void FirstPersonCombat::append_scene_geometry(CourtyardScene& scene) {
+    // 1. Real DarujhistanMap 3D buildings & blue-fire gas lamps
+    const glm::vec4 wall_col{0.34f, 0.37f, 0.42f, 1.0f};
+    const glm::vec4 wall_mat{0.82f, 0.04f, 0.0f, 2.0f};
+    const glm::vec4 roof_col{0.22f, 0.28f, 0.36f, 1.0f};
+    const glm::vec4 roof_mat{0.62f, 0.08f, 0.0f, 1.0f};
+    const glm::vec4 lamp_col{0.18f, 0.85f, 1.00f, 1.0f};
+    const glm::vec4 lamp_mat{0.20f, 0.10f, 2.40f, 3.0f};
+
+    for (const auto& b : buildings_) {
+        const glm::vec3 center = 0.5f * (b.min + b.max);
+        const glm::vec3 half_ext = 0.5f * (b.max - b.min);
+        append_box(scene.mesh, center, half_ext, wall_col, wall_mat);
+        append_box(scene.mesh, {center.x, b.max.y - 0.06f, center.z}, {half_ext.x + 0.04f, 0.07f, half_ext.z + 0.04f}, roof_col, roof_mat);
+    }
+
+    for (const auto& g : gas_lamps_) {
+        const glm::vec3 base = {g.position.x, kStreetY, g.position.z};
+        append_cylinder(scene.mesh, base, 0.09f, 0.055f, 1.65f, 8, {0.16f, 0.18f, 0.22f, 1.0f}, {0.35f, 0.75f, 0.0f, 0.0f}, 0, false);
+        append_box(scene.mesh, g.position, {0.16f, 0.18f, 0.16f}, lamp_col, lamp_mat);
+    }
+
+    // 2. Enemy & Ally 3D actor bodies + diegetic HP bars (SkinningUBO slots [64..111])
+    for (const auto& a : actors_) {
+        const glm::vec4 body_col = faction_primary_color(a.faction);
+        const glm::vec4 accent_col = faction_accent_color(a.faction);
+        const glm::vec4 armor_mat{0.36f, 0.38f, 0.02f, 0.0f};
+        const glm::vec4 accent_mat{0.20f, 0.50f, 1.55f, 3.0f};
+
+        // Ground plinth/boots
+        append_cylinder(scene.mesh, {0.0f, 0.0f, 0.0f}, 0.32f, 0.26f, 0.65f, 10, {0.14f, 0.15f, 0.18f, 1.0f}, {0.55f, 0.20f, 0.0f, 0.0f}, a.body_joint, true);
+        // Torso / cloak
+        append_cylinder(scene.mesh, {0.0f, 0.62f, 0.0f}, 0.28f, 0.22f, 0.72f, 10, body_col, armor_mat, a.body_joint, true);
+        // Shoulders
+        append_box(scene.mesh, {0.0f, 1.28f, 0.0f}, {0.32f, 0.11f, 0.18f}, body_col, armor_mat, a.body_joint, true);
+        // Head / hood
+        append_box(scene.mesh, {0.0f, 1.56f, 0.0f}, {0.16f, 0.18f, 0.16f}, {0.72f, 0.64f, 0.58f, 1.0f}, {0.65f, 0.05f, 0.0f, 0.0f}, a.body_joint, true);
+        // Right-hand weapon blade pointing forward (+Z)
+        append_box(scene.mesh, {0.34f, 1.06f, 0.38f}, {0.045f, 0.06f, 0.44f}, accent_col, accent_mat, a.body_joint, true);
+
+        // Diegetic 3D HP bar above head
+        const glm::vec4 hp_col = a.hostile
+            ? glm::vec4(1.00f, 0.18f, 0.22f, 1.0f)
+            : glm::vec4(0.18f, 0.92f, 0.62f, 1.0f);
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.42f, 0.045f, 0.045f}, hp_col, {0.20f, 0.0f, 2.00f, 3.0f}, a.hp_joint, true);
+    }
+
+    // 3. First-Person Right-Hand Curved Blade / Weapon Viewmodel (slot 112)
+    {
+        const uint32_t j = kWeaponViewmodelJoint;
+        // Forearm gauntlet
+        append_box(scene.mesh, {0.0f, -0.06f, 0.06f}, {0.055f, 0.055f, 0.18f}, {0.22f, 0.24f, 0.28f, 1.0f}, {0.52f, 0.45f, 0.0f, 0.0f}, j, true);
+        // Hilt & brass crossguard
+        append_box(scene.mesh, {0.0f, 0.02f, -0.10f}, {0.026f, 0.032f, 0.11f}, {0.32f, 0.22f, 0.12f, 1.0f}, {0.70f, 0.10f, 0.0f, 0.0f}, j, true);
+        append_box(scene.mesh, {0.0f, 0.03f, -0.20f}, {0.11f, 0.022f, 0.022f}, {0.78f, 0.62f, 0.26f, 1.0f}, {0.28f, 0.92f, 0.0f, 0.0f}, j, true);
+        // Steel blade with subtle blue-fire rune edge
+        append_box(scene.mesh, {0.0f, 0.04f, -0.58f}, {0.018f, 0.034f, 0.36f}, {0.76f, 0.82f, 0.90f, 1.0f}, {0.20f, 0.95f, 0.0f, 0.0f}, j, true);
+        append_box(scene.mesh, {0.0f, 0.072f, -0.54f}, {0.008f, 0.008f, 0.28f}, {0.18f, 0.86f, 1.00f, 1.0f}, {0.15f, 0.20f, 2.20f, 3.0f}, j, true);
+    }
+
+    // 4. First-Person Left-Hand Warren Focus Crystal (slot 113)
+    {
+        const uint32_t j = kOffhandFocusJoint;
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.045f, 0.045f, 0.045f}, {0.52f, 0.28f, 1.00f, 1.0f}, {0.12f, 0.10f, 2.80f, 3.0f}, j, true);
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.068f, 0.016f, 0.016f}, {0.82f, 0.72f, 0.36f, 1.0f}, {0.25f, 0.90f, 0.0f, 0.0f}, j, true);
+    }
+
+    // 5. Flying 3D Projectiles (slots 114..121)
+    for (uint32_t i = 0; i < kMaxProjectiles; ++i) {
+        const uint32_t j = kProjectileJointBase + i;
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.16f, 0.16f, 0.16f}, {0.95f, 0.48f, 0.18f, 1.0f}, {0.10f, 0.10f, 3.50f, 3.0f}, j, true);
+    }
+
+    // 6. Impact shockwave ring (slot 122)
+    append_ring(scene.mesh, 0.72f, 0.95f, 0.08f, 20, {0.20f, 0.88f, 1.00f, 1.0f}, {0.15f, 0.0f, 2.80f, 3.0f}, kImpactRingJoint);
+}
+
+glm::vec3 FirstPersonCombat::eye_position() const {
+    const float bob = std::sin(player_.walk_bob_phase) * 0.045f;
+    const float shake_x = std::sin(player_.walk_bob_phase * 7.3f + 1.2f) * player_.camera_shake * 0.09f;
+    const float shake_y = std::cos(player_.walk_bob_phase * 9.1f + 0.4f) * player_.camera_shake * 0.09f;
+    return player_.feet_pos + glm::vec3(shake_x, player_.eye_height + bob + shake_y, 0.0f);
+}
+
+glm::vec3 FirstPersonCombat::look_forward() const {
+    const float cp = std::cos(player_.pitch);
+    return glm::normalize(glm::vec3(
+        std::cos(player_.yaw) * cp,
+        std::sin(player_.pitch),
+        std::sin(player_.yaw) * cp
+    ));
+}
+
+void FirstPersonCombat::apply_to_camera(Camera& camera) const {
+    const glm::vec3 eye = eye_position();
+    camera.look_at(eye, eye + look_forward());
+}
+
+void FirstPersonCombat::rotate_look(float delta_yaw_rad, float delta_pitch_rad) {
+    player_.yaw += delta_yaw_rad;
+    player_.pitch = std::clamp(player_.pitch + delta_pitch_rad, -1.35f, 1.35f);
+}
+
+void FirstPersonCombat::select_weapon_slot(WeaponSlot slot) {
+    player_.active_slot = slot;
+    last_event_msg_ = "Equipped: " + weapon_name();
+}
+
+void FirstPersonCombat::cycle_weapon_slot(int dir) {
+    const int cur = static_cast<int>(player_.active_slot);
+    const int next = (cur + dir + 4) % 4;
+    select_weapon_slot(static_cast<WeaponSlot>(next));
+}
+
+float FirstPersonCombat::support_height_at(float x, float z, float current_y, float radius) const {
+    float best_y = kStreetY;
+    for (const auto& b : buildings_) {
+        if (x + radius > b.min.x && x - radius < b.max.x &&
+            z + radius > b.min.z && z - radius < b.max.z) {
+            // Allow stepping onto rooftop if player is close to or above the roof surface
+            if (current_y >= b.max.y - 0.55f && b.max.y > best_y) {
+                best_y = b.max.y;
+            }
+        }
+    }
+    return best_y;
+}
+
+bool FirstPersonCombat::collides_building_wall(const glm::vec3& pos, float radius, float player_height) const {
+    for (const auto& b : buildings_) {
+        if (pos.x + radius > b.min.x && pos.x - radius < b.max.x &&
+            pos.z + radius > b.min.z && pos.z - radius < b.max.z) {
+            if (pos.y < b.max.y - 0.45f && (pos.y + player_height) > b.min.y) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void FirstPersonCombat::resolve_player_movement(float dt, const PlayerInputState& input) {
+    const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
+    const glm::vec3 flat_right = glm::normalize(glm::cross(flat_fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
+
+    player_.dodge_cooldown = std::max(0.0f, player_.dodge_cooldown - dt);
+    if (player_.dodge_timer > 0.0f) {
+        player_.dodge_timer = std::max(0.0f, player_.dodge_timer - dt);
+    }
+
+    // Dodge dash (i-frames + quick burst)
+    if (input.dodge_pressed && player_.dodge_cooldown <= 0.0f && player_.stamina >= 24.0f) {
+        glm::vec3 dir = flat_fwd * input.move_forward + flat_right * input.move_right;
+        if (glm::length(dir) < 0.1f) dir = flat_fwd;
+        player_.dodge_dir = glm::normalize(dir);
+        player_.dodge_timer = 0.24f;
+        player_.dodge_cooldown = 0.55f;
+        player_.stamina -= 24.0f;
+        regen_delay_ = 0.65f;
+    }
+
+    glm::vec3 wish = flat_fwd * input.move_forward + flat_right * input.move_right;
+    if (glm::length(wish) > 1e-4f) wish = glm::normalize(wish);
+
+    const bool sprinting = input.sprint && glm::length(wish) > 0.1f && !player_.blocking && player_.stamina > 5.0f;
+    float target_speed = sprinting ? 8.8f : (player_.blocking ? 3.2f : 5.8f);
+    if (sprinting) {
+        player_.stamina = std::max(0.0f, player_.stamina - 16.0f * dt);
+        regen_delay_ = 0.35f;
+    }
+
+    if (player_.dodge_timer > 0.0f) {
+        player_.velocity.x = player_.dodge_dir.x * 13.5f;
+        player_.velocity.z = player_.dodge_dir.z * 13.5f;
+    } else {
+        const float accel = player_.grounded ? 14.0f : 6.0f;
+        const float alpha = 1.0f - std::exp(-accel * dt);
+        player_.velocity.x = glm::mix(player_.velocity.x, wish.x * target_speed, alpha);
+        player_.velocity.z = glm::mix(player_.velocity.z, wish.z * target_speed, alpha);
+    }
+
+    // Coyote time + Jump
+    if (player_.grounded) {
+        player_.coyote_timer = 0.10f;
+    } else {
+        player_.coyote_timer = std::max(0.0f, player_.coyote_timer - dt);
+    }
+    if (input.jump_pressed && player_.coyote_timer > 0.0f) {
+        player_.velocity.y = kJumpSpeed;
+        player_.grounded = false;
+        player_.coyote_timer = 0.0f;
+    }
+
+    player_.velocity.y -= kGravity * dt;
+
+    // Separate-axis wall sliding against Darujhistan buildings
+    glm::vec3 next = player_.feet_pos;
+    next.x += player_.velocity.x * dt;
+    if (collides_building_wall(next, player_.radius, 1.75f)) {
+        next.x = player_.feet_pos.x;
+        player_.velocity.x = 0.0f;
+    }
+    next.z += player_.velocity.z * dt;
+    if (collides_building_wall(next, player_.radius, 1.75f)) {
+        next.z = player_.feet_pos.z;
+        player_.velocity.z = 0.0f;
+    }
+
+    const float limit = map_half_extent() - 0.8f;
+    next.x = std::clamp(next.x, -limit, limit);
+    next.z = std::clamp(next.z, -limit, limit);
+
+    next.y += player_.velocity.y * dt;
+    const float floor_y = support_height_at(next.x, next.z, player_.feet_pos.y, player_.radius);
+    if (next.y <= floor_y) {
+        next.y = floor_y;
+        player_.velocity.y = 0.0f;
+        player_.grounded = true;
+    } else {
+        player_.grounded = false;
+    }
+
+    player_.feet_pos = next;
+
+    const float horiz_speed = glm::length(glm::vec2(player_.velocity.x, player_.velocity.z));
+    if (player_.grounded && horiz_speed > 0.5f) {
+        player_.walk_bob_phase += dt * (horiz_speed * 1.65f);
+    }
+}
+
+void FirstPersonCombat::damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger) {
+    if (!actor.alive) return;
+    actor.hp -= damage;
+    actor.hit_flash_timer = 0.14f;
+    actor.velocity += knock_dir * knock_speed;
+    if (stagger) {
+        actor.ai_state = EnemyAIState::Staggered;
+        actor.state_timer = 0.42f;
+        actor.did_attack_hit = false;
+    }
+
+    char buf[128];
+    if (actor.hp <= 0.0f) {
+        actor.hp = 0.0f;
+        actor.alive = false;
+        actor.ai_state = EnemyAIState::Dead;
+        player_.kills++;
+        std::snprintf(buf, sizeof(buf), "[KO] %s defeated! (Kills: %d)", actor.name.c_str(), player_.kills);
+    } else {
+        std::snprintf(buf, sizeof(buf), "[HIT] %s -%.0f HP (%.0f/%.0f)", actor.name.c_str(), damage, actor.hp, actor.max_hp);
+    }
+    last_event_msg_ = buf;
+    std::cout << "[RPG] " << buf << "\n";
+}
+
+void FirstPersonCombat::damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker) {
+    if (!player_.alive) return;
+    if (player_.dodge_timer > 0.0f) {
+        last_event_msg_ = "[DODGE] Evaded!";
+        return;
+    }
+
+    const glm::vec3 to_att = glm::normalize(glm::vec3(attacker_pos.x - player_.feet_pos.x, 0.0f, attacker_pos.z - player_.feet_pos.z));
+    const glm::vec3 flat_fwd = glm::normalize(glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw)));
+    const bool facing_attacker = glm::dot(to_att, flat_fwd) > 0.25f;
+
+    if (player_.blocking && facing_attacker) {
+        if (player_.block_elapsed <= 0.22f) {
+            // Perfect Parry!
+            player_.hitstop_timer = 0.065f;
+            player_.camera_shake = 0.35f;
+            if (attacker) {
+                attacker->ai_state = EnemyAIState::Staggered;
+                attacker->state_timer = 1.15f;
+                attacker->did_attack_hit = false;
+                pending_vfx_.push_back({attacker->position + glm::vec3(0.0f, 1.1f, 0.0f), WarrenSpellPreset::BlueFireGas, 0.6f});
+            }
+            last_event_msg_ = "[PARRY] Counter opening!";
+            std::cout << "[RPG] [PARRY] Perfect parry! Attacker staggered.\n";
+            return;
+        }
+        const float reduced = raw_damage * 0.25f;
+        player_.hp = std::max(0.0f, player_.hp - reduced);
+        player_.stamina = std::max(0.0f, player_.stamina - 14.0f);
+        player_.camera_shake = 0.28f;
+        regen_delay_ = 0.6f;
+        last_event_msg_ = "[BLOCK] Mitigated hit";
+        return;
+    }
+
+    player_.hp = std::max(0.0f, player_.hp - raw_damage);
+    player_.damage_flash = 0.45f;
+    player_.camera_shake = 0.55f;
+    if (player_.hp <= 0.0f) {
+        player_.alive = false;
+        last_event_msg_ = "[DEAD] Press [R] to respawn";
+        std::cout << "[RPG] You fell in Darujhistan. Press [R] to reset encounter.\n";
+    }
+}
+
+void FirstPersonCombat::perform_melee_hit_check() {
+    const glm::vec3 eye = eye_position();
+    const glm::vec3 fwd = look_forward();
+    const float reach = (player_.combo_step == 2) ? 3.25f : 2.75f;
+    const float min_dot = (player_.combo_step == 2) ? 0.52f : 0.42f;
+    const float dmg = (player_.combo_step == 2) ? 42.0f : (player_.combo_step == 1 ? 28.0f : 24.0f);
+
+    bool landed = false;
+    for (auto& a : actors_) {
+        if (!a.alive || !a.hostile) continue;
+        const glm::vec3 target = a.position + glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec3 delta = target - eye;
+        const float dist = glm::length(delta);
+        if (dist > reach || dist < 0.05f) continue;
+
+        const float alignment = glm::dot(delta / dist, fwd);
+        if (alignment < min_dot) continue;
+
+        const glm::vec3 knock = glm::normalize(glm::vec3(delta.x, 0.0f, delta.z));
+        damage_actor(a, dmg, knock, player_.combo_step == 2 ? 7.2f : 4.2f, true);
+        pending_vfx_.push_back({target, WarrenSpellPreset::BlueFireGas, 0.45f});
+        landed = true;
+    }
+
+    // Melee can also shatter a blue-fire gas lamp!
+    for (auto& g : gas_lamps_) {
+        if (!g.intact) continue;
+        const glm::vec3 delta = g.position - eye;
+        const float dist = glm::length(delta);
+        if (dist <= reach && dist > 0.05f && glm::dot(delta / dist, fwd) >= 0.45f) {
+            g.intact = false;
+            detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true);
+            landed = true;
+        }
+    }
+
+    if (landed) {
+        player_.hitstop_timer = (player_.combo_step == 2) ? 0.065f : 0.042f;
+        player_.camera_shake = (player_.combo_step == 2) ? 0.48f : 0.25f;
+    }
+}
+
+void FirstPersonCombat::fire_projectile(WeaponSlot slot) {
+    float mana_cost = 0.0f;
+    float speed = 22.0f;
+    float damage = 36.0f;
+    float blast = 3.2f;
+    bool is_bomb = false;
+    WarrenSpellPreset preset = WarrenSpellPreset::MeanasShadow;
+
+    if (slot == WeaponSlot::MeanasBolt) {
+        mana_cost = 18.0f;
+        speed = 24.0f;
+        damage = 38.0f;
+        blast = 3.4f;
+        preset = WarrenSpellPreset::MeanasShadow;
+    } else if (slot == WeaponSlot::MoranthBomb) {
+        mana_cost = 28.0f;
+        speed = 15.5f;
+        damage = 64.0f;
+        blast = 5.2f;
+        is_bomb = true;
+        preset = WarrenSpellPreset::TelasFirestorm;
+    } else if (slot == WeaponSlot::BlueFire) {
+        mana_cost = 22.0f;
+        speed = 28.0f;
+        damage = 44.0f;
+        blast = 4.0f;
+        preset = WarrenSpellPreset::BlueFireGas;
+    }
+
+    if (player_.mana < mana_cost || player_.cast_cooldown > 0.0f) {
+        return;
+    }
+
+    auto it = std::find_if(projectiles_.begin(), projectiles_.end(), [](const RpgProjectile& p) { return !p.active; });
+    if (it == projectiles_.end()) return;
+
+    player_.mana -= mana_cost;
+    player_.cast_cooldown = is_bomb ? 0.48f : 0.30f;
+    player_.cast_recoil = 1.0f;
+    regen_delay_ = 0.50f;
+
+    const glm::vec3 fwd = look_forward();
+    it->active = true;
+    it->from_player = true;
+    it->is_bomb = is_bomb;
+    it->preset = preset;
+    it->position = eye_position() + fwd * 0.85f + glm::vec3(0.0f, -0.10f, 0.0f);
+    it->velocity = fwd * speed + (is_bomb ? glm::vec3(0.0f, 4.6f, 0.0f) : glm::vec3(0.0f));
+    it->radius = is_bomb ? 0.28f : 0.24f;
+    it->blast_radius = blast;
+    it->damage = damage;
+    it->life = 4.0f;
+}
+
+void FirstPersonCombat::detonate_explosion(
+    const glm::vec3& pos,
+    float radius,
+    float damage,
+    WarrenSpellPreset preset,
+    bool can_chain_gas
+) {
+    pending_vfx_.push_back({pos, preset, 1.35f});
+    last_impact_pos_ = {pos.x, std::max(kStreetY, pos.y - 0.1f), pos.z};
+    impact_ring_radius_ = radius * 0.85f;
+    impact_ring_timer_ = 0.42f;
+    player_.camera_shake = std::max(player_.camera_shake, 0.52f);
+
+    for (auto& a : actors_) {
+        if (!a.alive || !a.hostile) continue;
+        const glm::vec3 diff = (a.position + glm::vec3(0.0f, 0.9f, 0.0f)) - pos;
+        const float dist = glm::length(diff);
+        if (dist <= radius) {
+            const float falloff = 1.0f - 0.45f * (dist / std::max(radius, 0.01f));
+            const glm::vec3 knock = (dist > 0.05f) ? glm::normalize(glm::vec3(diff.x, 0.0f, diff.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
+            damage_actor(a, damage * falloff, knock, 6.8f, true);
+        }
+    }
+
+    if (can_chain_gas) {
+        for (auto& g : gas_lamps_) {
+            if (!g.intact) continue;
+            if (glm::length(g.position - pos) <= radius + 0.6f) {
+                g.intact = false;
+                std::cout << "[RPG] [GAS-CHAIN] Blue-Fire gas lamp ruptured!\n";
+                detonate_explosion(g.position, g.blast_radius, g.blast_damage, WarrenSpellPreset::BlueFireGas, true);
+            }
+        }
+    }
+}
+
+void FirstPersonCombat::update_projectiles(float dt) {
+    for (auto& p : projectiles_) {
+        if (!p.active) continue;
+        p.life -= dt;
+        if (p.life <= 0.0f) {
+            p.active = false;
+            continue;
+        }
+        if (p.is_bomb) {
+            p.velocity.y -= kGravity * 0.82f * dt;
+        }
+        p.position += p.velocity * dt;
+
+        bool hit = (p.position.y <= kStreetY + 0.05f);
+        if (!hit) {
+            for (const auto& b : buildings_) {
+                if (p.position.x > b.min.x && p.position.x < b.max.x &&
+                    p.position.y > b.min.y && p.position.y < b.max.y &&
+                    p.position.z > b.min.z && p.position.z < b.max.z) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if (!hit) {
+            for (const auto& a : actors_) {
+                if (!a.alive || !a.hostile) continue;
+                const glm::vec3 center = a.position + glm::vec3(0.0f, 0.95f, 0.0f);
+                if (glm::length(p.position - center) <= 0.78f + p.radius) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        if (!hit) {
+            for (const auto& g : gas_lamps_) {
+                if (g.intact && glm::length(p.position - g.position) <= 0.80f + p.radius) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+
+        if (hit) {
+            p.active = false;
+            detonate_explosion(p.position, p.blast_radius, p.damage, p.preset, true);
+        }
+    }
+}
+
+void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& input) {
+    player_.cast_cooldown = std::max(0.0f, player_.cast_cooldown - dt);
+    player_.cast_recoil = std::max(0.0f, player_.cast_recoil - dt * 5.0f);
+    player_.combo_reset_timer = std::max(0.0f, player_.combo_reset_timer - dt);
+    if (player_.combo_reset_timer <= 0.0f && player_.melee_phase == MeleePhase::Ready) {
+        player_.combo_step = 0;
+    }
+
+    // Block state
+    const bool wants_block = input.block_held && player_.melee_phase == MeleePhase::Ready && player_.stamina > 2.0f;
+    if (wants_block) {
+        player_.blocking = true;
+        player_.block_elapsed += dt;
+    } else {
+        player_.blocking = false;
+        player_.block_elapsed = 0.0f;
+    }
+
+    // Quick-cast hotkeys (usable regardless of held blade)
+    if (input.quick_warren_pressed) {
+        fire_projectile(WeaponSlot::MeanasBolt);
+    } else if (input.quick_bomb_pressed) {
+        fire_projectile(WeaponSlot::MoranthBomb);
+    }
+
+    // Primary attack
+    if (input.primary_attack_pressed && !player_.blocking) {
+        if (player_.active_slot == WeaponSlot::Blade) {
+            if (player_.melee_phase == MeleePhase::Ready && player_.stamina >= 12.0f) {
+                player_.melee_phase = MeleePhase::Windup;
+                player_.melee_timer = 0.09f;
+                player_.melee_hit_applied = false;
+                player_.stamina -= 12.0f;
+                regen_delay_ = 0.55f;
+            }
+        } else {
+            fire_projectile(player_.active_slot);
+        }
+    }
+
+    // Melee state machine
+    if (player_.melee_phase != MeleePhase::Ready) {
+        player_.melee_timer -= dt;
+        if (player_.melee_phase == MeleePhase::Windup && player_.melee_timer <= 0.0f) {
+            player_.melee_phase = MeleePhase::Active;
+            player_.melee_timer = 0.11f;
+        } else if (player_.melee_phase == MeleePhase::Active) {
+            if (!player_.melee_hit_applied) {
+                perform_melee_hit_check();
+                player_.melee_hit_applied = true;
+            }
+            if (player_.melee_timer <= 0.0f) {
+                player_.melee_phase = MeleePhase::Recovery;
+                player_.melee_timer = 0.18f;
+            }
+        } else if (player_.melee_phase == MeleePhase::Recovery && player_.melee_timer <= 0.0f) {
+            player_.melee_phase = MeleePhase::Ready;
+            player_.combo_step = (player_.combo_step + 1) % 3;
+            player_.combo_reset_timer = 1.15f;
+        }
+    }
+
+    // Regenerate stamina & mana smoothly
+    if (regen_delay_ > 0.0f) {
+        regen_delay_ = std::max(0.0f, regen_delay_ - dt);
+    } else {
+        player_.stamina = std::min(player_.max_stamina, player_.stamina + 26.0f * dt);
+    }
+    player_.mana = std::min(player_.max_mana, player_.mana + 11.5f * dt);
+}
+
+void FirstPersonCombat::update_enemies(float dt) {
+    for (auto& a : actors_) {
+        if (!a.alive) continue;
+        a.hit_flash_timer = std::max(0.0f, a.hit_flash_timer - dt);
+
+        // Velocity knockback damping
+        a.velocity *= std::exp(-8.5f * dt);
+        if (!a.hostile) continue;
+
+        const glm::vec3 to_player = player_.feet_pos - a.position;
+        const float horiz_dist = glm::length(glm::vec2(to_player.x, to_player.z));
+        const float desired_yaw = std::atan2(to_player.x, to_player.z);
+
+        // Face player smoothly when alerted
+        if (a.ai_state != EnemyAIState::Idle) {
+            a.facing_yaw += wrap_angle(desired_yaw - a.facing_yaw) * (1.0f - std::exp(-8.0f * dt));
+        }
+
+        switch (a.ai_state) {
+            case EnemyAIState::Idle:
+                if (player_.alive && horiz_dist <= a.aggro_range) {
+                    a.ai_state = EnemyAIState::Chase;
+                }
+                break;
+
+            case EnemyAIState::Chase:
+                if (!player_.alive) {
+                    a.ai_state = EnemyAIState::Idle;
+                    break;
+                }
+                if (horiz_dist <= a.attack_range) {
+                    a.ai_state = EnemyAIState::Windup;
+                    a.state_timer = 0.52f;
+                    a.did_attack_hit = false;
+                } else {
+                    const glm::vec3 dir = glm::normalize(glm::vec3(to_player.x, 0.0f, to_player.z));
+                    a.position += dir * (a.move_speed * dt);
+                }
+                break;
+
+            case EnemyAIState::Windup:
+                a.state_timer -= dt;
+                if (a.state_timer <= 0.0f) {
+                    if (!a.did_attack_hit && horiz_dist <= a.attack_range + 0.75f &&
+                        std::abs(player_.feet_pos.y - a.position.y) < 1.8f) {
+                        damage_player(a.attack_damage, a.position, &a);
+                        a.did_attack_hit = true;
+                    }
+                    a.ai_state = EnemyAIState::Recover;
+                    a.state_timer = 0.68f;
+                }
+                break;
+
+            case EnemyAIState::Recover:
+            case EnemyAIState::Staggered:
+                a.state_timer -= dt;
+                if (a.state_timer <= 0.0f) {
+                    a.ai_state = EnemyAIState::Chase;
+                }
+                break;
+
+            case EnemyAIState::Dead:
+            default:
+                break;
+        }
+
+        // Apply knockback & clamp inside courtyard
+        a.position.x += a.velocity.x * dt;
+        a.position.z += a.velocity.z * dt;
+        const float limit = map_half_extent() - 1.0f;
+        a.position.x = std::clamp(a.position.x, -limit, limit);
+        a.position.z = std::clamp(a.position.z, -limit, limit);
+        a.position.y = support_height_at(a.position.x, a.position.z, a.position.y, 0.35f);
+    }
+}
+
+void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) const {
+    const glm::mat4 hidden = glm::scale(glm::translate(glm::mat4(1.0f), {0.0f, -45.0f, 0.0f}), glm::vec3(0.001f));
+
+    // Actors & HP bars [64..111]
+    for (uint32_t i = 0; i < kMaxActorSlots; ++i) {
+        skin_ubo.joint_matrices[kJointBase + i] = hidden;
+        skin_ubo.joint_matrices[kHpBarJointBase + i] = hidden;
+    }
+
+    for (const auto& a : actors_) {
+        if (!a.alive) continue;
+        const float bob = 0.025f * std::sin(elapsed * 3.0f + static_cast<float>(a.body_joint));
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), a.position + glm::vec3(0.0f, bob, 0.0f));
+        m = glm::rotate(m, a.facing_yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        if (a.ai_state == EnemyAIState::Windup) {
+            m = glm::rotate(m, -0.22f, glm::vec3(1.0f, 0.0f, 0.0f)); // Telegraph lunge pose
+        } else if (a.ai_state == EnemyAIState::Staggered) {
+            m = glm::rotate(m, 0.25f, glm::vec3(1.0f, 0.0f, 0.0f));  // Recoil backwards
+        }
+        if (a.hit_flash_timer > 0.0f) {
+            m = glm::scale(m, glm::vec3(1.06f, 0.96f, 1.06f));
+        }
+        skin_ubo.joint_matrices[a.body_joint] = m;
+
+        const float hp_ratio = std::clamp(a.hp / std::max(a.max_hp, 1.0f), 0.04f, 1.0f);
+        glm::mat4 hp_m = glm::translate(glm::mat4(1.0f), a.position + glm::vec3(0.0f, 1.98f + bob, 0.0f));
+        hp_m = glm::rotate(hp_m, std::atan2(player_.feet_pos.x - a.position.x, player_.feet_pos.z - a.position.z), glm::vec3(0.0f, 1.0f, 0.0f));
+        hp_m = glm::scale(hp_m, glm::vec3(hp_ratio, 1.0f, 1.0f));
+        skin_ubo.joint_matrices[a.hp_joint] = hp_m;
+    }
+
+    // Camera-attached First-Person Weapon Viewmodel [112]
+    const glm::vec3 eye = eye_position();
+    const glm::vec3 fwd = look_forward();
+    const glm::mat4 cam_world = glm::inverse(glm::lookAt(eye, eye + fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
+
+    float swing_yaw = 0.0f, swing_pitch = 0.0f, swing_roll = 0.0f;
+    glm::vec3 vm_offset{0.34f, -0.26f, -0.42f};
+    vm_offset.y += std::sin(player_.walk_bob_phase) * 0.015f;
+    vm_offset.z += player_.cast_recoil * 0.09f;
+
+    if (player_.blocking) {
+        vm_offset = {0.10f, -0.14f, -0.44f};
+        swing_yaw = 0.85f;
+        swing_roll = 0.72f;
+    } else if (player_.melee_phase == MeleePhase::Windup) {
+        const float dir = (player_.combo_step == 1) ? -1.0f : 1.0f;
+        swing_yaw = -0.65f * dir;
+        swing_pitch = 0.42f;
+    } else if (player_.melee_phase == MeleePhase::Active) {
+        const float dir = (player_.combo_step == 1) ? -1.0f : 1.0f;
+        swing_yaw = 0.85f * dir;
+        swing_pitch = -0.28f;
+        vm_offset.z -= 0.16f;
+    } else if (player_.melee_phase == MeleePhase::Recovery) {
+        swing_pitch = -0.18f;
+    }
+
+    glm::mat4 vm = cam_world * glm::translate(glm::mat4(1.0f), vm_offset);
+    vm = glm::rotate(vm, swing_yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+    vm = glm::rotate(vm, swing_pitch, glm::vec3(1.0f, 0.0f, 0.0f));
+    vm = glm::rotate(vm, swing_roll, glm::vec3(0.0f, 0.0f, 1.0f));
+    skin_ubo.joint_matrices[kWeaponViewmodelJoint] = vm;
+
+    // Left-hand Warren Focus Crystal [113]
+    glm::vec3 oh_offset{-0.32f, -0.26f + 0.015f * std::sin(elapsed * 3.5f), -0.48f};
+    if (player_.active_slot != WeaponSlot::Blade) {
+        oh_offset.z -= 0.08f;
+        oh_offset.y += 0.06f;
+    }
+    glm::mat4 oh = cam_world * glm::translate(glm::mat4(1.0f), oh_offset);
+    oh = glm::rotate(oh, elapsed * 1.8f, glm::vec3(0.0f, 1.0f, 0.0f));
+    oh = glm::rotate(oh, elapsed * 1.1f, glm::vec3(1.0f, 0.0f, 0.0f));
+    skin_ubo.joint_matrices[kOffhandFocusJoint] = oh;
+
+    // Flying projectiles [114..121]
+    for (const auto& p : projectiles_) {
+        if (!p.active) {
+            skin_ubo.joint_matrices[p.joint_idx] = hidden;
+            continue;
+        }
+        glm::mat4 pm = glm::translate(glm::mat4(1.0f), p.position);
+        pm = glm::rotate(pm, elapsed * 6.0f, glm::vec3(1.0f, 1.0f, 0.0f));
+        skin_ubo.joint_matrices[p.joint_idx] = pm;
+    }
+
+    // Impact ring [122]
+    if (impact_ring_timer_ > 0.0f) {
+        const float t = 1.0f - (impact_ring_timer_ / 0.42f);
+        const float s = 0.4f + t * impact_ring_radius_;
+        glm::mat4 rm = glm::translate(glm::mat4(1.0f), last_impact_pos_);
+        rm = glm::scale(rm, glm::vec3(s, 1.0f, s));
+        skin_ubo.joint_matrices[kImpactRingJoint] = rm;
+    } else {
+        skin_ubo.joint_matrices[kImpactRingJoint] = hidden;
+    }
+}
+
+void FirstPersonCombat::update(float dt, float elapsed, const PlayerInputState& input, SkinningUBO& skin_ubo) {
+    const float clamped_dt = std::clamp(dt, 0.0f, 0.05f);
+
+    player_.damage_flash = std::max(0.0f, player_.damage_flash - clamped_dt * 1.8f);
+    player_.camera_shake = std::max(0.0f, player_.camera_shake - clamped_dt * 2.4f);
+    impact_ring_timer_ = std::max(0.0f, impact_ring_timer_ - clamped_dt);
+
+    // Hitstop freeze frame for crunchy melee impact feel
+    if (player_.hitstop_timer > 0.0f) {
+        player_.hitstop_timer = std::max(0.0f, player_.hitstop_timer - clamped_dt);
+        update_skinning(elapsed, skin_ubo);
+        return;
+    }
+
+    if (player_.alive) {
+        resolve_player_movement(clamped_dt, input);
+        resolve_player_combat(clamped_dt, input);
+    }
+
+    update_projectiles(clamped_dt);
+    update_enemies(clamped_dt);
+    update_skinning(elapsed, skin_ubo);
+}
+
+void FirstPersonCombat::append_dynamic_lights(DynamicLightGPU* lights, uint32_t& light_idx, uint32_t max_lights) const {
+    for (const auto& p : projectiles_) {
+        if (!p.active || light_idx >= max_lights) continue;
+        glm::vec3 col = {0.15f, 0.82f, 1.00f};
+        if (p.preset == WarrenSpellPreset::MeanasShadow) col = {0.62f, 0.16f, 1.00f};
+        else if (p.preset == WarrenSpellPreset::TelasFirestorm) col = {1.00f, 0.36f, 0.08f};
+        lights[light_idx].position_radius = {p.position, 10.0f};
+        lights[light_idx].color_intensity = {col, 24.0f};
+        light_idx++;
+    }
+}
+
+std::vector<RpgVfxEvent> FirstPersonCombat::consume_vfx_events() {
+    std::vector<RpgVfxEvent> out;
+    out.swap(pending_vfx_);
+    return out;
+}
+
+size_t FirstPersonCombat::alive_hostile_count() const {
+    size_t n = 0;
+    for (const auto& a : actors_) {
+        if (a.alive && a.hostile) ++n;
+    }
+    return n;
+}
+
+size_t FirstPersonCombat::active_projectile_count() const {
+    size_t n = 0;
+    for (const auto& p : projectiles_) {
+        if (p.active) ++n;
+    }
+    return n;
+}
+
+std::string FirstPersonCombat::weapon_name() const {
+    switch (player_.active_slot) {
+        case WeaponSlot::MeanasBolt:  return "Meanas Bolt";
+        case WeaponSlot::MoranthBomb: return "Moranth Cusser";
+        case WeaponSlot::BlueFire:    return "Blue-Fire Lance";
+        case WeaponSlot::Blade:
+        default:                      return "Darujhistan Blade";
+    }
+}
+
+WarrenSpellPreset FirstPersonCombat::active_spell_preset() const {
+    switch (player_.active_slot) {
+        case WeaponSlot::MeanasBolt:  return WarrenSpellPreset::MeanasShadow;
+        case WeaponSlot::MoranthBomb: return WarrenSpellPreset::TelasFirestorm;
+        case WeaponSlot::BlueFire:
+        case WeaponSlot::Blade:
+        default:                      return WarrenSpellPreset::BlueFireGas;
+    }
+}
+
+std::string FirstPersonCombat::hud_status_line() const {
+    char buf[256];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "HP %.0f/%.0f | STA %.0f | MP %.0f | [%s] | Enemies %zu | Kills %d | %s",
+        player_.hp,
+        player_.max_hp,
+        player_.stamina,
+        player_.mana,
+        weapon_name().c_str(),
+        alive_hostile_count(),
+        player_.kills,
+        last_event_msg_.c_str()
+    );
+    return std::string(buf);
+}
+
+} // namespace malazan3d

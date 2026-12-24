@@ -1,0 +1,253 @@
+#pragma once
+
+#include "core/Types.hpp"
+#include "scene/Camera.hpp"
+#include "scene/ProceduralMesh.hpp"
+
+#include "Core/GameBootstrap.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace malazan3d {
+
+enum class WeaponSlot : uint8_t {
+    Blade       = 0, // 达鲁基斯坦弯刀：3段近战连击 + 格挡/弹反
+    MeanasBolt  = 1, // 暗影沃伦法球：直线远程法术（耗魔）
+    MoranthBomb = 2, // 莫兰斯爆裂弹：抛物线范围爆炸（可引爆蓝火煤气灯）
+    BlueFire    = 3  // 蓝火冲击波：高速穿刺煤气火球
+};
+
+enum class EnemyAIState : uint8_t {
+    Idle      = 0,
+    Chase     = 1,
+    Windup    = 2,
+    Recover   = 3,
+    Staggered = 4,
+    Dead      = 5
+};
+
+enum class MeleePhase : uint8_t {
+    Ready    = 0,
+    Windup   = 1,
+    Active   = 2,
+    Recovery = 3
+};
+
+struct AABB3 {
+    glm::vec3 min{0.0f};
+    glm::vec3 max{0.0f};
+};
+
+struct RpgVfxEvent {
+    glm::vec3 world_pos{0.0f};
+    WarrenSpellPreset preset = WarrenSpellPreset::BlueFireGas;
+    float power = 1.0f;
+};
+
+struct RpgGasLamp {
+    glm::vec3 position{0.0f};
+    bool intact = true;
+    float blast_radius = 5.2f;
+    float blast_damage = 68.0f;
+};
+
+struct RpgActor {
+    Malazan::Entity entity = Malazan::NULL_ENTITY;
+    std::string name;
+    Malazan::Faction faction = Malazan::Faction::NeutralCivilians;
+    bool hostile = false;
+
+    uint32_t body_joint = 0;
+    uint32_t hp_joint = 0;
+
+    glm::vec3 position{0.0f};
+    glm::vec3 velocity{0.0f};
+    glm::vec3 home_pos{0.0f};
+    float facing_yaw = 0.0f;
+
+    float hp = 100.0f;
+    float max_hp = 100.0f;
+    float move_speed = 3.8f;
+    float aggro_range = 16.0f;
+    float attack_range = 2.05f;
+    float attack_damage = 14.0f;
+
+    EnemyAIState ai_state = EnemyAIState::Idle;
+    float state_timer = 0.0f;
+    float hit_flash_timer = 0.0f;
+    bool did_attack_hit = false;
+    bool alive = true;
+};
+
+struct RpgProjectile {
+    bool active = false;
+    bool from_player = true;
+    bool is_bomb = false;
+    WarrenSpellPreset preset = WarrenSpellPreset::MeanasShadow;
+    glm::vec3 position{0.0f};
+    glm::vec3 velocity{0.0f};
+    float radius = 0.25f;
+    float blast_radius = 3.6f;
+    float damage = 32.0f;
+    float life = 0.0f;
+    uint32_t joint_idx = 0;
+};
+
+struct PlayerInputState {
+    float move_forward = 0.0f; // [-1, 1]
+    float move_right = 0.0f;   // [-1, 1]
+    bool sprint = false;
+    bool jump_pressed = false;
+    bool dodge_pressed = false;
+    bool primary_attack_pressed = false;
+    bool block_held = false;
+    bool quick_warren_pressed = false;
+    bool quick_bomb_pressed = false;
+};
+
+struct PlayerState {
+    glm::vec3 feet_pos{0.0f, 0.06f, 9.5f};
+    glm::vec3 velocity{0.0f};
+    float yaw = -1.5707963f; // Looking toward -Z
+    float pitch = -0.04f;
+    float eye_height = 1.62f;
+    float radius = 0.38f;
+    bool grounded = true;
+    float coyote_timer = 0.0f;
+
+    float hp = 140.0f;
+    float max_hp = 140.0f;
+    float stamina = 100.0f;
+    float max_stamina = 100.0f;
+    float mana = 100.0f;
+    float max_mana = 100.0f;
+
+    WeaponSlot active_slot = WeaponSlot::Blade;
+
+    // Melee combo state
+    MeleePhase melee_phase = MeleePhase::Ready;
+    int combo_step = 0; // 0, 1, 2
+    float melee_timer = 0.0f;
+    float combo_reset_timer = 0.0f;
+    bool melee_hit_applied = false;
+
+    // Block / parry / dodge
+    bool blocking = false;
+    float block_elapsed = 0.0f;
+    float dodge_timer = 0.0f;
+    float dodge_cooldown = 0.0f;
+    glm::vec3 dodge_dir{0.0f, 0.0f, -1.0f};
+
+    // Cast / feedback
+    float cast_cooldown = 0.0f;
+    float cast_recoil = 0.0f;
+    float damage_flash = 0.0f;
+    float hitstop_timer = 0.0f;
+    float camera_shake = 0.0f;
+    float walk_bob_phase = 0.0f;
+
+    int kills = 0;
+    bool alive = true;
+};
+
+// Phase 5: First-Person Real-Time Action RPG Combat System.
+// Reuses malazan-engine actor/faction/world/gas-lamp data while running a continuous 3D real-time combat loop
+// with zero grid turns and zero extra Vulkan pipelines (all actors, viewmodels, HP bars, projectiles share SkinningUBO [64..122]).
+class FirstPersonCombat {
+public:
+    static constexpr float kTileSize = 1.45f;
+    static constexpr float kStreetY = 0.06f;
+    static constexpr float kRooftopY = 2.35f;
+
+    static constexpr uint32_t kJointBase = 64;
+    static constexpr uint32_t kMaxActorSlots = 24;
+    static constexpr uint32_t kHpBarJointBase = kJointBase + kMaxActorSlots;   // 88..111
+    static constexpr uint32_t kWeaponViewmodelJoint = 112;
+    static constexpr uint32_t kOffhandFocusJoint = 113;
+    static constexpr uint32_t kProjectileJointBase = 114;
+    static constexpr uint32_t kMaxProjectiles = 8;                              // 114..121
+    static constexpr uint32_t kImpactRingJoint = 122;
+
+    FirstPersonCombat() = default;
+
+    // Loads real malazan-engine world geometry, gas lamps, and actor stats/factions.
+    void initialize();
+
+    // Appends 3D Darujhistan rooftops, gas lamps, enemy/ally miniatures, HP bars,
+    // first-person weapon/offhand viewmodels, and projectile meshes into `scene`.
+    void append_scene_geometry(CourtyardScene& scene);
+
+    // Advances real-time physics, player combat, projectiles, gas-lamp chain explosions,
+    // and enemy AI state machines, writing SkinningUBO slots [64..122].
+    void update(float dt, float elapsed, const PlayerInputState& input, SkinningUBO& skin_ubo);
+
+    // Syncs a Camera object to the first-person eye pose with head-bob and impact shake.
+    void apply_to_camera(Camera& camera) const;
+
+    // Mouse-look rotation in first-person mode.
+    void rotate_look(float delta_yaw_rad, float delta_pitch_rad);
+
+    void select_weapon_slot(WeaponSlot slot);
+    void cycle_weapon_slot(int dir);
+
+    // Resets player and enemies for instant rematch on death or [R].
+    void reset_encounter();
+
+    // Pops GPU particle VFX bursts emitted by spells, bombs, and gas-lamp chain explosions.
+    std::vector<RpgVfxEvent> consume_vfx_events();
+
+    // Adds dynamic point lights for flying Warren/Moranth projectiles.
+    void append_dynamic_lights(DynamicLightGPU* lights, uint32_t& light_idx, uint32_t max_lights) const;
+
+    [[nodiscard]] const PlayerState& player() const { return player_; }
+    [[nodiscard]] const std::vector<RpgActor>& actors() const { return actors_; }
+    [[nodiscard]] const std::vector<RpgProjectile>& projectiles() const { return projectiles_; }
+    [[nodiscard]] const std::vector<RpgGasLamp>& gas_lamps() const { return gas_lamps_; }
+    [[nodiscard]] size_t alive_hostile_count() const;
+    [[nodiscard]] size_t active_projectile_count() const;
+    [[nodiscard]] glm::vec3 eye_position() const;
+    [[nodiscard]] glm::vec3 look_forward() const;
+    [[nodiscard]] std::string hud_status_line() const;
+    [[nodiscard]] std::string weapon_name() const;
+    [[nodiscard]] WarrenSpellPreset active_spell_preset() const;
+    [[nodiscard]] glm::vec3 grid_to_world(Malazan::Vec2i coord, Malazan::ElevationLevel elev) const;
+
+    [[nodiscard]] float map_half_extent() const { return 0.5f * 20.0f * kTileSize; }
+
+private:
+    void resolve_player_movement(float dt, const PlayerInputState& input);
+    void resolve_player_combat(float dt, const PlayerInputState& input);
+    void perform_melee_hit_check();
+    void fire_projectile(WeaponSlot slot);
+    void update_projectiles(float dt);
+    void detonate_explosion(const glm::vec3& pos, float radius, float damage, WarrenSpellPreset preset, bool can_chain_gas);
+    void update_enemies(float dt);
+    void update_skinning(float elapsed, SkinningUBO& skin_ubo) const;
+    void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker);
+    void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger);
+
+    [[nodiscard]] float support_height_at(float x, float z, float current_y, float radius) const;
+    [[nodiscard]] bool collides_building_wall(const glm::vec3& pos, float radius, float player_height) const;
+
+    Malazan::Registry reg_;
+    Malazan::WorldManager world_;
+    Malazan::WorldState state_;
+    Malazan::BootstrapEntities boot_{};
+
+    PlayerState player_{};
+    std::vector<AABB3> buildings_;
+    std::vector<RpgGasLamp> gas_lamps_;
+    std::vector<RpgActor> actors_;
+    std::vector<RpgProjectile> projectiles_;
+    std::vector<RpgVfxEvent> pending_vfx_;
+
+    glm::vec3 last_impact_pos_{0.0f, -40.0f, 0.0f};
+    float impact_ring_timer_ = 0.0f;
+    float impact_ring_radius_ = 1.0f;
+    float regen_delay_ = 0.0f;
+    std::string last_event_msg_ = "Ready";
+};
+
+} // namespace malazan3d
