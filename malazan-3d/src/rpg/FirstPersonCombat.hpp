@@ -62,6 +62,12 @@ struct AABB3 {
     glm::vec3 max{0.0f};
 };
 
+struct CylinderCollider {
+    glm::vec2 center{0.0f};
+    float radius = 0.75f;
+    float max_y = 6.0f;
+};
+
 struct RpgVfxEvent {
     glm::vec3 world_pos{0.0f};
     WarrenSpellPreset preset = WarrenSpellPreset::BlueFireGas;
@@ -98,9 +104,15 @@ struct RpgActor {
     float attack_range = 2.05f;
     float attack_damage = 14.0f;
 
+    bool is_ranged = false;
     EnemyAIState ai_state = EnemyAIState::Idle;
     float state_timer = 0.0f;
     float hit_flash_timer = 0.0f;
+    float attack_cooldown = 0.0f;
+    float anim_phase = 0.0f;
+    float attack_anim = 0.0f;
+    float aggro_player_bias = 0.0f; // >0 increases pull toward player when player hits this enemy
+    int target_actor_idx = -1;      // -1 = player, >=0 = index in actors_
     bool did_attack_hit = false;
     bool alive = true;
 };
@@ -168,6 +180,10 @@ struct PlayerState {
     // Cast / feedback
     float cast_cooldown = 0.0f;
     float cast_recoil = 0.0f;
+    float cast_flash = 0.0f;
+    float parry_flash = 0.0f;
+    float block_alpha = 0.0f;
+    float melee_duration = 0.14f;
     float damage_flash = 0.0f;
     float hitstop_timer = 0.0f;
     float camera_shake = 0.0f;
@@ -183,6 +199,7 @@ struct PlayerState {
 struct RpgModelAssets {
     std::filesystem::path enemy_claw;
     std::filesystem::path boss_commander;
+    std::filesystem::path ally_mage;
     std::filesystem::path weapon_blade;
 };
 
@@ -254,6 +271,8 @@ public:
     [[nodiscard]] const std::vector<RpgProjectile>& projectiles() const { return projectiles_; }
     [[nodiscard]] const std::vector<RpgGasLamp>& gas_lamps() const { return gas_lamps_; }
     [[nodiscard]] size_t alive_hostile_count() const;
+    [[nodiscard]] size_t alive_ally_count() const;
+    [[nodiscard]] const std::vector<CylinderCollider>& pillars() const { return pillars_; }
     [[nodiscard]] bool enemy_windup_nearby() const;
     [[nodiscard]] bool used_external_enemy_glb() const { return loaded_enemy_glb_; }
     [[nodiscard]] bool used_external_weapon_glb() const { return loaded_weapon_glb_; }
@@ -273,17 +292,19 @@ private:
     void perform_melee_hit_check();
     void fire_projectile(WeaponSlot slot);
     void update_projectiles(float dt);
-    void detonate_explosion(const glm::vec3& pos, float radius, float damage, WarrenSpellPreset preset, bool can_chain_gas);
+    void detonate_explosion(const glm::vec3& pos, float radius, float damage, WarrenSpellPreset preset, bool can_chain_gas, bool from_player = true);
     void activate_wave(int wave_num);
     void advance_battle_phase(float dt);
     void finalize_battle(bool victory);
-    void update_enemies(float dt);
+    void update_actors(float dt);
+    void fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos);
     void update_skinning(float elapsed, SkinningUBO& skin_ubo) const;
     void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker);
-    void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger);
+    void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger, bool from_player = true);
 
     [[nodiscard]] float support_height_at(float x, float z, float current_y, float radius) const;
     [[nodiscard]] bool collides_building_wall(const glm::vec3& pos, float radius, float player_height) const;
+    void resolve_circle_world_collision(glm::vec3& pos, glm::vec3* vel, float radius, float actor_height) const;
 
     Malazan::Registry reg_;
     Malazan::WorldManager world_;
@@ -292,6 +313,7 @@ private:
 
     PlayerState player_{};
     std::vector<AABB3> buildings_;
+    std::vector<CylinderCollider> pillars_;
     std::vector<RpgGasLamp> gas_lamps_;
     std::vector<RpgActor> actors_;
     std::vector<RpgProjectile> projectiles_;
