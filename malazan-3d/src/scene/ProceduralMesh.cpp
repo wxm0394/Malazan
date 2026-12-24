@@ -227,20 +227,20 @@ CourtyardScene build_darujhistan_courtyard() {
     // 1. Wet cobblestone plaza (44m x 44m)
     append_ground_plaza(scene.mesh, 22.0f, 36);
 
-    // 2. Central stepped Azath / Warren Rift dais
-    const glm::vec4 dark_stone{0.20f, 0.21f, 0.25f, 1.0f};
-    const glm::vec4 carved_stone{0.28f, 0.27f, 0.30f, 1.0f};
-    const glm::vec4 bronze_metal{0.62f, 0.48f, 0.28f, 1.0f};
-    const glm::vec4 stone_mat{0.62f, 0.04f, 0.0f, 2.0f};
-    const glm::vec4 bronze_mat{0.26f, 0.88f, 0.0f, 0.0f};
+    // 2. Central stepped Azath / Warren Rift dais (weathered basalt & tarnished dark bronze)
+    const glm::vec4 dark_stone{0.12f, 0.13f, 0.16f, 1.0f};
+    const glm::vec4 carved_stone{0.17f, 0.17f, 0.20f, 1.0f};
+    const glm::vec4 bronze_metal{0.36f, 0.27f, 0.16f, 1.0f};
+    const glm::vec4 stone_mat{0.72f, 0.04f, 0.0f, 2.0f};
+    const glm::vec4 bronze_mat{0.34f, 0.84f, 0.0f, 0.0f};
 
     append_cylinder(scene.mesh, {0.0f, 0.0f, 0.0f}, 3.6f, 0.28f, 24, dark_stone, stone_mat);
     append_cylinder(scene.mesh, {0.0f, 0.28f, 0.0f}, 2.4f, 0.26f, 24, carved_stone, stone_mat);
     append_cylinder(scene.mesh, {0.0f, 0.54f, 0.0f}, 0.72f, 0.85f, 16, bronze_metal, bronze_mat);
 
-    // Glowing arcane rift core sphere (emissive tag = 3.0 tints dynamically with active Warren preset)
-    append_sphere(scene.mesh, scene.rift_origin, 0.30f, 12, 18,
-                  {0.35f, 0.88f, 1.0f, 1.0f}, {0.10f, 0.0f, 11.0f, 3.0f});
+    // Restrained arcane rift core sphere (emissive tag = 3.0 tints dynamically without blinding bloom)
+    append_sphere(scene.mesh, scene.rift_origin, 0.26f, 12, 18,
+                  {0.22f, 0.72f, 0.90f, 1.0f}, {0.14f, 0.0f, 4.2f, 3.0f});
 
     // 3. 8 Darujhistan Gothic colonnade pillars + overhead stone lintels
     const float colonnade_r = 10.5f;
@@ -272,30 +272,35 @@ CourtyardScene build_darujhistan_courtyard() {
         { 5.8f, 0.0f,  5.8f},
         {-5.8f, 0.0f,  5.8f}
     };
-    const glm::vec4 iron_color{0.15f, 0.17f, 0.20f, 1.0f};
-    const glm::vec4 iron_mat{0.34f, 0.85f, 0.0f, 0.0f};
-    const glm::vec4 blue_fire_color{0.18f, 0.78f, 1.0f, 1.0f};
-    const glm::vec4 blue_fire_mat{0.08f, 0.0f, 14.0f, 0.0f};
+    const glm::vec4 iron_color{0.09f, 0.10f, 0.12f, 1.0f};
+    const glm::vec4 iron_mat{0.38f, 0.84f, 0.0f, 0.0f};
+    const glm::vec4 blue_fire_color{0.14f, 0.62f, 0.88f, 1.0f};
+    const glm::vec4 amber_fire_color{0.96f, 0.54f, 0.18f, 1.0f};
+    const glm::vec4 lantern_emissive_mat{0.14f, 0.0f, 4.0f, 0.0f};
 
-    for (const auto& base_pos : lantern_coords) {
+    for (int li = 0; li < 4; ++li) {
+        const auto& base_pos = lantern_coords[li];
+        const bool warm_brazier = (li == 1 || li == 3);
+        const glm::vec4 flame_col = warm_brazier ? amber_fire_color : blue_fire_color;
+
         append_box(scene.mesh, base_pos + glm::vec3(0.0f, 0.35f, 0.0f), {0.36f, 0.35f, 0.36f}, dark_stone, stone_mat);
         append_cylinder(scene.mesh, base_pos + glm::vec3(0.0f, 0.70f, 0.0f), 0.11f, 2.75f, 10, iron_color, iron_mat);
         append_box(scene.mesh, base_pos + glm::vec3(0.0f, 3.55f, 0.0f), {0.34f, 0.08f, 0.34f}, iron_color, iron_mat);
         append_box(scene.mesh, base_pos + glm::vec3(0.0f, 4.18f, 0.0f), {0.38f, 0.08f, 0.38f}, iron_color, iron_mat);
 
         const glm::vec3 orb_pos = base_pos + glm::vec3(0.0f, 3.86f, 0.0f);
-        append_sphere(scene.mesh, orb_pos, 0.22f, 10, 14, blue_fire_color, blue_fire_mat);
+        append_sphere(scene.mesh, orb_pos, 0.18f, 10, 14, flame_col, lantern_emissive_mat);
 
         scene.lanterns.push_back(LanternAnchor{
             .position = orb_pos,
-            .color = {0.16f, 0.74f, 1.0f},
-            .radius = 16.5f,
-            .base_intensity = 24.0f
+            .color = warm_brazier ? glm::vec3(0.95f, 0.50f, 0.16f) : glm::vec3(0.14f, 0.58f, 0.86f),
+            .radius = 13.5f,
+            .base_intensity = warm_brazier ? 15.0f : 13.5f
         });
     }
 
     // 5. Distant Phoenix Inn & Darujhistan rooftops silhouette blocks for horizon depth
-    const glm::vec4 roof_color{0.13f, 0.15f, 0.20f, 1.0f};
+    const glm::vec4 roof_color{0.07f, 0.08f, 0.11f, 1.0f};
     append_box(scene.mesh, { 0.0f, 4.5f, -19.0f}, {9.0f, 4.5f, 3.2f}, roof_color, stone_mat);
     append_box(scene.mesh, {-17.5f, 3.8f, -6.0f}, {3.0f, 3.8f, 8.0f}, roof_color, stone_mat);
     append_box(scene.mesh, { 17.5f, 4.2f, -4.0f}, {3.2f, 4.2f, 9.0f}, roof_color, stone_mat);

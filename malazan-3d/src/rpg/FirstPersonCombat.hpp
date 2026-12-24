@@ -91,6 +91,9 @@ struct RpgActor {
 
     uint32_t body_joint = 0;
     uint32_t hp_joint = 0;
+    int skel_index = -1;
+    uint32_t skel_bone_offset = 0;
+    uint32_t skel_bone_count = 0;
 
     glm::vec3 position{0.0f};
     glm::vec3 velocity{0.0f};
@@ -200,6 +203,7 @@ struct RpgModelAssets {
     std::filesystem::path enemy_claw;
     std::filesystem::path boss_commander;
     std::filesystem::path ally_mage;
+    std::filesystem::path ally_vanguard;
     std::filesystem::path weapon_blade;
 };
 
@@ -208,6 +212,9 @@ public:
     static constexpr float kTileSize = 1.45f;
     static constexpr float kStreetY = 0.06f;
     static constexpr float kRooftopY = 2.35f;
+
+    static constexpr uint32_t kSkelBonePoolStart = 0;
+    static constexpr uint32_t kSkelBonePoolSize = 64;
 
     static constexpr uint32_t kJointBase = 64;
     static constexpr uint32_t kMaxActorSlots = 24;
@@ -232,7 +239,8 @@ public:
     void append_scene_geometry(
         CourtyardScene& scene,
         const RpgModelAssets& assets = {},
-        TextureImageData* out_primary_tex = nullptr
+        TextureImageData* out_primary_tex = nullptr,
+        bool allow_skeletal_pool = true
     );
 
     // Advances real-time physics, player combat, projectiles, gas-lamp chain explosions,
@@ -275,7 +283,9 @@ public:
     [[nodiscard]] const std::vector<CylinderCollider>& pillars() const { return pillars_; }
     [[nodiscard]] bool enemy_windup_nearby() const;
     [[nodiscard]] bool used_external_enemy_glb() const { return loaded_enemy_glb_; }
+    [[nodiscard]] bool used_external_ally_glb() const { return loaded_ally_glb_; }
     [[nodiscard]] bool used_external_weapon_glb() const { return loaded_weapon_glb_; }
+    [[nodiscard]] size_t skinned_actor_count() const;
     [[nodiscard]] size_t active_projectile_count() const;
     [[nodiscard]] glm::vec3 eye_position() const;
     [[nodiscard]] glm::vec3 look_forward() const;
@@ -330,8 +340,17 @@ private:
     bool report_printed_ = false;
     BattleStats stats_{};
 
+    struct SkinnedSlotTemplate {
+        GltfSkeleton skeleton;
+        size_t idle_clip = 0;
+        size_t move_clip = 0;
+        size_t attack_clip = 0;
+    };
+    std::vector<SkinnedSlotTemplate> actor_skeletons_;
+
     bool loaded_enemy_glb_ = false;
     bool loaded_boss_glb_ = false;
+    bool loaded_ally_glb_ = false;
     bool loaded_weapon_glb_ = false;
 
     std::string last_event_msg_ = "Press [Enter] or LMB to Start";

@@ -51,9 +51,24 @@ struct GltfSkeleton {
 
     [[nodiscard]] bool has_skin() const { return !joint_nodes.empty(); }
     [[nodiscard]] bool has_animation() const { return !joint_nodes.empty() && !animations.empty(); }
+    [[nodiscard]] uint32_t joint_count() const { return static_cast<uint32_t>(joint_nodes.size()); }
 
-    // Evaluates TRS keyframes at `time_sec` (looping) and fills GPU `SkinningUBO` joint matrices.
+    // Finds the first animation clip whose name matches any case-insensitive keyword (defaults to 0).
+    [[nodiscard]] size_t find_clip_index(const std::vector<std::string>& keywords) const;
+
+    // Evaluates TRS keyframes at `time_sec` (looping) and fills the entire GPU `SkinningUBO` from slot 0.
     void evaluate(float time_sec, SkinningUBO& out_ubo, size_t clip_index = 0) const;
+
+    // Evaluates TRS keyframes into a slice `[joint_offset .. joint_offset + count)` of `out_ubo`
+    // with `world_xform` prepended, without clobbering other characters' bone slots.
+    uint32_t evaluate_into(
+        float time_sec,
+        SkinningUBO& out_ubo,
+        uint32_t joint_offset,
+        uint32_t max_joints,
+        const glm::mat4& world_xform,
+        size_t clip_index = 0
+    ) const;
 };
 
 struct GltfLoadResult {
@@ -66,7 +81,7 @@ struct GltfLoadResult {
     GltfSkeleton skeleton;
 };
 
-// Lightweight cross-platform glTF 2.0 (.glb binary & .gltf + .bin) loader.
+// Lightweight cross-platform glTF 2.0 (.glb binary & .gltf + .bin/data-URI) loader.
 // Extracts scene node hierarchy, positions, normals (auto-generated if omitted), UVs,
 // vertex colors, indices (u8/u16/u32), PBR metallic-roughness factors, embedded/external
 // PNG/JPEG baseColor textures, skeletal skins (JOINTS_0/WEIGHTS_0 + IBM), and TRS animations.
@@ -77,8 +92,12 @@ public:
     // Uniformly scales a static mesh to `target_height` meters and grounds its bottom center at `ground_anchor`.
     static void normalize_and_ground(MeshData& mesh, float target_height, const glm::vec3& ground_anchor);
 
-    // Uniformly scales & grounds a full GltfLoadResult (uses skeleton.root_transform when skinned).
+    // Uniformly scales & grounds a full GltfLoadResult (computes rest-pose bounds for skinned meshes
+    // so Mixamo/Blender cm-scale armatures normalize accurately).
     static void normalize_and_ground(GltfLoadResult& asset, float target_height, const glm::vec3& ground_anchor);
+
+    // Bakes a skinned mesh into its rest pose (t=0) and clears per-vertex skin weights for rigid fallback instancing.
+    static void bake_rest_pose(GltfLoadResult& asset);
 
     // Appends `src` geometry into `dst` with rebased index offsets.
     static void append_mesh(MeshData& dst, const MeshData& src);

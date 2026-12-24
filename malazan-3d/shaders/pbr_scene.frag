@@ -110,9 +110,9 @@ vec3 evalPBR(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness
 }
 
 vec3 presetCoreTint(uint preset) {
-    if (preset == 1u) return vec3(0.58, 0.14, 1.00);
-    if (preset == 2u) return vec3(1.00, 0.34, 0.06);
-    return vec3(0.10, 0.78, 1.00);
+    if (preset == 1u) return vec3(0.54, 0.16, 0.92);
+    if (preset == 2u) return vec3(0.95, 0.34, 0.08);
+    return vec3(0.12, 0.68, 0.92);
 }
 
 void main() {
@@ -124,26 +124,26 @@ void main() {
     float tag = inMaterial.w;
     float ao = 1.0;
 
-    // 1. Hardware-filtered mipmapped wet medieval cobblestones (replaces 12-octave runtime cobbleHeight)
+    // 1. Hardware-filtered mipmapped wet medieval basalt cobblestones
     if (abs(tag - 1.0) < 0.25) {
         vec2 tileUV = inWorldPos.xz * 0.26;
         vec4 albAo = texture(uCobbleAlbedo, tileUV);
         vec4 nrmRgh = texture(uCobbleNormal, tileUV);
         float macroPuddle = texture(uNoiseAtlas, inWorldPos.xz * 0.045 + vec2(0.17, 0.43)).a;
-        float puddle = smoothstep(0.42, 0.66, macroPuddle * 0.65 + nrmRgh.a * 0.35);
+        float puddle = smoothstep(0.45, 0.70, macroPuddle * 0.65 + nrmRgh.a * 0.35);
 
-        vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 1.35;
+        vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 1.45;
         vec3 stoneN = normalize(vec3(nXY.x, 1.0, nXY.y));
         N = normalize(mix(stoneN, vec3(0.0, 1.0, 0.0), puddle * 0.92));
 
-        albedo = albAo.rgb * mix(1.0, 0.56, puddle);
-        roughness = clamp(mix(nrmRgh.b, 0.06, puddle), 0.05, 0.94);
-        ao *= albAo.a;
+        albedo = albAo.rgb * mix(0.76, 0.38, puddle);
+        roughness = clamp(mix(nrmRgh.b, 0.07, puddle), 0.06, 0.95);
+        ao *= albAo.a * 0.88;
 
         float rCenter = length(inWorldPos.xz);
-        ao *= smoothstep(3.4, 4.4, rCenter) * 0.45 + 0.55;
+        ao *= smoothstep(3.4, 4.5, rCenter) * 0.48 + 0.52;
     }
-    // 2. Mipmapped weathered gothic limestone (replaces 12-octave triplanar FBM with 2 texture taps!)
+    // 2. Mipmapped weathered gothic limestone
     else if (abs(tag - 2.0) < 0.25) {
         vec3 absN = abs(N);
         vec2 projUV = (absN.y > 0.65)
@@ -153,30 +153,34 @@ void main() {
         vec4 albAo = texture(uStoneAlbedo, projUV);
         vec4 nrmRgh = texture(uStoneNormal, projUV);
 
-        float dampBase = smoothstep(0.0, 1.35, inWorldPos.y);
-        albedo = mix(albedo * 0.55, albedo * albAo.rgb * 1.65, 0.72) * mix(0.55, 1.0, dampBase);
-        roughness = clamp(mix(0.32, nrmRgh.b, dampBase), 0.20, 0.92);
-        ao *= albAo.a * mix(0.45, 1.0, smoothstep(0.0, 0.85, inWorldPos.y));
+        float dampBase = smoothstep(0.0, 1.45, inWorldPos.y);
+        albedo = mix(albedo * 0.42, albedo * albAo.rgb * 1.18, 0.78) * mix(0.42, 0.92, dampBase);
+        roughness = clamp(mix(0.36, nrmRgh.b, dampBase), 0.24, 0.94);
+        ao *= albAo.a * mix(0.36, 0.95, smoothstep(0.0, 1.0, inWorldPos.y));
 
-        vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 0.42;
+        vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 0.52;
         vec3 upRef = (abs(N.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 T = normalize(cross(upRef, N));
         vec3 B = cross(N, T);
         N = normalize(N + T * nXY.x + B * nXY.y);
     }
-    // 3. Textured glTF 2.0 PBR assets (tag == 4): hardware mipmapped baseColor sampling
+    // 3. Textured glTF 2.0 PBR assets (tag == 4): hardware mipmapped baseColor + subtle dark-fantasy grime
     else if (abs(tag - 4.0) < 0.25) {
         vec4 texCol = texture(uGltfAlbedo, inUV);
         albedo *= texCol.rgb;
-        float micro = texture(uNoiseAtlas, inWorldPos.xz * 0.65 + inWorldPos.y * 0.45).b;
-        roughness = clamp(roughness + (micro - 0.5) * 0.06, 0.05, 0.98);
-        ao *= mix(0.90, 1.0, micro);
+        float micro = texture(uNoiseAtlas, inWorldPos.xz * 0.72 + inWorldPos.y * 0.55).b;
+        float grime = texture(uNoiseAtlas, inWorldPos.xz * 0.22 + inWorldPos.y * 0.30).r;
+        roughness = clamp(roughness + (micro - 0.5) * 0.10 + (1.0 - grime) * 0.06, 0.08, 0.98);
+        ao *= mix(0.76, 1.0, micro * 0.5 + grime * 0.5);
     }
-    // 4. Untextured glTF 2.0 / Hero PBR assets (tag == 0): subtle micro-grain detail
+    // 4. Untextured glTF 2.0 / Hero PBR armor & weapons (tag == 0): weathered metal/leather micro-wear
     else if (tag < 0.25) {
-        float micro = texture(uNoiseAtlas, inWorldPos.xz * 0.65 + inWorldPos.y * 0.45).b;
-        roughness = clamp(roughness + (micro - 0.5) * 0.08, 0.05, 0.98);
-        ao *= mix(0.88, 1.0, micro);
+        vec3 noiseSample = texture(uNoiseAtlas, inWorldPos.xz * 0.85 + inWorldPos.y * 0.65).rgb;
+        float micro = noiseSample.b;
+        float wear = noiseSample.g;
+        albedo *= mix(0.78, 1.04, micro * 0.6 + wear * 0.4);
+        roughness = clamp(roughness + (micro - 0.5) * 0.14 + (0.5 - wear) * 0.08, 0.10, 0.98);
+        ao *= mix(0.74, 1.0, micro);
     }
 
     vec3 V = normalize(ubo.camera_pos_time.xyz - inWorldPos);
@@ -206,14 +210,14 @@ void main() {
         if (dist < radius) {
             vec3 L = toLight / max(dist, 0.0001);
             float window = clamp(1.0 - pow(dist / radius, 4.0), 0.0, 1.0);
-            float atten = (window * window) / (dist * dist + 0.45);
+            float atten = (window * window) / (dist * dist + 0.55);
             Lo += evalPBR(N, V, L, lightCol * intensity * atten, albedo, roughness, metallic, F0);
         }
     }
 
-    // Fast 5-step texture-backed Darujhistan ground mist (replaces 10-step 4-octave FBM raymarch => ~8x faster!)
+    // Restrained low-lying Darujhistan ground mist (subtle atmosphere without washing out shadows)
     vec3 volumetricMist = vec3(0.0);
-    float marchDist = min(rayLen, 26.0);
+    float marchDist = min(rayLen, 24.0);
     const int kSteps = 5;
     float stepLen = marchDist / float(kSteps);
     float jitter = hash21(gl_FragCoord.xy + fract(ubo.camera_pos_time.w));
@@ -223,44 +227,46 @@ void main() {
     for (int s = 0; s < kSteps; ++s) {
         float d = (float(s) + jitter) * stepLen;
         vec3 p = ubo.camera_pos_time.xyz + rayUnit * d;
-        float hFade = exp(-max(p.y - 0.2, 0.0) * 0.42);
+        float hFade = exp(-max(p.y - 0.08, 0.0) * 0.72);
         if (hFade < 0.03) continue;
 
-        float wisp = texture(uNoiseAtlas, p.xz * 0.045 + vec2(t * 0.025, -t * 0.016) + p.y * 0.05).r;
-        float density = smoothstep(0.30, 0.80, wisp) * hFade * 0.026;
+        float wisp = texture(uNoiseAtlas, p.xz * 0.052 + vec2(t * 0.020, -t * 0.014) + p.y * 0.06).r;
+        float density = smoothstep(0.36, 0.84, wisp) * hFade * 0.0085;
 
-        vec3 inScatter = ubo.sun_color_ambient.rgb * 0.08;
+        vec3 inScatter = ubo.sun_color_ambient.rgb * 0.025;
         for (uint i = 0u; i < mistLights; ++i) {
             vec3 lp = ubo.lights[i].position_radius.xyz;
             vec3 dv = lp - p;
             float distSq = dot(dv, dv);
             float lrad = ubo.lights[i].position_radius.w;
             if (distSq < lrad * lrad) {
-                float att = 1.0 / (distSq + 1.2);
-                inScatter += ubo.lights[i].color_intensity.rgb * ubo.lights[i].color_intensity.w * att * 0.12;
+                float att = 1.0 / (distSq + 1.8);
+                inScatter += ubo.lights[i].color_intensity.rgb * ubo.lights[i].color_intensity.w * att * 0.042;
             }
         }
         volumetricMist += inScatter * density * stepLen;
     }
 
-    // Hemisphere night sky ambient + wet specular sky reflection
+    // Deep chiaroscuro night ambient + restrained wet specular sky reflection + moonlight silhouette rim
     float hemi = N.y * 0.5 + 0.5;
-    vec3 ambient = mix(vec3(0.014, 0.020, 0.036), ubo.sun_color_ambient.rgb * 0.20, hemi) * albedo * ao;
+    vec3 ambient = mix(vec3(0.004, 0.005, 0.009), ubo.sun_color_ambient.rgb * 0.065, hemi) * albedo * ao;
     vec3 R = reflect(-V, N);
-    float specFresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    vec3 envSpec = mix(vec3(0.02, 0.05, 0.09), vec3(0.14, 0.24, 0.42), clamp(R.y * 0.5 + 0.5, 0.0, 1.0))
-                 * (1.0 - roughness) * (1.0 - roughness) * (0.25 + 0.75 * specFresnel) * ao;
+    float NdotV = max(dot(N, V), 0.0);
+    float specFresnel = pow(1.0 - NdotV, 4.0);
+    vec3 envSpec = mix(vec3(0.005, 0.008, 0.015), vec3(0.042, 0.062, 0.105), clamp(R.y * 0.5 + 0.5, 0.0, 1.0))
+                 * (1.0 - roughness) * (1.0 - roughness) * (0.20 + 0.80 * specFresnel) * ao;
+    vec3 moonRim = ubo.sun_color_ambient.rgb * pow(1.0 - NdotV, 4.5) * (0.30 + 0.70 * hemi) * (0.045 + 0.055 * metallic) * ao;
 
-    vec3 color = ambient + envSpec + Lo;
+    vec3 color = ambient + envSpec + moonRim + Lo;
 
     if (emissive > 0.01) {
         vec3 emCol = (abs(tag - 3.0) < 0.25) ? presetCoreTint(ubo.light_count_preset.y) : albedo;
         color += emCol * emissive;
     }
 
-    float heightFactor = exp(-max(inWorldPos.y, 0.0) * 0.14);
-    float fogAmount = 1.0 - exp(-rayLen * ubo.fog_color_density.w * (0.50 + 0.50 * heightFactor));
-    color = mix(color, ubo.fog_color_density.rgb, clamp(fogAmount, 0.0, 0.90));
+    float heightFactor = exp(-max(inWorldPos.y, 0.0) * 0.18);
+    float fogAmount = 1.0 - exp(-rayLen * ubo.fog_color_density.w * (0.45 + 0.55 * heightFactor));
+    color = mix(color, ubo.fog_color_density.rgb, clamp(fogAmount, 0.0, 0.92));
     color += volumetricMist;
 
     outFragColor = vec4(color, 1.0);

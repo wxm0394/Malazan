@@ -38,17 +38,17 @@ void main() {
     float elev = clamp(rayDir.y, 0.0, 1.0);
     float t = ubo.camera_pos_time.w;
 
-    // Deep Darujhistan midnight gradient
-    vec3 horizonCol = vec3(0.022, 0.048, 0.088);
-    vec3 zenithCol  = vec3(0.004, 0.009, 0.022);
-    vec3 sky = mix(horizonCol, zenithCol, pow(elev, 0.55));
+    // Deep Darujhistan brooding midnight gradient
+    vec3 horizonCol = vec3(0.010, 0.016, 0.028);
+    vec3 zenithCol  = vec3(0.002, 0.003, 0.007);
+    vec3 sky = mix(horizonCol, zenithCol, pow(elev, 0.50));
 
-    // Moonlight disk & atmospheric halo
+    // Cold silver moonlight disk & restrained atmospheric halo
     vec3 moonDir = normalize(-ubo.sun_dir_intensity.xyz);
     float moonCos = max(dot(rayDir, moonDir), 0.0);
-    float moonDisk = smoothstep(0.9991, 0.9996, moonCos);
-    float moonHalo = pow(moonCos, 24.0) * 0.45 + pow(moonCos, 180.0) * 1.4;
-    sky += vec3(0.65, 0.78, 1.0) * (moonHalo + moonDisk * 5.0);
+    float moonDisk = smoothstep(0.9992, 0.9997, moonCos);
+    float moonHalo = pow(moonCos, 32.0) * 0.24 + pow(moonCos, 220.0) * 0.85;
+    sky += vec3(0.56, 0.66, 0.86) * (moonHalo + moonDisk * 3.4);
 
     // Subtle starfield above horizon
     if (rayDir.y > 0.06) {
@@ -56,22 +56,22 @@ void main() {
         float s = hash21(starGrid);
         float twinkle = 0.65 + 0.35 * sin(t * 2.5 + s * 60.0);
         float star = smoothstep(0.9965, 0.9995, s) * twinkle * smoothstep(0.06, 0.25, rayDir.y);
-        sky += vec3(0.75, 0.85, 1.0) * star * 1.8;
+        sky += vec3(0.68, 0.76, 0.92) * star * 1.2;
     }
 
-    // Texture-backed drifting storm clouds (2 hardware fetches vs 10-octave runtime FBM)
+    // Brooding storm clouds with tight silver-lit rims
     if (rayDir.y > 0.02) {
         vec2 cloudUV = rayDir.xz / (rayDir.y + 0.16) * 0.24 + vec2(t * 0.003, -t * 0.002);
         float c1 = texture(uNoiseAtlas, cloudUV).r;
         float c2 = texture(uNoiseAtlas, cloudUV * 2.15 - vec2(t * 0.004, t * 0.0025)).g;
-        float cloud = smoothstep(0.40, 0.76, c1 * 0.72 + c2 * 0.28);
-        float silverEdge = smoothstep(0.36, 0.54, c1) * (1.0 - smoothstep(0.54, 0.76, c1));
+        float cloud = smoothstep(0.38, 0.76, c1 * 0.72 + c2 * 0.28);
+        float silverEdge = smoothstep(0.38, 0.54, c1) * (1.0 - smoothstep(0.54, 0.72, c1));
 
-        vec3 darkCloud = vec3(0.014, 0.024, 0.045);
-        vec3 litEdge = vec3(0.35, 0.52, 0.80) * (0.25 + 0.95 * pow(moonCos, 6.0));
-        vec3 cityBounce = vec3(0.04, 0.18, 0.28) * (1.0 - elev) * 0.65;
+        vec3 darkCloud = vec3(0.006, 0.009, 0.016);
+        vec3 litEdge = vec3(0.18, 0.26, 0.42) * (0.15 + 0.85 * pow(moonCos, 8.0));
+        vec3 cityBounce = vec3(0.016, 0.042, 0.068) * (1.0 - elev) * 0.45;
         vec3 cloudCol = darkCloud + litEdge * silverEdge + cityBounce;
-        sky = mix(sky, cloudCol, cloud * smoothstep(0.02, 0.18, rayDir.y) * 0.88);
+        sky = mix(sky, cloudCol, cloud * smoothstep(0.02, 0.18, rayDir.y) * 0.92);
     }
 
     // Distant floating obsidian silhouette of Moon's Spawn in the north-west sky
@@ -85,7 +85,7 @@ void main() {
         float botEdge = -0.055 + abs(msLocal.x) * 0.72 + 0.008 * sin(msLocal.x * 95.0);
         if (abs(msLocal.x) < 0.095 && msLocal.y < topEdge && msLocal.y > botEdge) {
             float rim = smoothstep(0.012, 0.0, abs(msLocal.y - topEdge));
-            sky = vec3(0.006, 0.009, 0.016) + vec3(0.18, 0.34, 0.55) * rim * 0.35;
+            sky = vec3(0.003, 0.005, 0.009) + vec3(0.14, 0.24, 0.38) * rim * 0.28;
         }
     }
 
