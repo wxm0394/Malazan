@@ -82,12 +82,17 @@ struct alignas(16) PostProcessPush {
     float bloom_strength = 0.34f;
     float threshold = 1.35f;
     int32_t horizontal = 1;
+    // Phase 5B FP-ARPG HUD & Combat Feedback (tonemap.frag)
+    float damage_vignette = 0.0f;
+    float hit_marker = 0.0f;
+    float hud_aspect = 16.0f / 9.0f;
+    int32_t crosshair_mode = 0; // 0=off, 1=normal, 2=blocking, 3=enemy_windup_alert
 };
 
 static_assert(sizeof(DynamicLightGPU) == 32, "DynamicLightGPU must match std140/std430 32-byte stride");
 static_assert(sizeof(SkinningUBO) == kMaxSkinJoints * 64, "SkinningUBO must match std140 mat4[128] layout");
 static_assert(sizeof(ParticleGPU) == 64, "ParticleGPU must match std430 64-byte stride");
 static_assert(sizeof(ParticleComputePush) == 48, "ParticleComputePush must fit in 128-byte push constants");
-static_assert(sizeof(PostProcessPush) == 16, "PostProcessPush must be 16 bytes");
+static_assert(sizeof(PostProcessPush) == 32, "PostProcessPush must be 32 bytes");
 
 } // namespace malazan3d

@@ -31,7 +31,7 @@ void test_gpu_struct_alignment() {
     expect(sizeof(malazan3d::SkinningUBO) == malazan3d::kMaxSkinJoints * 64, "SkinningUBO size == 8192 (128 mat4)");
     expect(sizeof(malazan3d::ParticleGPU) == 64, "ParticleGPU size == 64");
     expect(sizeof(malazan3d::ParticleComputePush) <= 128, "ParticleComputePush fits in 128B Vulkan minimum push constants");
-    expect(sizeof(malazan3d::PostProcessPush) == 16, "PostProcessPush size == 16");
+    expect(sizeof(malazan3d::PostProcessPush) == 32, "PostProcessPush size == 32");
 }
 
 void test_camera_vulkan_clip_space() {
@@ -295,6 +295,7 @@ void test_first_person_rpg_combat() {
     rpg.append_scene_geometry(scene);
 
     expect(scene.mesh.vertices.size() > base_verts + 1000, "FirstPersonCombat appends buildings, actors, viewmodel & projectiles");
+    expect(rpg.gas_lamps().size() >= 4, "At least 4 explosive blue-fire gas lamps spawned");
     expect(rpg.battle_phase() == malazan3d::BattlePhase::Briefing && rpg.alive_hostile_count() == 0,
            "FirstPersonCombat starts cleanly in Briefing phase");
     rpg.start_battle();
@@ -414,10 +415,17 @@ void test_full_battle_loop_demo() {
     expect(rpg.battle_phase() == malazan3d::BattlePhase::Wave1_Skirmish && rpg.player().alive && rpg.battle_stats().kills == 0,
            "Replay reset restarts cleanly in Wave 1");
 
-    // Verify Defeat branch: stand idle until Wave 1 kills player
+    // Verify Defeat branch + enemy-player collision separation (no clipping inside camera)
+    float min_enemy_dist = 999.0f;
     for (int i = 0; i < 900 && rpg.battle_phase() != malazan3d::BattlePhase::Defeat; ++i) {
         rpg.update(0.05f, 0.05f * static_cast<float>(i), malazan3d::PlayerInputState{}, skin);
+        for (const auto& a : rpg.actors()) {
+            if (a.alive && a.hostile) {
+                min_enemy_dist = std::min(min_enemy_dist, glm::length(glm::vec2(a.position.x - rpg.player().feet_pos.x, a.position.z - rpg.player().feet_pos.z)));
+            }
+        }
     }
+    expect(min_enemy_dist >= 1.15f, "Enemy-player collision separation prevents enemies clipping inside camera");
     expect(rpg.battle_phase() == malazan3d::BattlePhase::Defeat && !rpg.player().alive,
            "Standing idle against Wave 1 cleanly reaches Defeat state");
 }

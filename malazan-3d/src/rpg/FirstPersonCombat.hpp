@@ -1,6 +1,8 @@
 #pragma once
 
+#include "assets/GltfLoader.hpp"
 #include "core/Types.hpp"
+#include <filesystem>
 #include "scene/Camera.hpp"
 #include "scene/ProceduralMesh.hpp"
 
@@ -153,7 +155,8 @@ struct PlayerState {
     int combo_step = 0; // 0, 1, 2
     float melee_timer = 0.0f;
     float combo_reset_timer = 0.0f;
-    bool melee_hit_applied = false;
+    uint32_t melee_hit_mask = 0; // Bitmask of actors already hit during current active swing
+    float hit_marker_timer = 0.0f;
 
     // Block / parry / dodge
     bool blocking = false;
@@ -177,6 +180,12 @@ struct PlayerState {
 // Phase 5: First-Person Real-Time Action RPG Combat System.
 // Reuses malazan-engine actor/faction/world/gas-lamp data while running a continuous 3D real-time combat loop
 // with zero grid turns and zero extra Vulkan pipelines (all actors, viewmodels, HP bars, projectiles share SkinningUBO [64..122]).
+struct RpgModelAssets {
+    std::filesystem::path enemy_claw;
+    std::filesystem::path boss_commander;
+    std::filesystem::path weapon_blade;
+};
+
 class FirstPersonCombat {
 public:
     static constexpr float kTileSize = 1.45f;
@@ -197,9 +206,17 @@ public:
     // Loads real malazan-engine world geometry, gas lamps, and actor stats/factions.
     void initialize();
 
-    // Appends 3D Darujhistan rooftops, gas lamps, enemy/ally miniatures, HP bars,
-    // first-person weapon/offhand viewmodels, and projectile meshes into `scene`.
-    void append_scene_geometry(CourtyardScene& scene);
+    // Scans assets/models/ for drop-in realistic dark-fantasy .glb/.gltf files:
+    // enemy_claw.glb, boss_commander.glb, weapon_blade.glb.
+    static RpgModelAssets discover_model_assets(const char* argv0);
+
+    // Appends 3D Darujhistan rooftops, gas lamps, enemy/ally models (external .glb if present, else sculpted fallback),
+    // HP bars, first-person weapon/offhand viewmodels, and projectile meshes into `scene`.
+    void append_scene_geometry(
+        CourtyardScene& scene,
+        const RpgModelAssets& assets = {},
+        TextureImageData* out_primary_tex = nullptr
+    );
 
     // Advances real-time physics, player combat, projectiles, gas-lamp chain explosions,
     // and enemy AI state machines, writing SkinningUBO slots [64..122].
@@ -237,6 +254,9 @@ public:
     [[nodiscard]] const std::vector<RpgProjectile>& projectiles() const { return projectiles_; }
     [[nodiscard]] const std::vector<RpgGasLamp>& gas_lamps() const { return gas_lamps_; }
     [[nodiscard]] size_t alive_hostile_count() const;
+    [[nodiscard]] bool enemy_windup_nearby() const;
+    [[nodiscard]] bool used_external_enemy_glb() const { return loaded_enemy_glb_; }
+    [[nodiscard]] bool used_external_weapon_glb() const { return loaded_weapon_glb_; }
     [[nodiscard]] size_t active_projectile_count() const;
     [[nodiscard]] glm::vec3 eye_position() const;
     [[nodiscard]] glm::vec3 look_forward() const;
@@ -287,6 +307,10 @@ private:
     float transition_timer_ = 0.0f;
     bool report_printed_ = false;
     BattleStats stats_{};
+
+    bool loaded_enemy_glb_ = false;
+    bool loaded_boss_glb_ = false;
+    bool loaded_weapon_glb_ = false;
 
     std::string last_event_msg_ = "Press [Enter] or LMB to Start";
 };
