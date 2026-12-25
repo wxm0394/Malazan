@@ -847,6 +847,52 @@ void test_phase7b_three_zones_and_ramps() {
            "Phase 7B: HUD status line displays active zone name");
 }
 
+
+void test_phase7c_quests_loot_relics() {
+    static_assert(malazan3d::FirstPersonCombat::kLootJointBase + malazan3d::FirstPersonCombat::kMaxLootDrops <= malazan3d::kMaxSkinJoints,
+                  "Phase 7C loot rigid slots fit inside 256-joint SkinningUBO");
+
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+
+    // 1. Verify initial quests & 3-slot starter relics
+    expect(rpg.quests().size() == 3, "Phase 7C: 3 cross-zone quests initialized");
+    expect(std::abs(rpg.relic_damage_mult() - 1.0f) < 1e-4f, "Phase 7C: Starter blade relic has neutral 1.0x damage");
+
+    // 2. Verify SideQuestSystem ECS bridge works cleanly
+    expect(!rpg.side_quest_ecs_summary().empty(), "Phase 7C: SideQuestSystem ECS summary returns non-empty status");
+
+    // 3. Verify equipping stronger relics updates combat multipliers & max HP
+    malazan3d::RelicItem rare_blade{};
+    rare_blade.name = "Citadel Tempered Edge";
+    rare_blade.slot = malazan3d::RelicSlot::Blade;
+    rare_blade.rarity = malazan3d::RelicRarity::Rare;
+    rare_blade.damage_mult_bonus = 0.20f;
+    rare_blade.posture_mult_bonus = 0.15f;
+    expect(rpg.equip_relic_if_better(rare_blade), "Phase 7C: Stronger blade relic auto-equips");
+    expect(rpg.relic_damage_mult() > 1.19f && rpg.relic_posture_mult() > 1.14f,
+           "Phase 7C: Equipped blade relic scales damage and posture multipliers");
+
+    malazan3d::RelicItem weaker_blade = rare_blade;
+    weaker_blade.rarity = malazan3d::RelicRarity::Common;
+    weaker_blade.damage_mult_bonus = 0.05f;
+    expect(!rpg.equip_relic_if_better(weaker_blade), "Phase 7C: Weaker relic does not downgrade equipped slot");
+
+    malazan3d::RelicItem asc_charm{};
+    asc_charm.name = "Azath Sovereign Sigil";
+    asc_charm.slot = malazan3d::RelicSlot::Charm;
+    asc_charm.rarity = malazan3d::RelicRarity::Ascendant;
+    asc_charm.max_hp_bonus = 40.0f;
+    asc_charm.lifesteal_on_kill = 14.0f;
+    expect(rpg.equip_relic_if_better(asc_charm), "Phase 7C: Ascendant charm equips");
+    expect(rpg.player().max_hp >= 180.0f && rpg.relic_lifesteal_on_kill() >= 14.0f,
+           "Phase 7C: Charm relic boosts max HP and lifesteal on kill");
+
+    // 4. Verify HUD exposes quest progress
+    expect(rpg.hud_status_line().find("Q:") != std::string::npos,
+           "Phase 7C: HUD status line displays QuestDirector progress");
+}
+
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
@@ -858,6 +904,7 @@ int main() {
     test_phase6b_spellblade_boss_audio();
     test_phase7a_pbr_textures_and_skinpool();
     test_phase7b_three_zones_and_ramps();
+    test_phase7c_quests_loot_relics();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

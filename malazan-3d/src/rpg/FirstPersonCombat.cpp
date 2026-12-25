@@ -1,4 +1,5 @@
 #include "rpg/FirstPersonCombat.hpp"
+#include "Story/SideQuestSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -288,6 +289,11 @@ void FirstPersonCombat::initialize() {
     for (uint32_t i = 0; i < kMaxProjectiles; ++i) {
         projectiles_[i].joint_idx = kProjectileJointBase + i;
     }
+    loot_drops_.assign(kMaxLootDrops, LootDrop{});
+    for (uint32_t i = 0; i < kMaxLootDrops; ++i) {
+        loot_drops_[i].joint_idx = kLootJointBase + i;
+    }
+    init_quests_and_relics();
 
     // Register exact colliders for the 8 Gothic colonnade pillars + central Azath pedestal from build_darujhistan_courtyard()
     constexpr float kColonnadeR = 10.5f;
@@ -795,6 +801,10 @@ void FirstPersonCombat::reset_encounter(bool auto_start) {
     for (auto& p : projectiles_) {
         p.active = false;
     }
+    for (auto& l : loot_drops_) {
+        l.active = false;
+    }
+    init_quests_and_relics();
     stats_ = BattleStats{};
     report_printed_ = false;
     current_wave_ = 0;
@@ -1156,6 +1166,14 @@ void FirstPersonCombat::append_scene_geometry(
 
     // 6. Impact shockwave ring (slot 122)
     append_ring(scene.mesh, 0.72f, 0.92f, 0.08f, 20, {0.16f, 0.68f, 0.86f, 1.0f}, {0.20f, 0.0f, 1.40f, 3.0f}, kImpactRingJoint);
+    // Phase 7C: Hovering crystalline loot relic beacons (slots [251..255], zero extra passes)
+    for (uint32_t i = 0; i < kMaxLootDrops; ++i) {
+        const uint32_t j = kLootJointBase + i;
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.18f, 0.24f, 0.18f},
+                   {0.25f, 0.85f, 1.00f, 1.0f}, {0.18f, 0.35f, 1.65f, 3.0f}, j, true);
+        append_box(scene.mesh, {0.0f, 0.0f, 0.0f}, {0.26f, 0.04f, 0.26f},
+                   {0.96f, 0.76f, 0.28f, 1.0f}, {0.22f, 0.92f, 0.85f, 3.0f}, j, true);
+    }
 }
 
 glm::vec3 FirstPersonCombat::eye_position() const {
@@ -1613,6 +1631,10 @@ void FirstPersonCombat::damage_actor(
     bool breaks_guard
 ) {
     if (!actor.alive) return;
+    if (from_player) {
+        damage *= relic_damage_mult();
+        posture_dmg *= relic_posture_mult();
+    }
 
     // Track focused hostile for top-center Target HP/Posture HUD
     if (from_player && actor.hostile) {
@@ -1698,6 +1720,36 @@ void FirstPersonCombat::damage_actor(
         if (actor.hostile) {
             player_.kills++;
             stats_.kills++;
+            const float ls = relic_lifesteal_on_kill();
+            if (ls > 0.0f && player_.alive) {
+                player_.hp = std::min(player_.max_hp, player_.hp + ls);
+            }
+            if (actor.is_boss) {
+                RelicItem boss_relic{};
+                boss_relic.name = "Ascendant Claw Fang";
+                boss_relic.slot = RelicSlot::Blade;
+                boss_relic.rarity = RelicRarity::Ascendant;
+                boss_relic.damage_mult_bonus = 0.32f;
+                boss_relic.posture_mult_bonus = 0.25f;
+                boss_relic.lifesteal_on_kill = 10.0f;
+                spawn_loot_drop(actor.position, boss_relic);
+            } else if (actor.wave_index >= 2 || (stats_.kills % 2 == 0)) {
+                RelicItem drop{};
+                if (stats_.kills % 3 == 0) {
+                    drop.name = "Bridgeburner Ember";
+                    drop.slot = RelicSlot::Charm;
+                    drop.rarity = RelicRarity::Rare;
+                    drop.max_hp_bonus = 25.0f;
+                    drop.lifesteal_on_kill = 8.0f;
+                } else {
+                    drop.name = "Darujhistan Shard";
+                    drop.slot = RelicSlot::Warren;
+                    drop.rarity = RelicRarity::Rare;
+                    drop.mana_regen_bonus = 3.2f;
+                    drop.stress_decay_bonus = 4.5f;
+                }
+                spawn_loot_drop(actor.position, drop);
+            }
             std::snprintf(buf, sizeof(buf), "[KO] %s defeated! (Kills: %d)", actor.name.c_str(), player_.kills);
         } else {
             std::snprintf(buf, sizeof(buf), "[ALLY DOWN] %s staggered out of combat (recovers next wave)", actor.name.c_str());
@@ -2342,7 +2394,7 @@ void FirstPersonCombat::resolve_player_combat(float dt, const PlayerInputState& 
     } else {
         player_.stamina = std::min(player_.max_stamina, player_.stamina + 26.0f * dt);
     }
-    player_.mana = std::min(player_.max_mana, player_.mana + 11.5f * dt);
+    player_.mana = std::min(player_.max_mana, player_.mana + (11.5f + relic_mana_regen_bonus()) * dt);
 }
 
 void FirstPersonCombat::fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos, bool hostile_bomb) {
@@ -2958,6 +3010,22 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
     } else {
         skin_ubo.joint_matrices[kImpactRingJoint] = hidden;
     }
+
+    // Phase 7C: LootDrop rotating crystalline beacons [251..255]
+    for (const auto& l : loot_drops_) {
+        if (l.joint_idx >= kMaxSkinJoints) continue;
+        if (l.active) {
+            const float bob = 0.14f * std::sin(elapsed * 3.8f + l.bob_phase);
+            glm::mat4 lm = glm::translate(glm::mat4(1.0f), l.position + glm::vec3(0.0f, bob, 0.0f));
+            lm = glm::rotate(lm, elapsed * 2.1f + l.bob_phase, glm::vec3(0.0f, 1.0f, 0.0f));
+            const float sc = (l.item.rarity == RelicRarity::Ascendant) ? 1.35f :
+                             (l.item.rarity == RelicRarity::Rare)      ? 1.12f : 0.90f;
+            lm = glm::scale(lm, glm::vec3(sc));
+            skin_ubo.joint_matrices[l.joint_idx] = lm;
+        } else {
+            skin_ubo.joint_matrices[l.joint_idx] = hidden;
+        }
+    }
 }
 
 void FirstPersonCombat::update(float dt, float elapsed, const PlayerInputState& input, SkinningUBO& skin_ubo) {
@@ -2990,6 +3058,7 @@ void FirstPersonCombat::update(float dt, float elapsed, const PlayerInputState& 
         update_projectiles(clamped_dt);
         update_actors(clamped_dt);
     }
+    update_quests_and_loot(clamped_dt);
     advance_battle_phase(clamped_dt);
     update_skinning(elapsed, skin_ubo);
 }
@@ -3211,12 +3280,189 @@ glm::vec4 FirstPersonCombat::zone_sun_ambient(ZoneId z) {
     }
 }
 
+
+void FirstPersonCombat::init_quests_and_relics() {
+    base_max_hp_ = 140.0f;
+    equipped_relics_[static_cast<size_t>(RelicSlot::Blade)] = RelicItem{
+        "Iron Scimitar", RelicSlot::Blade, RelicRarity::Common, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+    };
+    equipped_relics_[static_cast<size_t>(RelicSlot::Warren)] = RelicItem{
+        "Dim Warren Focus", RelicSlot::Warren, RelicRarity::Common, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+    };
+    equipped_relics_[static_cast<size_t>(RelicSlot::Charm)] = RelicItem{
+        "Worn Coin", RelicSlot::Charm, RelicRarity::Common, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+    };
+    apply_relic_max_hp();
+
+    quests_.clear();
+    quests_.push_back(RpgQuestState{RpgQuestId::GasChainAlley, "Ignite Blue-Fire Lamps", 0, 2, false, false});
+    quests_.push_back(RpgQuestState{RpgQuestId::ReachCitadel,  "Ascend Bell-Tower Citadel", 0, 1, false, false});
+    quests_.push_back(RpgQuestState{RpgQuestId::SlayCommander, "Defeat Claw Commander", 0, 1, false, false});
+}
+
+void FirstPersonCombat::apply_relic_max_hp() {
+    const float prev_max = player_.max_hp;
+    const float bonus = equipped_relics_[static_cast<size_t>(RelicSlot::Charm)].max_hp_bonus;
+    player_.max_hp = base_max_hp_ + bonus;
+    if (player_.max_hp > prev_max && player_.alive) {
+        player_.hp = std::min(player_.max_hp, player_.hp + (player_.max_hp - prev_max));
+    } else {
+        player_.hp = std::min(player_.hp, player_.max_hp);
+    }
+}
+
+float FirstPersonCombat::relic_damage_mult() const {
+    float mult = 1.0f;
+    for (const auto& r : equipped_relics_) mult += r.damage_mult_bonus;
+    return mult;
+}
+
+float FirstPersonCombat::relic_posture_mult() const {
+    float mult = 1.0f;
+    for (const auto& r : equipped_relics_) mult += r.posture_mult_bonus;
+    return mult;
+}
+
+float FirstPersonCombat::relic_stress_decay_bonus() const {
+    float bonus = 0.0f;
+    for (const auto& r : equipped_relics_) bonus += r.stress_decay_bonus;
+    return bonus;
+}
+
+float FirstPersonCombat::relic_mana_regen_bonus() const {
+    float bonus = 0.0f;
+    for (const auto& r : equipped_relics_) bonus += r.mana_regen_bonus;
+    return bonus;
+}
+
+float FirstPersonCombat::relic_lifesteal_on_kill() const {
+    float bonus = 0.0f;
+    for (const auto& r : equipped_relics_) bonus += r.lifesteal_on_kill;
+    return bonus;
+}
+
+bool FirstPersonCombat::equip_relic_if_better(const RelicItem& item) {
+    const size_t idx = static_cast<size_t>(item.slot);
+    if (idx >= equipped_relics_.size()) return false;
+    if (item.power_score() > equipped_relics_[idx].power_score()) {
+        equipped_relics_[idx] = item;
+        apply_relic_max_hp();
+        last_event_msg_ = "[RELIC+] Equipped " + item.name;
+        emit_sfx(CombatSfxId::Parry, 0.72f);
+        return true;
+    }
+    return false;
+}
+
+void FirstPersonCombat::spawn_loot_drop(const glm::vec3& world_pos, const RelicItem& item) {
+    size_t target = loot_drops_.size();
+    for (size_t i = 0; i < loot_drops_.size(); ++i) {
+        if (!loot_drops_[i].active) {
+            target = i;
+            break;
+        }
+    }
+    if (target == loot_drops_.size()) {
+        target = 0;
+        for (size_t i = 1; i < loot_drops_.size(); ++i) {
+            if (loot_drops_[i].life < loot_drops_[target].life) target = i;
+        }
+    }
+    auto& d = loot_drops_[target];
+    d.active = true;
+    const float ground_y = support_height_at(world_pos.x, world_pos.z, world_pos.y + 0.5f, 0.25f);
+    d.position = {world_pos.x, ground_y + 0.55f, world_pos.z};
+    d.bob_phase = static_cast<float>(target) * 1.4f;
+    d.life = 45.0f;
+    d.item = item;
+}
+
+void FirstPersonCombat::on_quest_completed(RpgQuestState& q) {
+    if (q.reward_claimed) return;
+    q.reward_claimed = true;
+    RelicItem reward{};
+    if (q.id == RpgQuestId::GasChainAlley) {
+        reward = RelicItem{"Cyan Siphon Core", RelicSlot::Warren, RelicRarity::Rare, 0.08f, 0.0f, 5.5f, 4.0f, 0.0f, 0.0f};
+    } else if (q.id == RpgQuestId::ReachCitadel) {
+        reward = RelicItem{"Citadel Tempered Edge", RelicSlot::Blade, RelicRarity::Rare, 0.18f, 0.20f, 0.0f, 0.0f, 0.0f, 0.0f};
+    } else {
+        reward = RelicItem{"Azath Sovereign Sigil", RelicSlot::Charm, RelicRarity::Ascendant, 0.12f, 0.10f, 3.0f, 2.5f, 40.0f, 14.0f};
+    }
+    (void)equip_relic_if_better(reward);
+    pending_vfx_.push_back(RpgVfxEvent{player_.feet_pos + glm::vec3(0.0f, 1.2f, 0.0f), WarrenSpellPreset::BlueFireGas, 1.15f});
+    last_event_msg_ = "[QUEST DONE] " + q.title + " -> " + reward.name;
+    std::cout << "[RPG] " << last_event_msg_ << "
+";
+}
+
+void FirstPersonCombat::update_quests_and_loot(float dt) {
+    for (auto& q : quests_) {
+        if (q.completed) continue;
+        if (q.id == RpgQuestId::GasChainAlley) {
+            q.progress = std::min(q.required, stats_.gas_chains);
+        } else if (q.id == RpgQuestId::ReachCitadel) {
+            if (current_zone() == ZoneId::BellTowerCitadel) q.progress = q.required;
+        } else if (q.id == RpgQuestId::SlayCommander) {
+            for (const auto& a : actors_) {
+                if (a.is_boss && !a.alive) {
+                    q.progress = q.required;
+                    break;
+                }
+            }
+        }
+        if (q.progress >= q.required) {
+            q.completed = true;
+            on_quest_completed(q);
+        }
+    }
+
+    for (auto& d : loot_drops_) {
+        if (!d.active) continue;
+        d.life -= dt;
+        if (d.life <= 0.0f) {
+            d.active = false;
+            continue;
+        }
+        const float dist = glm::length(glm::vec2(player_.feet_pos.x - d.position.x,
+                                                 player_.feet_pos.z - d.position.z));
+        if (dist <= 2.2f && player_.alive) {
+            d.active = false;
+            const bool upgraded = equip_relic_if_better(d.item);
+            if (!upgraded) {
+                player_.mana = std::min(player_.max_mana, player_.mana + 18.0f);
+                last_event_msg_ = "[LOOT] Salvaged " + d.item.name + " (+18 MP)";
+            }
+            pending_vfx_.push_back(RpgVfxEvent{d.position, WarrenSpellPreset::BlueFireGas, 0.75f});
+        }
+    }
+}
+
+std::string FirstPersonCombat::active_quest_hud() const {
+    int done = 0;
+    std::string active;
+    for (const auto& q : quests_) {
+        if (q.completed) {
+            ++done;
+        } else if (active.empty()) {
+            active = q.title + " (" + std::to_string(q.progress) + "/" + std::to_string(q.required) + ")";
+        }
+    }
+    if (!active.empty()) {
+        return "Q:" + std::to_string(done) + "/" + std::to_string(quests_.size()) + " " + active;
+    }
+    return "Q:ALL " + std::to_string(done) + "/" + std::to_string(quests_.size());
+}
+
+std::string FirstPersonCombat::side_quest_ecs_summary() const {
+    return Malazan::SideQuestSystem::get_active_quest_summary(state_);
+}
+
 std::string FirstPersonCombat::hud_status_line() const {
     char buf[288];
     std::snprintf(
         buf,
         sizeof(buf),
-        "[%s | %s] HP %.0f/%.0f | STA %.0f | MP %.0f | %s | Enemies %zu | K:%d P:%d | %s",
+        "[%s | %s] HP %.0f/%.0f | STA %.0f | MP %.0f | %s | %s | E:%zu K:%d P:%d | %s",
         zone_name(current_zone()),
         phase_label().c_str(),
         player_.hp,
@@ -3224,6 +3470,7 @@ std::string FirstPersonCombat::hud_status_line() const {
         player_.stamina,
         player_.mana,
         weapon_name().c_str(),
+        active_quest_hud().c_str(),
         alive_hostile_count(),
         stats_.kills,
         stats_.parries,

@@ -9,6 +9,7 @@
 
 #include "Core/GameBootstrap.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -115,6 +116,62 @@ struct RampVolume {
     float y_start = 0.06f; // Height at min_xz edge
     float y_end = 1.65f;   // Height at max_xz edge
     bool along_z = true;   // true: interpolate along z; false: interpolate along x
+};
+
+// Phase 7C: 3-Slot Relic/Affix Progression, LootDrop & QuestDirector
+enum class RelicSlot : uint8_t {
+    Blade  = 0,
+    Warren = 1,
+    Charm  = 2
+};
+
+enum class RelicRarity : uint8_t {
+    Common    = 0,
+    Rare      = 1,
+    Ascendant = 2
+};
+
+struct RelicItem {
+    std::string name;
+    RelicSlot slot = RelicSlot::Blade;
+    RelicRarity rarity = RelicRarity::Common;
+    float damage_mult_bonus = 0.0f;
+    float posture_mult_bonus = 0.0f;
+    float stress_decay_bonus = 0.0f;
+    float mana_regen_bonus = 0.0f;
+    float max_hp_bonus = 0.0f;
+    float lifesteal_on_kill = 0.0f;
+
+    [[nodiscard]] int power_score() const {
+        return static_cast<int>(rarity) * 100
+             + static_cast<int>((damage_mult_bonus + posture_mult_bonus) * 100.0f)
+             + static_cast<int>(stress_decay_bonus * 4.0f + mana_regen_bonus * 5.0f)
+             + static_cast<int>(max_hp_bonus * 0.8f + lifesteal_on_kill * 2.5f);
+    }
+};
+
+struct LootDrop {
+    bool active = false;
+    glm::vec3 position{0.0f};
+    float bob_phase = 0.0f;
+    float life = 0.0f;
+    RelicItem item{};
+    uint32_t joint_idx = 0;
+};
+
+enum class RpgQuestId : uint8_t {
+    GasChainAlley = 0, // Detonate 2 Blue-Fire gas lamps
+    ReachCitadel  = 1, // Ascend the stone ramp to Bell-Tower Citadel
+    SlayCommander = 2  // Defeat the Claw Commander boss
+};
+
+struct RpgQuestState {
+    RpgQuestId id = RpgQuestId::GasChainAlley;
+    std::string title;
+    int progress = 0;
+    int required = 1;
+    bool completed = false;
+    bool reward_claimed = false;
 };
 
 struct AABB3 {
@@ -324,6 +381,8 @@ public:
     static constexpr uint32_t kProjectileJointBase = 242;
     static constexpr uint32_t kMaxProjectiles = 8;                              // 242..249
     static constexpr uint32_t kImpactRingJoint = 250;
+    static constexpr uint32_t kLootJointBase = 251;
+    static constexpr uint32_t kMaxLootDrops = 5; // 251..255
 
     FirstPersonCombat() = default;
 
@@ -415,6 +474,17 @@ public:
     [[nodiscard]] static float zone_fog_density(ZoneId z);
     [[nodiscard]] static glm::vec4 zone_sun_ambient(ZoneId z);
     [[nodiscard]] const std::vector<RampVolume>& ramps() const { return ramps_; }
+    [[nodiscard]] const std::vector<LootDrop>& loot_drops() const { return loot_drops_; }
+    [[nodiscard]] const std::array<RelicItem, 3>& equipped_relics() const { return equipped_relics_; }
+    [[nodiscard]] const std::vector<RpgQuestState>& quests() const { return quests_; }
+    [[nodiscard]] float relic_damage_mult() const;
+    [[nodiscard]] float relic_posture_mult() const;
+    [[nodiscard]] float relic_stress_decay_bonus() const;
+    [[nodiscard]] float relic_mana_regen_bonus() const;
+    [[nodiscard]] float relic_lifesteal_on_kill() const;
+    [[nodiscard]] bool equip_relic_if_better(const RelicItem& item);
+    [[nodiscard]] std::string active_quest_hud() const;
+    [[nodiscard]] std::string side_quest_ecs_summary() const;
 
 private:
     void resolve_player_movement(float dt, const PlayerInputState& input);
@@ -438,6 +508,11 @@ private:
     bool trigger_blade_infusion();
     bool trigger_shadow_blink();
 
+    void init_quests_and_relics();
+    void update_quests_and_loot(float dt);
+    void spawn_loot_drop(const glm::vec3& world_pos, const RelicItem& item);
+    void on_quest_completed(RpgQuestState& q);
+    void apply_relic_max_hp();
     [[nodiscard]] float support_height_at(float x, float z, float current_y, float radius) const;
     [[nodiscard]] bool collides_building_wall(const glm::vec3& pos, float radius, float player_height) const;
     void resolve_circle_world_collision(glm::vec3& pos, glm::vec3* vel, float radius, float actor_height) const;
@@ -455,6 +530,10 @@ private:
     std::vector<RpgGasLamp> gas_lamps_;
     std::vector<RpgActor> actors_;
     std::vector<RpgProjectile> projectiles_;
+    std::vector<LootDrop> loot_drops_;
+    std::array<RelicItem, 3> equipped_relics_{};
+    std::vector<RpgQuestState> quests_;
+    float base_max_hp_ = 140.0f;
     std::vector<RpgVfxEvent> pending_vfx_;
     std::vector<RpgSfxEvent> pending_sfx_;
 
