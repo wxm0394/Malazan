@@ -123,12 +123,17 @@ int main(int argc, char** argv) {
     rpg.initialize();
     const auto rpg_assets = malazan3d::FirstPersonCombat::discover_model_assets(argc > 0 ? argv[0] : nullptr);
     malazan3d::TextureImageData rpg_primary_tex{};
+    malazan3d::TextureImageData rpg_primary_normal{};
+    malazan3d::TextureImageData rpg_primary_mr{};
     const bool allow_rpg_skel_pool = (!use_demo_rig && model_path.empty());
-    rpg.append_scene_geometry(scene, rpg_assets, &rpg_primary_tex, allow_rpg_skel_pool);
+    rpg.append_scene_geometry(scene, rpg_assets, &rpg_primary_tex, allow_rpg_skel_pool,
+                              &rpg_primary_normal, &rpg_primary_mr);
 
     std::string loaded_model_tag;
     malazan3d::GltfLoadResult loaded_asset{};
     const malazan3d::TextureImageData* gltf_tex_ptr = nullptr;
+    const malazan3d::TextureImageData* gltf_nrm_ptr = nullptr;
+    const malazan3d::TextureImageData* gltf_mr_ptr = nullptr;
 
     if (use_demo_rig) {
         loaded_asset = malazan3d::GltfLoader::build_demo_arcane_sentinel(glm::vec3(0.0f, 0.30f, 2.65f));
@@ -145,6 +150,12 @@ int main(int argc, char** argv) {
             if (loaded_asset.has_base_color_texture) {
                 gltf_tex_ptr = &loaded_asset.base_color_texture;
             }
+            if (loaded_asset.has_normal_texture) {
+                gltf_nrm_ptr = &loaded_asset.normal_texture;
+            }
+            if (loaded_asset.has_metallic_roughness_texture) {
+                gltf_mr_ptr = &loaded_asset.metallic_roughness_texture;
+            }
             loaded_model_tag = " | glTF: " + model_path.filename().string();
         } else {
             std::cerr << "[Malazan3D] Failed to load glTF '" << model_path << "': " << loaded_asset.error << "\n";
@@ -156,9 +167,15 @@ int main(int argc, char** argv) {
     if (!gltf_tex_ptr && !rpg_primary_tex.rgba.empty()) {
         gltf_tex_ptr = &rpg_primary_tex;
     }
+    if (!gltf_nrm_ptr && !rpg_primary_normal.rgba.empty()) {
+        gltf_nrm_ptr = &rpg_primary_normal;
+    }
+    if (!gltf_mr_ptr && !rpg_primary_mr.rgba.empty()) {
+        gltf_mr_ptr = &rpg_primary_mr;
+    }
 
     malazan3d::VulkanContext vk;
-    if (!vk.init(window, shader_dir, scene, gltf_tex_ptr)) {
+    if (!vk.init(window, shader_dir, scene, gltf_tex_ptr, gltf_nrm_ptr, gltf_mr_ptr)) {
         std::cerr << "[Malazan3D] Vulkan initialization failed.\n";
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -179,6 +196,8 @@ int main(int argc, char** argv) {
               << " | Hostiles: " << rpg.alive_hostile_count()
               << " | GasLamps: " << rpg.gas_lamps().size()
               << " | SkinnedActors: " << rpg.skinned_actor_count()
+              << " | BonePool: " << malazan3d::FirstPersonCombat::kSkelBonePoolSize
+              << " | PBRMaps: " << (gltf_tex_ptr ? "Alb" : "-") << "/" << (gltf_nrm_ptr ? "Nrm" : "-") << "/" << (gltf_mr_ptr ? "ORM" : "-")
               << " | Audio: " << (combat_audio.is_ready() ? "SDL3 Stereo Synth" : "Silent") << "\n"
               << "[Controls] Enter/左鍵 開始 | WASD 移動 | Shift 衝刺 | Space 跳躍 | Q 閃避 | E 踢擊破防 | 左鍵 輕擊/長按蓄力重斬/處決 | 右鍵 格擋/彈反\n"
               << "           C 藍火魔劍附魔 | X 暗影閃現(背刺) | Tab/中鍵 軟鎖定 | 1-4 切武器 | F 暗影球 | G 莫蘭斯彈 | R 重置 | V 自由視角 | Esc 退出\n";

@@ -6,7 +6,8 @@
 namespace malazan3d {
 
 inline constexpr uint32_t kMaxDynamicLights = 16;
-inline constexpr uint32_t kMaxSkinJoints = 128;
+inline constexpr uint32_t kMaxSkinJoints = 256;
+inline constexpr uint32_t kMaxMaterialSlots = 8;
 // 32,768 hybrid GPU particles: 4,096 texture-backed volumetric gas plumes (6.4x less overdraw) + 28,672 sparks
 inline constexpr uint32_t kDefaultParticleCount = 32768;
 inline constexpr uint32_t kGasParticleCount = 4096;
@@ -107,7 +108,7 @@ struct alignas(16) PostProcessPush {
 };
 
 static_assert(sizeof(DynamicLightGPU) == 32, "DynamicLightGPU must match std140/std430 32-byte stride");
-static_assert(sizeof(SkinningUBO) == kMaxSkinJoints * 64, "SkinningUBO must match std140 mat4[128] layout");
+static_assert(sizeof(SkinningUBO) == kMaxSkinJoints * 64, "SkinningUBO must match std140 mat4[256] layout");
 static_assert(sizeof(ParticleGPU) == 64, "ParticleGPU must match std430 64-byte stride");
 static_assert(sizeof(ParticleComputePush) == 48, "ParticleComputePush must fit in 128-byte push constants");
 static_assert(sizeof(PostProcessPush) == 96, "PostProcessPush must be 96 bytes");
