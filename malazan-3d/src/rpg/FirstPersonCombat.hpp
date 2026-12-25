@@ -103,6 +103,20 @@ struct CombatActionDef {
     bool breaks_guard = false;
 };
 
+enum class ZoneId : uint8_t {
+    BlueFireAlley    = 0, // 蓝火街巷（南侧狭窄石巷，高密度可引爆煤气灯）
+    PhoenixCourtyard = 1, // 凤凰客栈中庭（主战斗广场 + 两侧屋顶坡道）
+    BellTowerCitadel = 2  // 钟楼高台（北侧高台石阶坡道 + 蓝火火盆）
+};
+
+struct RampVolume {
+    glm::vec2 min_xz{0.0f};
+    glm::vec2 max_xz{0.0f};
+    float y_start = 0.06f; // Height at min_xz edge
+    float y_end = 1.65f;   // Height at max_xz edge
+    bool along_z = true;   // true: interpolate along z; false: interpolate along x
+};
+
 struct AABB3 {
     glm::vec3 min{0.0f};
     glm::vec3 max{0.0f};
@@ -294,6 +308,10 @@ public:
     static constexpr float kTileSize = 1.45f;
     static constexpr float kStreetY = 0.06f;
     static constexpr float kRooftopY = 2.35f;
+    static constexpr float kCitadelY = 1.65f;
+    static constexpr float kAlleyStartZ = 13.5f;
+    static constexpr float kCitadelRampStartZ = -14.0f;
+    static constexpr float kCitadelFloorStartZ = -18.5f;
 
     static constexpr uint32_t kSkelBonePoolStart = 0;
     static constexpr uint32_t kSkelBonePoolSize = 192;
@@ -388,6 +406,15 @@ public:
     [[nodiscard]] glm::vec3 grid_to_world(Malazan::Vec2i coord, Malazan::ElevationLevel elev) const;
 
     [[nodiscard]] float map_half_extent() const { return 0.5f * 20.0f * kTileSize; }
+    [[nodiscard]] float map_min_z() const { return -26.0f; }
+    [[nodiscard]] float map_max_z() const { return 25.0f; }
+    [[nodiscard]] ZoneId current_zone() const { return zone_at(player_.feet_pos); }
+    [[nodiscard]] static ZoneId zone_at(const glm::vec3& pos);
+    [[nodiscard]] static const char* zone_name(ZoneId z);
+    [[nodiscard]] static glm::vec3 zone_fog_color(ZoneId z);
+    [[nodiscard]] static float zone_fog_density(ZoneId z);
+    [[nodiscard]] static glm::vec4 zone_sun_ambient(ZoneId z);
+    [[nodiscard]] const std::vector<RampVolume>& ramps() const { return ramps_; }
 
 private:
     void resolve_player_movement(float dt, const PlayerInputState& input);
@@ -422,6 +449,8 @@ private:
 
     PlayerState player_{};
     std::vector<AABB3> buildings_;
+    std::vector<RampVolume> ramps_;
+    std::vector<AABB3> zone_floors_;
     std::vector<CylinderCollider> pillars_;
     std::vector<RpgGasLamp> gas_lamps_;
     std::vector<RpgActor> actors_;

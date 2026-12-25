@@ -62,6 +62,64 @@ void append_box(
     }
 }
 
+
+void append_ramp_prism(
+    MeshData& mesh,
+    const RampVolume& r,
+    float base_y,
+    const glm::vec4& top_col,
+    const glm::vec4& top_mat,
+    const glm::vec4& side_col,
+    const glm::vec4& side_mat
+) {
+    const float x0 = r.min_xz.x, x1 = r.max_xz.x;
+    const float z0 = r.min_xz.y, z1 = r.max_xz.y;
+    // Corners of the sloped top quad (y varies along z if along_z, else along x)
+    const float y00 = r.y_start;
+    const float y10 = r.along_z ? r.y_start : r.y_end;
+    const float y01 = r.along_z ? r.y_end   : r.y_start;
+    const float y11 = r.y_end;
+
+    auto push_quad = [&](const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3,
+                         const glm::vec3& n, const glm::vec4& col, const glm::vec4& mat) {
+        const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
+        const glm::vec2 uvs[4] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+        const glm::vec3 pts[4] = {p0, p1, p2, p3};
+        for (int i = 0; i < 4; ++i) {
+            Vertex v{};
+            v.position = pts[i];
+            v.normal = n;
+            v.uv = uvs[i];
+            v.base_color = col;
+            v.material_params = mat;
+            mesh.vertices.push_back(v);
+        }
+        mesh.indices.push_back(base + 0);
+        mesh.indices.push_back(base + 1);
+        mesh.indices.push_back(base + 2);
+        mesh.indices.push_back(base + 0);
+        mesh.indices.push_back(base + 2);
+        mesh.indices.push_back(base + 3);
+    };
+
+    const glm::vec3 t00{x0, y00, z0};
+    const glm::vec3 t10{x1, y10, z0};
+    const glm::vec3 t11{x1, y11, z1};
+    const glm::vec3 t01{x0, y01, z1};
+    const glm::vec3 n_top = glm::normalize(glm::cross(t01 - t00, t10 - t00));
+    push_quad(t00, t01, t11, t10, n_top, top_col, top_mat);
+
+    // Side skirts down to base_y so ramps look solid from all angles
+    const glm::vec3 b00{x0, base_y, z0};
+    const glm::vec3 b10{x1, base_y, z0};
+    const glm::vec3 b11{x1, base_y, z1};
+    const glm::vec3 b01{x0, base_y, z1};
+    push_quad(b00, b01, t01, t00, {-1.0f, 0.0f, 0.0f}, side_col, side_mat);
+    push_quad(b11, b10, t10, t11, { 1.0f, 0.0f, 0.0f}, side_col, side_mat);
+    push_quad(b10, b00, t00, t10, { 0.0f, 0.0f,-1.0f}, side_col, side_mat);
+    push_quad(b01, b11, t11, t01, { 0.0f, 0.0f, 1.0f}, side_col, side_mat);
+}
+
 void append_cylinder(
     MeshData& mesh,
     const glm::vec3& base_center,
@@ -220,6 +278,8 @@ void FirstPersonCombat::initialize() {
     boot_ = Malazan::GameBootstrap::new_game(reg_, world_, state_);
 
     buildings_.clear();
+    ramps_.clear();
+    zone_floors_.clear();
     pillars_.clear();
     gas_lamps_.clear();
     actors_.clear();
@@ -253,7 +313,7 @@ void FirstPersonCombat::initialize() {
                 roof.terrain == Malazan::TileTerrain::FlatTerrace) {
                 const glm::vec3 p = grid_to_world(c, Malazan::ElevationLevel::Street);
                 // Keep inner combat arena (radius < 11.4m) clear so rooftops never clip into the colonnade
-                if (glm::length(glm::vec2(p.x, p.z)) >= 11.4f) {
+                if (glm::length(glm::vec2(p.x, p.z)) >= 11.4f && std::abs(p.x) >= 4.4f) {
                     buildings_.push_back(AABB3{
                         {p.x - half_tile, 0.0f, p.z - half_tile},
                         {p.x + half_tile, kRooftopY, p.z + half_tile}
@@ -291,6 +351,48 @@ void FirstPersonCombat::initialize() {
         if (!dup) {
             gas_lamps_.push_back(RpgGasLamp{lp, true, 5.6f, 74.0f});
         }
+    }
+
+    // Phase 7B: Three Connected Darujhistan Zones & Slope Ramps
+    // Zone 1: Blue-Fire Alley (South corridor z in [13.5, 25.0], high-density gas lamps for knockback combos)
+    buildings_.push_back(AABB3{{-10.5f, 0.0f, kAlleyStartZ}, {-5.4f, 4.6f, 25.5f}});
+    buildings_.push_back(AABB3{{  5.4f, 0.0f, kAlleyStartZ}, {10.5f, 4.6f, 25.5f}});
+    buildings_.push_back(AABB3{{-10.5f, 0.0f, 25.0f},        {10.5f, 5.0f, 26.2f}}); // South end wall
+    const glm::vec3 alley_lamps[6] = {
+        {-4.4f, kStreetY + 1.78f, 15.8f},
+        { 4.4f, kStreetY + 1.78f, 15.8f},
+        {-4.4f, kStreetY + 1.78f, 19.2f},
+        { 4.4f, kStreetY + 1.78f, 19.2f},
+        {-4.4f, kStreetY + 1.78f, 22.6f},
+        { 4.4f, kStreetY + 1.78f, 22.6f}
+    };
+    for (const auto& lp : alley_lamps) {
+        gas_lamps_.push_back(RpgGasLamp{lp, true, 5.8f, 76.0f});
+    }
+
+    // Zone 2: Phoenix Inn Courtyard side ramps leading toward rooftop elevation
+    ramps_.push_back(RampVolume{{-11.2f, -3.2f}, {-7.4f, -0.8f}, kRooftopY, kStreetY, false}); // West ramp (rises -X)
+    ramps_.push_back(RampVolume{{  7.4f, -3.2f}, {11.2f, -0.8f}, kStreetY, kRooftopY, false}); // East ramp (rises +X)
+
+    // Zone 3: Bell-Tower Citadel (North elevated terrace at kCitadelY = 1.65f, connected by wide stone ramp)
+    ramps_.push_back(RampVolume{{-3.4f, kCitadelFloorStartZ}, {3.4f, kCitadelRampStartZ}, kCitadelY, kStreetY, true});
+    zone_floors_.push_back(AABB3{{-10.8f, 0.0f, -26.2f}, {10.8f, kCitadelY, kCitadelFloorStartZ}});
+    // Flanking gothic parapet walls & back bell-tower plinth
+    buildings_.push_back(AABB3{{-11.2f, kCitadelY, -26.5f}, {-10.0f, kCitadelY + 1.35f, kCitadelFloorStartZ}});
+    buildings_.push_back(AABB3{{ 10.0f, kCitadelY, -26.5f}, { 11.2f, kCitadelY + 1.35f, kCitadelFloorStartZ}});
+    buildings_.push_back(AABB3{{-10.8f, kCitadelY, -26.8f}, { 10.8f, kCitadelY + 3.20f, -25.8f}});
+    // Citadel flanking pillars
+    pillars_.push_back(CylinderCollider{{-5.8f, -22.2f}, 0.65f, kCitadelY + 5.8f});
+    pillars_.push_back(CylinderCollider{{ 5.8f, -22.2f}, 0.65f, kCitadelY + 5.8f});
+    // 4 elevated destructible blue-fire braziers on Bell-Tower Citadel terrace
+    const glm::vec3 citadel_lamps[4] = {
+        {-6.8f, kCitadelY + 1.78f, -19.8f},
+        { 6.8f, kCitadelY + 1.78f, -19.8f},
+        {-4.2f, kCitadelY + 1.78f, -24.2f},
+        { 4.2f, kCitadelY + 1.78f, -24.2f}
+    };
+    for (const auto& lp : citadel_lamps) {
+        gas_lamps_.push_back(RpgGasLamp{lp, true, 6.0f, 80.0f});
     }
 
     // Pull real malazan-engine actors (stats, names, factions, spawn positions)
@@ -887,8 +989,33 @@ void FirstPersonCombat::append_scene_geometry(
         append_box(scene.mesh, {center.x, b.max.y - 0.06f, center.z}, {half_ext.x + 0.04f, 0.07f, half_ext.z + 0.04f}, roof_col, roof_mat);
     }
 
+    // Phase 7B: Elevated zone terraces, sloped ramps & South alley gateway arch
+    const glm::vec4 stone_top_col{0.18f, 0.20f, 0.24f, 1.0f};
+    const glm::vec4 stone_top_mat{0.72f, 0.08f, 0.0f, 1.0f};
+    const glm::vec4 stone_side_col{0.13f, 0.14f, 0.17f, 1.0f};
+    const glm::vec4 stone_side_mat{0.84f, 0.04f, 0.0f, 2.0f};
+
+    for (const auto& zf : zone_floors_) {
+        const glm::vec3 center = 0.5f * (zf.min + zf.max);
+        const glm::vec3 half_ext = 0.5f * (zf.max - zf.min);
+        append_box(scene.mesh, center, half_ext, stone_side_col, stone_side_mat);
+        append_box(scene.mesh, {center.x, zf.max.y - 0.05f, center.z}, {half_ext.x + 0.06f, 0.05f, half_ext.z + 0.06f}, stone_top_col, stone_top_mat);
+    }
+    for (const auto& r : ramps_) {
+        append_ramp_prism(scene.mesh, r, 0.0f, stone_top_col, stone_top_mat, stone_side_col, stone_side_mat);
+    }
+    // South Blue-Fire Alley entrance archway lintel
+    append_box(scene.mesh, {0.0f, 4.35f, kAlleyStartZ + 0.35f}, {5.4f, 0.42f, 0.45f}, wall_col, wall_mat);
+    // North Bell-Tower Citadel flanking archway plinths
+    append_box(scene.mesh, {-4.1f, 2.65f, kCitadelRampStartZ + 0.1f}, {0.72f, 2.65f, 0.72f}, wall_col, wall_mat);
+    append_box(scene.mesh, { 4.1f, 2.65f, kCitadelRampStartZ + 0.1f}, {0.72f, 2.65f, 0.72f}, wall_col, wall_mat);
+    // North Citadel towering bell-frame silhouette
+    append_cylinder(scene.mesh, {-5.8f, kCitadelY, -22.2f}, 0.65f, 0.55f, 5.8f, 10, stone_side_col, stone_side_mat, 0, false);
+    append_cylinder(scene.mesh, { 5.8f, kCitadelY, -22.2f}, 0.65f, 0.55f, 5.8f, 10, stone_side_col, stone_side_mat, 0, false);
+
     for (const auto& g : gas_lamps_) {
-        const glm::vec3 base = {g.position.x, kStreetY, g.position.z};
+        const float base_y = std::max(kStreetY, g.position.y - 1.78f);
+        const glm::vec3 base = {g.position.x, base_y, g.position.z};
         append_cylinder(scene.mesh, base, 0.095f, 0.052f, 1.65f, 10, {0.09f, 0.10f, 0.12f, 1.0f}, {0.40f, 0.80f, 0.0f, 0.0f}, 0, false);
         append_cylinder(scene.mesh, g.position - glm::vec3(0.0f, 0.18f, 0.0f), 0.12f, 0.15f, 0.30f, 8, lamp_col, lamp_mat, 0, false);
     }
@@ -1078,6 +1205,31 @@ float FirstPersonCombat::support_height_at(float x, float z, float current_y, fl
     if (r_center < 2.45f && current_y >= 0.54f - 0.35f) {
         best_y = std::max(best_y, 0.54f);
     }
+    for (const auto& zf : zone_floors_) {
+        if (x + radius > zf.min.x && x - radius < zf.max.x &&
+            z + radius > zf.min.z && z - radius < zf.max.z) {
+            if (current_y >= zf.max.y - 0.65f && zf.max.y > best_y) {
+                best_y = zf.max.y;
+            }
+        }
+    }
+    for (const auto& r : ramps_) {
+        if (x + radius * 0.25f >= r.min_xz.x && x - radius * 0.25f <= r.max_xz.x &&
+            z + radius * 0.25f >= r.min_xz.y && z - radius * 0.25f <= r.max_xz.y) {
+            float t = 0.0f;
+            if (r.along_z) {
+                const float span = std::max(1e-4f, r.max_xz.y - r.min_xz.y);
+                t = std::clamp((z - r.min_xz.y) / span, 0.0f, 1.0f);
+            } else {
+                const float span = std::max(1e-4f, r.max_xz.x - r.min_xz.x);
+                t = std::clamp((x - r.min_xz.x) / span, 0.0f, 1.0f);
+            }
+            const float ramp_y = r.y_start + (r.y_end - r.y_start) * t;
+            if (current_y >= ramp_y - 0.75f && ramp_y > best_y) {
+                best_y = ramp_y;
+            }
+        }
+    }
     for (const auto& b : buildings_) {
         if (x + radius > b.min.x && x - radius < b.max.x &&
             z + radius > b.min.z && z - radius < b.max.z) {
@@ -1190,7 +1342,7 @@ void FirstPersonCombat::resolve_circle_world_collision(
         }
 
         pos.x = std::clamp(pos.x, -limit, limit);
-        pos.z = std::clamp(pos.z, -limit, limit);
+        pos.z = std::clamp(pos.z, map_min_z() + 0.85f, map_max_z() - 0.85f);
         if (!pushed) break;
     }
 }
@@ -3017,12 +3169,55 @@ std::string FirstPersonCombat::battle_summary_report() const {
     return std::string(buf);
 }
 
+ZoneId FirstPersonCombat::zone_at(const glm::vec3& pos) {
+    if (pos.z > kAlleyStartZ) return ZoneId::BlueFireAlley;
+    if (pos.z < kCitadelRampStartZ) return ZoneId::BellTowerCitadel;
+    return ZoneId::PhoenixCourtyard;
+}
+
+const char* FirstPersonCombat::zone_name(ZoneId z) {
+    switch (z) {
+        case ZoneId::BlueFireAlley:    return "Blue-Fire Alley";
+        case ZoneId::BellTowerCitadel: return "Bell-Tower Citadel";
+        case ZoneId::PhoenixCourtyard:
+        default:                       return "Phoenix Courtyard";
+    }
+}
+
+glm::vec3 FirstPersonCombat::zone_fog_color(ZoneId z) {
+    switch (z) {
+        case ZoneId::BlueFireAlley:    return {0.006f, 0.015f, 0.024f}; // Dense blue-fire mist
+        case ZoneId::BellTowerCitadel: return {0.010f, 0.011f, 0.020f}; // High-altitude violet-slate haze
+        case ZoneId::PhoenixCourtyard:
+        default:                       return {0.005f, 0.008f, 0.014f}; // Darujhistan courtyard night
+    }
+}
+
+float FirstPersonCombat::zone_fog_density(ZoneId z) {
+    switch (z) {
+        case ZoneId::BlueFireAlley:    return 0.026f;
+        case ZoneId::BellTowerCitadel: return 0.013f;
+        case ZoneId::PhoenixCourtyard:
+        default:                       return 0.018f;
+    }
+}
+
+glm::vec4 FirstPersonCombat::zone_sun_ambient(ZoneId z) {
+    switch (z) {
+        case ZoneId::BlueFireAlley:    return {0.30f, 0.50f, 0.72f, 0.032f};
+        case ZoneId::BellTowerCitadel: return {0.46f, 0.52f, 0.76f, 0.042f};
+        case ZoneId::PhoenixCourtyard:
+        default:                       return {0.38f, 0.48f, 0.68f, 0.030f};
+    }
+}
+
 std::string FirstPersonCombat::hud_status_line() const {
-    char buf[256];
+    char buf[288];
     std::snprintf(
         buf,
         sizeof(buf),
-        "[%s] HP %.0f/%.0f | STA %.0f | MP %.0f | %s | Enemies %zu | K:%d P:%d | %s",
+        "[%s | %s] HP %.0f/%.0f | STA %.0f | MP %.0f | %s | Enemies %zu | K:%d P:%d | %s",
+        zone_name(current_zone()),
         phase_label().c_str(),
         player_.hp,
         player_.max_hp,
