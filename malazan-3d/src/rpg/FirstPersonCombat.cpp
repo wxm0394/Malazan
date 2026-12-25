@@ -3348,7 +3348,7 @@ bool FirstPersonCombat::equip_relic_if_better(const RelicItem& item) {
         equipped_relics_[idx] = item;
         apply_relic_max_hp();
         last_event_msg_ = "[RELIC+] Equipped " + item.name;
-        emit_sfx(CombatSfxId::Parry, 0.72f);
+        emit_sfx(CombatSfxId::ParryClang, 0.72f);
         return true;
     }
     return false;
@@ -3391,8 +3391,7 @@ void FirstPersonCombat::on_quest_completed(RpgQuestState& q) {
     (void)equip_relic_if_better(reward);
     pending_vfx_.push_back(RpgVfxEvent{player_.feet_pos + glm::vec3(0.0f, 1.2f, 0.0f), WarrenSpellPreset::BlueFireGas, 1.15f});
     last_event_msg_ = "[QUEST DONE] " + q.title + " -> " + reward.name;
-    std::cout << "[RPG] " << last_event_msg_ << "
-";
+    std::cout << "[RPG] " << last_event_msg_ << "\n";
 }
 
 void FirstPersonCombat::update_quests_and_loot(float dt) {
