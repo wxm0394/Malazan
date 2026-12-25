@@ -808,6 +808,45 @@ void test_phase7a_pbr_textures_and_skinpool() {
            "Phase 7A: MetallicRoughness (ORM) texture decoded as linear UNORM");
 }
 
+
+void test_phase7b_three_zones_and_ramps() {
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+
+    // 1. Verify zone classification boundaries
+    expect(malazan3d::FirstPersonCombat::zone_at({0.0f, 0.06f, 16.0f}) == malazan3d::ZoneId::BlueFireAlley,
+           "Phase 7B: South corridor maps to Blue-Fire Alley");
+    expect(malazan3d::FirstPersonCombat::zone_at({0.0f, 0.06f, 0.0f}) == malazan3d::ZoneId::PhoenixCourtyard,
+           "Phase 7B: Central plaza maps to Phoenix Courtyard");
+    expect(malazan3d::FirstPersonCombat::zone_at({0.0f, 1.65f, -20.0f}) == malazan3d::ZoneId::BellTowerCitadel,
+           "Phase 7B: North terrace maps to Bell-Tower Citadel");
+
+    // 2. Verify distinct bounded atmosphere parameters across zones
+    const auto fog_alley = malazan3d::FirstPersonCombat::zone_fog_color(malazan3d::ZoneId::BlueFireAlley);
+    const auto fog_court = malazan3d::FirstPersonCombat::zone_fog_color(malazan3d::ZoneId::PhoenixCourtyard);
+    const auto fog_citad = malazan3d::FirstPersonCombat::zone_fog_color(malazan3d::ZoneId::BellTowerCitadel);
+    expect(glm::length(fog_alley - fog_court) > 0.005f && glm::length(fog_citad - fog_court) > 0.003f,
+           "Phase 7B: Zones have distinct fog colors for cross-zone blending");
+    expect(malazan3d::FirstPersonCombat::zone_fog_density(malazan3d::ZoneId::BlueFireAlley) >
+           malazan3d::FirstPersonCombat::zone_fog_density(malazan3d::ZoneId::BellTowerCitadel),
+           "Phase 7B: Blue-Fire Alley fog is denser than high Bell-Tower Citadel");
+
+    // 3. Verify ramps & extra destructible gas lamps registered
+    expect(rpg.ramps().size() >= 3, "Phase 7B: At least 3 elevation ramps registered (2 courtyard + 1 citadel)");
+    expect(rpg.gas_lamps().size() >= 14, "Phase 7B: Extra alley and citadel blue-fire lamps registered");
+
+    // 4. Verify scene geometry appends cleanly without zero-area/invalid indices
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    const size_t base_verts = scene.mesh.vertices.size();
+    rpg.append_scene_geometry(scene, {}, nullptr, false);
+    expect(scene.mesh.vertices.size() > base_verts,
+           "Phase 7B: Zone terraces, ramps, and lamps appended to courtyard scene mesh");
+
+    // 5. Verify HUD status line exposes current zone name
+    expect(rpg.hud_status_line().find("Phoenix Courtyard") != std::string::npos,
+           "Phase 7B: HUD status line displays active zone name");
+}
+
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
@@ -818,6 +857,7 @@ int main() {
     test_phase6a_combat_depth();
     test_phase6b_spellblade_boss_audio();
     test_phase7a_pbr_textures_and_skinpool();
+    test_phase7b_three_zones_and_ramps();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

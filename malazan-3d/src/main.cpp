@@ -223,6 +223,9 @@ int main(int argc, char** argv) {
     const glm::mat4 light_vp = compute_moon_light_vp(moon_dir);
 
     malazan3d::SkinningUBO skin_ubo{};
+    glm::vec3 cur_fog_color = malazan3d::FirstPersonCombat::zone_fog_color(rpg.current_zone());
+    float cur_fog_density = malazan3d::FirstPersonCombat::zone_fog_density(rpg.current_zone());
+    glm::vec4 cur_sun_ambient = malazan3d::FirstPersonCombat::zone_sun_ambient(rpg.current_zone());
 
     while (running) {
         const Uint64 now_ticks = SDL_GetPerformanceCounter();
@@ -385,8 +388,13 @@ int main(int argc, char** argv) {
         ubo.light_view_proj = light_vp;
         ubo.camera_pos_time = {camera.position(), elapsed};
         ubo.sun_dir_intensity = {moon_dir, 0.52f};
-        ubo.sun_color_ambient = {0.38f, 0.48f, 0.68f, 0.03f};
-        ubo.fog_color_density = {0.005f, 0.008f, 0.014f, 0.018f};
+        const auto cur_zone = malazan3d::FirstPersonCombat::zone_at(camera.position());
+        const float atm_blend = std::clamp(dt * 2.5f, 0.0f, 1.0f);
+        cur_fog_color = glm::mix(cur_fog_color, malazan3d::FirstPersonCombat::zone_fog_color(cur_zone), atm_blend);
+        cur_fog_density = glm::mix(cur_fog_density, malazan3d::FirstPersonCombat::zone_fog_density(cur_zone), atm_blend);
+        cur_sun_ambient = glm::mix(cur_sun_ambient, malazan3d::FirstPersonCombat::zone_sun_ambient(cur_zone), atm_blend);
+        ubo.sun_color_ambient = cur_sun_ambient;
+        ubo.fog_color_density = {cur_fog_color, cur_fog_density};
 
         uint32_t light_idx = 0;
         for (size_t i = 0; i < scene.lanterns.size() && light_idx < malazan3d::kMaxDynamicLights; ++i) {
