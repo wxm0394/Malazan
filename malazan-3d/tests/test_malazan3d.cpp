@@ -897,6 +897,89 @@ void test_phase7c_quests_loot_relics() {
            "Phase 7C: HUD status line displays QuestDirector progress");
 }
 
+void test_humanoid_22_joint_autorig_and_gothic_scene() {
+    static_assert(malazan3d::kHumanoid22JointCount >= 20, "Humanoid combat rig must have >= 20 articulated joints");
+
+    // 1. Build a synthetic static humanoid mesh (head, torso, L/R arms, L/R legs) and auto-rig to 22 joints
+    malazan3d::GltfLoadResult humanoid{};
+    humanoid.ok = true;
+    auto push_v = [&](float x, float y, float z) {
+        malazan3d::Vertex v{};
+        v.position = {x, y, z};
+        v.normal = {0.0f, 1.0f, 0.0f};
+        humanoid.mesh.vertices.push_back(v);
+    };
+    // Sample vertices across all anatomical regions (0..1.85m height)
+    push_v( 0.00f, 1.72f, 0.00f); // Head
+    push_v( 0.00f, 1.25f, 0.00f); // Upper Spine
+    push_v( 0.42f, 1.28f, 0.02f); // Left Arm
+    push_v(-0.42f, 1.28f, 0.02f); // Right Arm
+    push_v(-0.48f, 0.92f, 0.35f); // Right Hand / Weapon
+    push_v( 0.16f, 0.46f, 0.00f); // Left Shin
+    push_v(-0.16f, 0.46f, 0.00f); // Right Shin
+    push_v( 0.16f, 0.04f, 0.12f); // Left Foot/Toe
+    push_v(-0.16f, 0.04f, 0.12f); // Right Foot/Toe
+
+    expect(malazan3d::GltfLoader::auto_rig_humanoid_22(humanoid), "Auto-rigging synthesizes 22-joint humanoid skeleton");
+    expect(humanoid.skeleton.joint_count() == malazan3d::kHumanoid22JointCount && humanoid.skeleton.is_procedural_humanoid_22,
+           "Auto-rigged skeleton reports 22 procedural humanoid joints");
+
+    bool all_weights_norm = true;
+    for (const auto& v : humanoid.mesh.vertices) {
+        const float wsum = v.weights.x + v.weights.y + v.weights.z + v.weights.w;
+        if (std::abs(wsum - 1.0f) > 1e-3f) all_weights_norm = false;
+    }
+    expect(all_weights_norm, "All auto-rigged vertices have normalized 4-bone LBS skin weights");
+
+    // 2. Verify live combat kinematics actively articulate arms, legs, knees, and spine across Idle / Run / Attack
+    malazan3d::SkinningUBO ubo_idle{}, ubo_run{}, ubo_slash{};
+    malazan3d::Humanoid22PoseInput p_idle{};
+    p_idle.time_sec = 0.5f;
+    malazan3d::Humanoid22PoseInput p_run{};
+    p_run.time_sec = 0.5f;
+    p_run.move_blend = 1.0f;
+    p_run.move_phase = 1.2f;
+    malazan3d::Humanoid22PoseInput p_slash{};
+    p_slash.time_sec = 0.5f;
+    p_slash.windup_alpha = 0.9f;
+    p_slash.unblockable = true;
+
+    const uint32_t c_run = humanoid.skeleton.evaluate_humanoid_22(p_run, ubo_run, 0u, 22u, glm::mat4(1.0f));
+    (void)humanoid.skeleton.evaluate_humanoid_22(p_idle, ubo_idle, 0u, 22u, glm::mat4(1.0f));
+    (void)humanoid.skeleton.evaluate_humanoid_22(p_slash, ubo_slash, 0u, 22u, glm::mat4(1.0f));
+    expect(c_run == 22u, "evaluate_humanoid_22 writes all 22 joint matrices");
+
+    auto mat_diff = [](const glm::mat4& a, const glm::mat4& b) {
+        float acc = 0.0f;
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+                acc += std::abs(a[c][r] - b[c][r]);
+        return acc;
+    };
+    expect(mat_diff(ubo_run.joint_matrices[malazan3d::H22_ShinL], ubo_idle.joint_matrices[malazan3d::H22_ShinL]) > 0.15f,
+           "Running stride visibly articulates left knee/shin joint");
+    expect(mat_diff(ubo_run.joint_matrices[malazan3d::H22_ShinR], ubo_idle.joint_matrices[malazan3d::H22_ShinR]) > 0.15f,
+           "Running stride visibly articulates right knee/shin joint");
+    expect(mat_diff(ubo_slash.joint_matrices[malazan3d::H22_ForearmR], ubo_idle.joint_matrices[malazan3d::H22_ForearmR]) > 0.25f,
+           "Combat windup visibly articulates right weapon arm/forearm");
+    expect(mat_diff(ubo_slash.joint_matrices[malazan3d::H22_SpineUpper], ubo_idle.joint_matrices[malazan3d::H22_SpineUpper]) > 0.10f,
+           "Combat windup visibly twists/coils upper spine");
+
+    // 3. Verify Dark Souls Gothic courtyard architecture & 22-joint combatant pool binding
+    auto scene = malazan3d::build_darujhistan_courtyard();
+    expect(scene.mesh.vertices.size() > 3500 && scene.lanterns.size() == 4,
+           "Dark Souls Gothic courtyard builds enriched arches, walls, cages, fences, and 4 fire braziers");
+
+    malazan3d::FirstPersonCombat rpg;
+    rpg.initialize();
+    rpg.append_scene_geometry(scene, {}, nullptr, true);
+    int rigged_actors = 0;
+    for (const auto& a : rpg.actors()) {
+        if (a.skel_bone_count >= 20) rigged_actors++;
+    }
+    expect(rigged_actors >= 6, "At least 6 active combatants receive >= 20 articulated joints in 192-bone GPU pool");
+}
+
 int main() {
     test_gpu_struct_alignment();
     test_camera_vulkan_clip_space();
@@ -909,6 +992,7 @@ int main() {
     test_phase7a_pbr_textures_and_skinpool();
     test_phase7b_three_zones_and_ramps();
     test_phase7c_quests_loot_relics();
+    test_humanoid_22_joint_autorig_and_gothic_scene();
     test_darujhistan_courtyard_mesh();
     test_procedural_texture_pack();
     test_gltf_glb_skinned_and_textured_roundtrip();

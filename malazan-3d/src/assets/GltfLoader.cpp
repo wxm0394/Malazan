@@ -7,6 +7,7 @@
 #include "stb_image.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -793,6 +794,147 @@ void GltfSkeleton::evaluate(float time_sec, SkinningUBO& out_ubo, size_t clip_in
     evaluate_into(time_sec, out_ubo, 0u, kMaxSkinJoints, glm::mat4(1.0f), clip_index);
 }
 
+uint32_t GltfSkeleton::evaluate_humanoid_22(
+    const Humanoid22PoseInput& pose,
+    SkinningUBO& out_ubo,
+    uint32_t joint_offset,
+    uint32_t max_joints,
+    const glm::mat4& world_xform
+) const {
+    if (nodes.size() < kHumanoid22JointCount || joint_nodes.size() < kHumanoid22JointCount ||
+        joint_offset >= kMaxSkinJoints || max_joints == 0) {
+        return 0;
+    }
+
+    auto euler_xyz = [](float rx, float ry, float rz) -> glm::quat {
+        const glm::quat qx = glm::angleAxis(rx, glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::quat qy = glm::angleAxis(ry, glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::quat qz = glm::angleAxis(rz, glm::vec3(0.0f, 0.0f, 1.0f));
+        return glm::normalize(qy * qx * qz);
+    };
+
+    const float t = pose.time_sec + pose.phase_offset;
+    const float breath = std::sin(t * 2.2f);
+    const float idle_sway = std::sin(t * 1.15f);
+    const float mv = std::clamp(pose.move_blend, 0.0f, 1.0f);
+    const float wu = std::clamp(pose.windup_alpha, 0.0f, 1.0f);
+    const float sl = std::clamp(pose.slash_alpha, 0.0f, 1.0f);
+    const float bl = std::clamp(pose.block_alpha, 0.0f, 1.0f);
+    const float st = std::clamp(pose.stagger_alpha, 0.0f, 1.0f);
+    const float ex = std::clamp(pose.exposed_alpha, 0.0f, 1.0f);
+    const float fl = std::clamp(pose.hit_flinch, 0.0f, 1.0f);
+    const float heavy = pose.is_boss ? 1.18f : 1.0f;
+
+    const float s_walk = std::sin(pose.move_phase);
+    const float c_walk = std::cos(pose.move_phase);
+
+    std::array<glm::vec3, kHumanoid22JointCount> T_delta{};
+    std::array<glm::quat, kHumanoid22JointCount> R{};
+    for (uint32_t i = 0; i < kHumanoid22JointCount; ++i) {
+        T_delta[i] = glm::vec3(0.0f);
+        R[i] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    // 0. Pelvis: stride bob, hip twist, combat drop & exposed kneeling
+    const float bob_y = (std::abs(s_walk) * 0.055f - 0.025f) * mv + breath * 0.010f * (1.0f - mv);
+    const float drop_y = -0.06f * wu - 0.05f * bl - 0.34f * ex - 0.04f * st;
+    const float pelvis_yaw = s_walk * 0.16f * mv - 0.34f * wu + 0.42f * sl - 0.14f * bl;
+    const float pelvis_pitch = 0.10f * mv + 0.14f * ex - 0.12f * st - 0.10f * fl;
+    const float pelvis_roll = c_walk * 0.05f * mv + pose.strafe_dir * 0.08f * mv;
+    T_delta[H22_Pelvis] = glm::vec3(0.0f, bob_y + drop_y, 0.05f * sl - 0.06f * st);
+    R[H22_Pelvis] = euler_xyz(pelvis_pitch, pelvis_yaw, pelvis_roll);
+
+    // 1-2. SpineLower & SpineUpper: counter-twist, breathing, combat coil & cleave follow-through
+    const float spine_pitch = 0.08f * mv + 0.03f * breath + (pose.unblockable ? -0.22f : -0.10f) * wu
+                            + 0.24f * sl + 0.12f * bl - 0.28f * st - 0.22f * fl + 0.32f * ex;
+    const float spine_yaw = -s_walk * 0.14f * mv - 0.45f * wu + 0.62f * sl + 0.18f * bl + 0.14f * fl;
+    const float spine_roll = -c_walk * 0.04f * mv + 0.06f * wu - 0.08f * sl;
+    R[H22_SpineLower] = euler_xyz(spine_pitch * 0.45f, spine_yaw * 0.45f, spine_roll * 0.5f);
+    R[H22_SpineUpper] = euler_xyz(spine_pitch * 0.55f + 0.04f * breath, spine_yaw * 0.55f, spine_roll * 0.5f);
+
+    // 3-4. Neck & Head: target tracking counter-yaw, subtle scan, stagger recoil, exposed slump
+    const float neck_pitch = -0.05f * mv + 0.04f * breath - 0.16f * st - 0.15f * fl + 0.28f * ex + 0.06f * bl;
+    const float head_yaw = -spine_yaw * 0.55f + idle_sway * 0.07f * (1.0f - mv) * (1.0f - wu);
+    R[H22_Neck] = euler_xyz(neck_pitch * 0.45f, head_yaw * 0.4f, 0.0f);
+    R[H22_Head] = euler_xyz(neck_pitch * 0.55f, head_yaw * 0.6f, -0.05f * bl + 0.12f * fl);
+
+    // 5-8. Left Arm (off-hand / guard / counterbalance / mage channeling)
+    const float l_arm_walk = s_walk * 0.52f * mv;
+    const float l_clav_z = 0.06f + 0.04f * breath + 0.14f * bl + 0.18f * st;
+    const float l_up_x = -0.18f + l_arm_walk - 0.55f * wu - 0.25f * sl - 0.95f * bl - 0.45f * st + 0.25f * ex
+                       - (pose.is_ranged ? (0.85f * wu + 0.55f * sl) : 0.0f);
+    const float l_up_y = 0.12f + 0.35f * wu - 0.45f * sl + 0.58f * bl;
+    const float l_up_z = 0.14f + 0.12f * heavy + 0.22f * wu + 0.38f * st + 0.10f * ex;
+    const float l_fore_x = -0.42f - 0.25f * mv - 0.45f * wu - 0.85f * bl + 0.22f * st;
+    const float l_hand_x = -0.12f - 0.20f * bl + 0.18f * wu;
+    R[H22_ClavicleL] = euler_xyz(-0.04f * bl, 0.08f * bl, l_clav_z);
+    R[H22_UpperArmL] = euler_xyz(l_up_x, l_up_y, l_up_z);
+    R[H22_ForearmL]  = euler_xyz(l_fore_x, 0.20f * bl, 0.05f);
+    R[H22_HandL]     = euler_xyz(l_hand_x, 0.15f * bl, -0.10f * wu);
+
+    // 9-13. Right Arm & WeaponTip (primary melee sword arm / staff casting arm)
+    const float r_arm_walk = -s_walk * 0.52f * mv;
+    const float r_wu_pitch = pose.unblockable ? -2.05f : -1.35f;
+    const float r_wu_yaw   = pose.unblockable ? -0.20f : -0.78f;
+    const float r_wu_roll  = pose.unblockable ? -0.25f : -0.55f;
+    const float r_sl_pitch = pose.unblockable ? 0.65f : -0.35f;
+    const float r_sl_yaw   = pose.unblockable ? 0.35f : 1.05f;
+    const float r_clav_z = -0.06f - 0.04f * breath - 0.22f * wu - 0.14f * bl - 0.18f * st;
+    const float r_up_x = -0.22f + r_arm_walk + r_wu_pitch * wu + r_sl_pitch * sl - 0.88f * bl - 0.35f * st + 0.28f * ex
+                       - (pose.is_ranged ? (0.45f * wu + 0.40f * sl) : 0.0f);
+    const float r_up_y = -0.10f + r_wu_yaw * wu + r_sl_yaw * sl - 0.52f * bl;
+    const float r_up_z = -0.14f - 0.12f * heavy + r_wu_roll * wu + 0.15f * sl - 0.35f * st - 0.10f * ex;
+    const float r_fore_x = -0.48f - 0.20f * mv - 0.65f * wu + 0.32f * sl - 0.72f * bl + 0.25f * st;
+    const float r_hand_x = -0.15f - 0.35f * wu + 0.42f * sl - 0.18f * bl;
+    const float r_weap_x = -0.08f - 0.28f * wu + 0.52f * sl;
+    R[H22_ClavicleR]  = euler_xyz(-0.18f * wu, -0.18f * wu + 0.18f * sl, r_clav_z);
+    R[H22_UpperArmR]  = euler_xyz(r_up_x, r_up_y, r_up_z);
+    R[H22_ForearmR]   = euler_xyz(r_fore_x, -0.22f * bl + 0.25f * sl, -0.06f);
+    R[H22_HandR]      = euler_xyz(r_hand_x, -0.18f * wu + 0.24f * sl, 0.12f * wu);
+    R[H22_WeaponTipR] = euler_xyz(r_weap_x, 0.15f * sl, 0.08f * sl);
+
+    // 14-17. Left Leg (Thigh, Knee/Shin, Ankle/Foot, Toe)
+    const float l_thigh_walk = -s_walk * 0.64f * mv;
+    const float l_knee_walk  = std::max(0.0f, c_walk) * 0.88f * mv + 0.10f * mv;
+    const float l_foot_walk  = -c_walk * 0.28f * mv;
+    const float l_toe_walk   = std::max(0.0f, -s_walk) * 0.32f * mv;
+    R[H22_ThighL] = euler_xyz(l_thigh_walk - 0.28f * wu - 0.34f * sl - 0.16f * bl - 1.05f * ex, 0.06f * bl, 0.05f * heavy + 0.08f * bl);
+    R[H22_ShinL]  = euler_xyz(l_knee_walk  + 0.32f * wu + 0.38f * sl + 0.24f * bl + 1.48f * ex + 0.18f * st, 0.0f, 0.0f);
+    R[H22_FootL]  = euler_xyz(l_foot_walk  - 0.12f * wu - 0.14f * sl - 0.10f * bl - 0.38f * ex, 0.0f, 0.0f);
+    R[H22_ToeL]   = euler_xyz(l_toe_walk   + 0.12f * sl + 0.22f * ex, 0.0f, 0.0f);
+
+    // 18-21. Right Leg (opposite phase stride, rear combat anchor, kneeling)
+    const float r_thigh_walk = s_walk * 0.64f * mv;
+    const float r_knee_walk  = std::max(0.0f, -c_walk) * 0.88f * mv + 0.10f * mv;
+    const float r_foot_walk  = c_walk * 0.28f * mv;
+    const float r_toe_walk   = std::max(0.0f, s_walk) * 0.32f * mv;
+    R[H22_ThighR] = euler_xyz(r_thigh_walk + 0.24f * wu + 0.28f * sl + 0.14f * bl - 0.92f * ex, -0.06f * bl, -0.05f * heavy - 0.08f * bl);
+    R[H22_ShinR]  = euler_xyz(r_knee_walk  + 0.18f * wu + 0.22f * sl + 0.20f * bl + 1.38f * ex + 0.18f * st, 0.0f, 0.0f);
+    R[H22_FootR]  = euler_xyz(r_foot_walk  + 0.14f * wu + 0.16f * sl - 0.10f * bl - 0.35f * ex, 0.0f, 0.0f);
+    R[H22_ToeR]   = euler_xyz(r_toe_walk   + 0.18f * wu + 0.20f * ex, 0.0f, 0.0f);
+
+    // Hierarchical forward kinematics (nodes are topologically ordered 0..21)
+    const glm::mat4 combined_root = world_xform * root_transform;
+    std::array<glm::mat4, kHumanoid22JointCount> global_m{};
+    for (uint32_t j = 0; j < kHumanoid22JointCount; ++j) {
+        const glm::mat4 local = glm::translate(glm::mat4(1.0f), nodes[j].translation + T_delta[j]) * glm::mat4_cast(R[j]);
+        const int p = nodes[j].parent;
+        if (p >= 0 && static_cast<uint32_t>(p) < j) {
+            global_m[j] = global_m[static_cast<size_t>(p)] * local;
+        } else {
+            global_m[j] = combined_root * local;
+        }
+    }
+
+    const uint32_t avail = std::min(max_joints, kMaxSkinJoints - joint_offset);
+    const uint32_t count = std::min(kHumanoid22JointCount, avail);
+    for (uint32_t j = 0; j < count; ++j) {
+        const glm::mat4& ibm = (j < inverse_bind_matrices.size()) ? inverse_bind_matrices[j] : glm::mat4(1.0f);
+        out_ubo.joint_matrices[joint_offset + j] = global_m[j] * ibm;
+    }
+    return count;
+}
+
 GltfLoadResult GltfLoader::load_file(const std::filesystem::path& path) {
     GltfLoadResult res;
     if (!std::filesystem::exists(path)) {
@@ -964,6 +1106,207 @@ void GltfLoader::normalize_and_ground(GltfLoadResult& asset, float target_height
         glm::translate(glm::mat4(1.0f), ground_anchor) *
         glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
         glm::translate(glm::mat4(1.0f), -bottom_center);
+}
+
+bool GltfLoader::auto_rig_humanoid_22(GltfLoadResult& asset) {
+    if (asset.mesh.vertices.empty()) return false;
+
+    // If mesh had a sparse/partial rig (< 20 joints), bake it to rest pose first before synthesizing 22 joints
+    if (asset.skeleton.has_skin()) {
+        bake_rest_pose(asset);
+    }
+
+    glm::vec3 bmin(std::numeric_limits<float>::max());
+    glm::vec3 bmax(std::numeric_limits<float>::lowest());
+    for (const auto& v : asset.mesh.vertices) {
+        bmin = glm::min(bmin, v.position);
+        bmax = glm::max(bmax, v.position);
+    }
+
+    const float H = std::max(bmax.y - bmin.y, 0.5f);
+    const float cx = 0.5f * (bmin.x + bmax.x);
+    const float cz = 0.5f * (bmin.z + bmax.z);
+    const float y0 = bmin.y;
+    const float half_w = std::max(0.24f * H, 0.5f * (bmax.x - bmin.x));
+    const float shoulder_x = std::min(half_w * 0.44f, 0.21f * H);
+    const float elbow_x    = std::min(half_w * 0.62f, 0.27f * H);
+    const float hand_x     = std::min(half_w * 0.72f, 0.30f * H);
+    const float hip_x      = std::min(half_w * 0.24f, 0.105f * H);
+
+    // 22 anatomical joint positions in rest pose (+X = character Left, -X = character Right, +Z = Forward)
+    std::array<glm::vec3, kHumanoid22JointCount> jpos{};
+    jpos[H22_Pelvis]     = {cx,              y0 + 0.51f * H, cz};
+    jpos[H22_SpineLower] = {cx,              y0 + 0.61f * H, cz};
+    jpos[H22_SpineUpper] = {cx,              y0 + 0.73f * H, cz};
+    jpos[H22_Neck]       = {cx,              y0 + 0.82f * H, cz};
+    jpos[H22_Head]       = {cx,              y0 + 0.90f * H, cz};
+
+    jpos[H22_ClavicleL]  = {cx + 0.08f * H,  y0 + 0.78f * H, cz};
+    jpos[H22_UpperArmL]  = {cx + shoulder_x, y0 + 0.77f * H, cz};
+    jpos[H22_ForearmL]   = {cx + elbow_x,    y0 + 0.62f * H, cz + 0.02f * H};
+    jpos[H22_HandL]      = {cx + hand_x,     y0 + 0.49f * H, cz + 0.05f * H};
+
+    jpos[H22_ClavicleR]  = {cx - 0.08f * H,  y0 + 0.78f * H, cz};
+    jpos[H22_UpperArmR]  = {cx - shoulder_x, y0 + 0.77f * H, cz};
+    jpos[H22_ForearmR]   = {cx - elbow_x,    y0 + 0.62f * H, cz + 0.02f * H};
+    jpos[H22_HandR]      = {cx - hand_x,     y0 + 0.49f * H, cz + 0.05f * H};
+    jpos[H22_WeaponTipR] = {cx - hand_x,     y0 + 0.48f * H, cz + 0.28f * H};
+
+    jpos[H22_ThighL]     = {cx + hip_x,      y0 + 0.48f * H, cz};
+    jpos[H22_ShinL]      = {cx + hip_x,      y0 + 0.26f * H, cz};
+    jpos[H22_FootL]      = {cx + hip_x,      y0 + 0.06f * H, cz + 0.02f * H};
+    jpos[H22_ToeL]       = {cx + hip_x,      y0 + 0.02f * H, cz + 0.11f * H};
+
+    jpos[H22_ThighR]     = {cx - hip_x,      y0 + 0.48f * H, cz};
+    jpos[H22_ShinR]      = {cx - hip_x,      y0 + 0.26f * H, cz};
+    jpos[H22_FootR]      = {cx - hip_x,      y0 + 0.06f * H, cz + 0.02f * H};
+    jpos[H22_ToeR]       = {cx - hip_x,      y0 + 0.02f * H, cz + 0.11f * H};
+
+    const std::array<int, kHumanoid22JointCount> parents = {
+        -1,             // H22_Pelvis
+        H22_Pelvis,     // H22_SpineLower
+        H22_SpineLower, // H22_SpineUpper
+        H22_SpineUpper, // H22_Neck
+        H22_Neck,       // H22_Head
+        H22_SpineUpper, // H22_ClavicleL
+        H22_ClavicleL,  // H22_UpperArmL
+        H22_UpperArmL,  // H22_ForearmL
+        H22_ForearmL,   // H22_HandL
+        H22_SpineUpper, // H22_ClavicleR
+        H22_ClavicleR,  // H22_UpperArmR
+        H22_UpperArmR,  // H22_ForearmR
+        H22_ForearmR,   // H22_HandR
+        H22_HandR,      // H22_WeaponTipR
+        H22_Pelvis,     // H22_ThighL
+        H22_ThighL,     // H22_ShinL
+        H22_ShinL,      // H22_FootL
+        H22_FootL,      // H22_ToeL
+        H22_Pelvis,     // H22_ThighR
+        H22_ThighR,     // H22_ShinR
+        H22_ShinR,      // H22_FootR
+        H22_FootR       // H22_ToeR
+    };
+
+    // Capsule segment endpoints for smooth anatomical skinning weights
+    struct BoneSeg {
+        glm::vec3 a;
+        glm::vec3 b;
+        float sigma;
+        int side;   // 0 = center, +1 = left (+X), -1 = right (-X)
+        int region; // 0 = torso/head, 1 = arm, 2 = leg
+    };
+    std::array<BoneSeg, kHumanoid22JointCount> segs{};
+    const float s_core = 0.085f * H;
+    const float s_limb = 0.068f * H;
+    segs[H22_Pelvis]     = {jpos[H22_Pelvis] - glm::vec3(0, 0.04f * H, 0), jpos[H22_SpineLower], s_core, 0, 0};
+    segs[H22_SpineLower] = {jpos[H22_SpineLower], jpos[H22_SpineUpper], s_core, 0, 0};
+    segs[H22_SpineUpper] = {jpos[H22_SpineUpper], jpos[H22_Neck], s_core, 0, 0};
+    segs[H22_Neck]       = {jpos[H22_Neck], jpos[H22_Head], 0.060f * H, 0, 0};
+    segs[H22_Head]       = {jpos[H22_Head], jpos[H22_Head] + glm::vec3(0, 0.11f * H, 0), 0.095f * H, 0, 0};
+
+    segs[H22_ClavicleL]  = {jpos[H22_ClavicleL], jpos[H22_UpperArmL], s_limb, +1, 1};
+    segs[H22_UpperArmL]  = {jpos[H22_UpperArmL], jpos[H22_ForearmL], s_limb, +1, 1};
+    segs[H22_ForearmL]   = {jpos[H22_ForearmL], jpos[H22_HandL], s_limb, +1, 1};
+    segs[H22_HandL]      = {jpos[H22_HandL], jpos[H22_HandL] + glm::vec3(0.03f * H, -0.05f * H, 0.05f * H), s_limb, +1, 1};
+
+    segs[H22_ClavicleR]  = {jpos[H22_ClavicleR], jpos[H22_UpperArmR], s_limb, -1, 1};
+    segs[H22_UpperArmR]  = {jpos[H22_UpperArmR], jpos[H22_ForearmR], s_limb, -1, 1};
+    segs[H22_ForearmR]   = {jpos[H22_ForearmR], jpos[H22_HandR], s_limb, -1, 1};
+    segs[H22_HandR]      = {jpos[H22_HandR], jpos[H22_HandR] + glm::vec3(-0.03f * H, -0.04f * H, 0.08f * H), s_limb, -1, 1};
+    segs[H22_WeaponTipR] = {jpos[H22_HandR] + glm::vec3(0, 0, 0.08f * H), jpos[H22_WeaponTipR] + glm::vec3(0, 0, 0.18f * H), 0.085f * H, -1, 1};
+
+    segs[H22_ThighL]     = {jpos[H22_ThighL], jpos[H22_ShinL], s_limb, +1, 2};
+    segs[H22_ShinL]      = {jpos[H22_ShinL], jpos[H22_FootL], s_limb, +1, 2};
+    segs[H22_FootL]      = {jpos[H22_FootL], jpos[H22_ToeL], 0.055f * H, +1, 2};
+    segs[H22_ToeL]       = {jpos[H22_ToeL], jpos[H22_ToeL] + glm::vec3(0, 0, 0.06f * H), 0.050f * H, +1, 2};
+
+    segs[H22_ThighR]     = {jpos[H22_ThighR], jpos[H22_ShinR], s_limb, -1, 2};
+    segs[H22_ShinR]      = {jpos[H22_ShinR], jpos[H22_FootR], s_limb, -1, 2};
+    segs[H22_FootR]      = {jpos[H22_FootR], jpos[H22_ToeR], 0.055f * H, -1, 2};
+    segs[H22_ToeR]       = {jpos[H22_ToeR], jpos[H22_ToeR] + glm::vec3(0, 0, 0.06f * H), 0.050f * H, -1, 2};
+
+    auto point_seg_dist = [](const glm::vec3& p, const glm::vec3& a, const glm::vec3& b) -> float {
+        const glm::vec3 ab = b - a;
+        const float len2 = glm::dot(ab, ab);
+        if (len2 < 1e-8f) return glm::length(p - a);
+        const float u = std::clamp(glm::dot(p - a, ab) / len2, 0.0f, 1.0f);
+        return glm::length(p - (a + ab * u));
+    };
+
+    // Populate GltfSkeleton with 22 nodes & inverse bind matrices
+    GltfSkeleton skel;
+    skel.nodes.resize(kHumanoid22JointCount);
+    skel.joint_nodes.resize(kHumanoid22JointCount);
+    skel.inverse_bind_matrices.resize(kHumanoid22JointCount);
+    skel.root_transform = glm::mat4(1.0f);
+    skel.is_procedural_humanoid_22 = true;
+
+    for (uint32_t j = 0; j < kHumanoid22JointCount; ++j) {
+        skel.nodes[j].parent = parents[j];
+        skel.nodes[j].translation = (parents[j] >= 0) ? (jpos[j] - jpos[static_cast<size_t>(parents[j])]) : jpos[j];
+        skel.nodes[j].rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        skel.nodes[j].scale = glm::vec3(1.0f);
+        skel.joint_nodes[j] = static_cast<int>(j);
+        skel.inverse_bind_matrices[j] = glm::translate(glm::mat4(1.0f), -jpos[j]);
+    }
+    asset.skeleton = std::move(skel);
+
+    // Assign smooth top-4 linear-blend skinning weights to every vertex
+    for (auto& v : asset.mesh.vertices) {
+        const float rel_x = v.position.x - cx;
+        const float rel_y = (v.position.y - y0) / H;
+        const float abs_x = std::abs(rel_x);
+        const int v_side = (rel_x >= 0.0f) ? +1 : -1;
+
+        uint32_t top_j[4] = {0u, 0u, 0u, 0u};
+        float top_w[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+        for (uint32_t j = 0; j < kHumanoid22JointCount; ++j) {
+            float d = point_seg_dist(v.position, segs[j].a, segs[j].b);
+
+            // Prevent cross-leg or cross-arm bleeding across the sagittal plane
+            if (segs[j].side != 0 && segs[j].side != v_side && abs_x > 0.015f * H) {
+                d += 0.45f * H;
+            }
+            // Keep torso/head clean from arm pull, and outer arms clean from torso/leg pull
+            if (segs[j].region == 1 && rel_y > 0.44f && abs_x < shoulder_x * 0.62f) {
+                d += 0.24f * H;
+            }
+            if (segs[j].region == 0 && rel_y > 0.44f && abs_x > shoulder_x * 0.92f) {
+                d += 0.22f * H;
+            }
+            if (segs[j].region == 2 && rel_y > 0.56f) {
+                d += 0.35f * H;
+            }
+            if (segs[j].region == 1 && rel_y < 0.36f) {
+                d += 0.32f * H;
+            }
+
+            const float inv_s = 1.0f / std::max(segs[j].sigma, 1e-4f);
+            const float w = std::exp(-(d * inv_s) * (d * inv_s));
+
+            // Insert into sorted top-4
+            if (w > top_w[3]) {
+                top_w[3] = w;
+                top_j[3] = j;
+                for (int k = 3; k > 0 && top_w[k] > top_w[k - 1]; --k) {
+                    std::swap(top_w[k], top_w[k - 1]);
+                    std::swap(top_j[k], top_j[k - 1]);
+                }
+            }
+        }
+
+        const float wsum = top_w[0] + top_w[1] + top_w[2] + top_w[3];
+        if (wsum > 1e-6f) {
+            v.joints = {top_j[0], top_j[1], top_j[2], top_j[3]};
+            v.weights = {top_w[0] / wsum, top_w[1] / wsum, top_w[2] / wsum, top_w[3] / wsum};
+        } else {
+            v.joints = {H22_Pelvis, 0u, 0u, 0u};
+            v.weights = {1.0f, 0.0f, 0.0f, 0.0f};
+        }
+    }
+
+    return true;
 }
 
 void GltfLoader::bake_rest_pose(GltfLoadResult& asset) {

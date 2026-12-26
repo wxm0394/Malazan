@@ -24,12 +24,6 @@ layout(set = 0, binding = 0) uniform SceneUBO {
 
 layout(set = 0, binding = 3) uniform sampler2D uNoiseAtlas;
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 34.5);
-    return fract(p.x * p.y);
-}
-
 void main() {
     vec2 ndc = inUV * 2.0 - 1.0;
     vec4 farPt = ubo.inv_view_proj * vec4(ndc, 1.0, 1.0);
@@ -38,40 +32,34 @@ void main() {
     float elev = clamp(rayDir.y, 0.0, 1.0);
     float t = ubo.camera_pos_time.w;
 
-    // Deep Darujhistan brooding midnight gradient
-    vec3 horizonCol = vec3(0.010, 0.016, 0.028);
-    vec3 zenithCol  = vec3(0.002, 0.003, 0.007);
-    vec3 sky = mix(horizonCol, zenithCol, pow(elev, 0.50));
+    // Dark Souls choking ash-charcoal overcast storm gradient (oppressive, zero cartoon blue)
+    vec3 horizonCol = vec3(0.008, 0.009, 0.013);
+    vec3 zenithCol  = vec3(0.001, 0.0015, 0.0025);
+    vec3 sky = mix(horizonCol, zenithCol, pow(elev, 0.42));
 
-    // Cold silver moonlight disk & restrained atmospheric halo
+    // Haunted Darksign / Eclipse Moon: dark umbral core with thin dying-ash/cold-amber corona ring
     vec3 moonDir = normalize(-ubo.sun_dir_intensity.xyz);
     float moonCos = max(dot(rayDir, moonDir), 0.0);
-    float moonDisk = smoothstep(0.9992, 0.9997, moonCos);
-    float moonHalo = pow(moonCos, 32.0) * 0.24 + pow(moonCos, 220.0) * 0.85;
-    sky += vec3(0.56, 0.66, 0.86) * (moonHalo + moonDisk * 3.4);
+    float eclipseCore = smoothstep(0.9990, 0.9994, moonCos);
+    float eclipseRing = smoothstep(0.9984, 0.9991, moonCos) * (1.0 - eclipseCore);
+    float eclipseHalo = pow(moonCos, 24.0) * 0.14 + pow(moonCos, 160.0) * 0.42;
+    vec3 coronaCol = vec3(0.68, 0.42, 0.24);
+    sky += coronaCol * (eclipseHalo + eclipseRing * 2.8);
+    sky = mix(sky, vec3(0.001, 0.001, 0.002), eclipseCore);
 
-    // Subtle starfield above horizon
-    if (rayDir.y > 0.06) {
-        vec2 starGrid = floor(rayDir.xz / max(rayDir.y, 0.08) * 190.0);
-        float s = hash21(starGrid);
-        float twinkle = 0.65 + 0.35 * sin(t * 2.5 + s * 60.0);
-        float star = smoothstep(0.9965, 0.9995, s) * twinkle * smoothstep(0.06, 0.25, rayDir.y);
-        sky += vec3(0.68, 0.76, 0.92) * star * 1.2;
-    }
-
-    // Brooding storm clouds with tight silver-lit rims
-    if (rayDir.y > 0.02) {
-        vec2 cloudUV = rayDir.xz / (rayDir.y + 0.16) * 0.24 + vec2(t * 0.003, -t * 0.002);
+    // Heavy low-hanging brooding storm clouds choking the sky
+    if (rayDir.y > 0.01) {
+        vec2 cloudUV = rayDir.xz / (rayDir.y + 0.14) * 0.22 + vec2(t * 0.0025, -t * 0.0018);
         float c1 = texture(uNoiseAtlas, cloudUV).r;
-        float c2 = texture(uNoiseAtlas, cloudUV * 2.15 - vec2(t * 0.004, t * 0.0025)).g;
-        float cloud = smoothstep(0.38, 0.76, c1 * 0.72 + c2 * 0.28);
-        float silverEdge = smoothstep(0.38, 0.54, c1) * (1.0 - smoothstep(0.54, 0.72, c1));
+        float c2 = texture(uNoiseAtlas, cloudUV * 2.35 - vec2(t * 0.0035, t * 0.0022)).g;
+        float cloud = smoothstep(0.30, 0.72, c1 * 0.70 + c2 * 0.30);
+        float rimEdge = smoothstep(0.30, 0.48, c1) * (1.0 - smoothstep(0.48, 0.68, c1));
 
-        vec3 darkCloud = vec3(0.006, 0.009, 0.016);
-        vec3 litEdge = vec3(0.18, 0.26, 0.42) * (0.15 + 0.85 * pow(moonCos, 8.0));
-        vec3 cityBounce = vec3(0.016, 0.042, 0.068) * (1.0 - elev) * 0.45;
-        vec3 cloudCol = darkCloud + litEdge * silverEdge + cityBounce;
-        sky = mix(sky, cloudCol, cloud * smoothstep(0.02, 0.18, rayDir.y) * 0.92);
+        vec3 darkCloud = vec3(0.004, 0.005, 0.007);
+        vec3 litEdge = vec3(0.16, 0.12, 0.10) * (0.12 + 0.88 * pow(moonCos, 6.0));
+        vec3 ashBounce = vec3(0.010, 0.016, 0.022) * (1.0 - elev) * 0.40;
+        vec3 cloudCol = darkCloud + litEdge * rimEdge + ashBounce;
+        sky = mix(sky, cloudCol, cloud * smoothstep(0.01, 0.14, rayDir.y) * 0.95);
     }
 
     // Distant floating obsidian silhouette of Moon's Spawn in the north-west sky
@@ -85,7 +73,7 @@ void main() {
         float botEdge = -0.055 + abs(msLocal.x) * 0.72 + 0.008 * sin(msLocal.x * 95.0);
         if (abs(msLocal.x) < 0.095 && msLocal.y < topEdge && msLocal.y > botEdge) {
             float rim = smoothstep(0.012, 0.0, abs(msLocal.y - topEdge));
-            sky = vec3(0.003, 0.005, 0.009) + vec3(0.14, 0.24, 0.38) * rim * 0.28;
+            sky = vec3(0.002, 0.0025, 0.004) + vec3(0.18, 0.14, 0.12) * rim * 0.22;
         }
     }
 

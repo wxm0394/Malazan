@@ -13,6 +13,50 @@
 
 namespace malazan3d {
 
+// 22-joint anatomical humanoid rig for articulated combat kinematics (>= 20 movable joints per fighter)
+enum Humanoid22Joint : uint32_t {
+    H22_Pelvis = 0,
+    H22_SpineLower = 1,
+    H22_SpineUpper = 2,
+    H22_Neck = 3,
+    H22_Head = 4,
+    H22_ClavicleL = 5,
+    H22_UpperArmL = 6,
+    H22_ForearmL = 7,
+    H22_HandL = 8,
+    H22_ClavicleR = 9,
+    H22_UpperArmR = 10,
+    H22_ForearmR = 11,
+    H22_HandR = 12,
+    H22_WeaponTipR = 13,
+    H22_ThighL = 14,
+    H22_ShinL = 15,
+    H22_FootL = 16,
+    H22_ToeL = 17,
+    H22_ThighR = 18,
+    H22_ShinR = 19,
+    H22_FootR = 20,
+    H22_ToeR = 21,
+    kHumanoid22JointCount = 22
+};
+
+struct Humanoid22PoseInput {
+    float time_sec = 0.0f;
+    float move_phase = 0.0f;     // Advances with distance walked
+    float move_blend = 0.0f;     // 0 = idle, 1 = full run/stride
+    float strafe_dir = 0.0f;     // -1 left, +1 right, 0 forward
+    float windup_alpha = 0.0f;   // 0..1 raising weapon / coiling torso
+    float slash_alpha = 0.0f;    // 0..1 active cleave & follow-through
+    float block_alpha = 0.0f;    // 0..1 guard stance
+    float stagger_alpha = 0.0f;  // 0..1 hit recoil / staggered
+    float exposed_alpha = 0.0f;  // 0..1 posture-broken kneeling pose
+    float hit_flinch = 0.0f;     // 0..1 flinch impulse
+    bool is_ranged = false;      // Caster channeling motion vs melee slash
+    bool is_boss = false;        // Heavier, wider Dark Souls boss posture
+    bool unblockable = false;    // Overhead heavy execution windup
+    float phase_offset = 0.0f;   // Per-actor desync
+};
+
 struct GltfNode {
     int parent = -1;
     glm::vec3 translation{0.0f};
@@ -48,9 +92,10 @@ struct GltfSkeleton {
     std::vector<glm::mat4> inverse_bind_matrices;
     std::vector<GltfAnimationClip> animations;
     glm::mat4 root_transform{1.0f};
+    bool is_procedural_humanoid_22 = false;
 
     [[nodiscard]] bool has_skin() const { return !joint_nodes.empty(); }
-    [[nodiscard]] bool has_animation() const { return !joint_nodes.empty() && !animations.empty(); }
+    [[nodiscard]] bool has_animation() const { return !joint_nodes.empty() && (!animations.empty() || is_procedural_humanoid_22); }
     [[nodiscard]] uint32_t joint_count() const { return static_cast<uint32_t>(joint_nodes.size()); }
 
     // Finds the first animation clip whose name matches any case-insensitive keyword (defaults to 0).
@@ -68,6 +113,15 @@ struct GltfSkeleton {
         uint32_t max_joints,
         const glm::mat4& world_xform,
         size_t clip_index = 0
+    ) const;
+
+    // Evaluates live 22-joint procedural humanoid combat kinematics into `[joint_offset .. joint_offset + 22)`.
+    uint32_t evaluate_humanoid_22(
+        const Humanoid22PoseInput& pose,
+        SkinningUBO& out_ubo,
+        uint32_t joint_offset,
+        uint32_t max_joints,
+        const glm::mat4& world_xform
     ) const;
 };
 
@@ -99,6 +153,10 @@ public:
     // Uniformly scales & grounds a full GltfLoadResult (computes rest-pose bounds for skinned meshes
     // so Mixamo/Blender cm-scale armatures normalize accurately).
     static void normalize_and_ground(GltfLoadResult& asset, float target_height, const glm::vec3& ground_anchor);
+
+    // Automatically synthesizes a 22-joint anatomical humanoid skeleton + smooth 4-bone LBS vertex weights
+    // for static or under-rigged (< 20 joints) humanoid meshes (e.g. Mint.gg dark-fantasy knights).
+    static bool auto_rig_humanoid_22(GltfLoadResult& asset);
 
     // Bakes a skinned mesh into its rest pose (t=0) and clears per-vertex skin weights for rigid fallback instancing.
     static void bake_rest_pose(GltfLoadResult& asset);

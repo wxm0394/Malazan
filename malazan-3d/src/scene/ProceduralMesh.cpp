@@ -62,32 +62,34 @@ void append_box(
     }
 }
 
-void append_cylinder(
+void append_tapered_cylinder(
     MeshData& out,
     const glm::vec3& base_center,
-    float radius,
+    float radius_bottom,
+    float radius_top,
     float height,
     uint32_t segments,
     const glm::vec4& color,
     const glm::vec4& mat_params
 ) {
     const uint32_t start_idx = static_cast<uint32_t>(out.vertices.size());
+    const float slope = (radius_bottom - radius_top) / std::max(height, 1e-4f);
     for (uint32_t i = 0; i <= segments; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(segments);
         const float angle = t * 2.0f * kPi;
         const float cx = std::cos(angle);
         const float sz = std::sin(angle);
-        const glm::vec3 n = glm::normalize(glm::vec3(cx, 0.0f, sz));
+        const glm::vec3 n = glm::normalize(glm::vec3(cx, slope, sz));
 
         out.vertices.push_back(Vertex{
-            .position = base_center + glm::vec3(cx * radius, 0.0f, sz * radius),
+            .position = base_center + glm::vec3(cx * radius_bottom, 0.0f, sz * radius_bottom),
             .normal = n,
             .uv = {t * 2.0f, 0.0f},
             .base_color = color,
             .material_params = mat_params
         });
         out.vertices.push_back(Vertex{
-            .position = base_center + glm::vec3(cx * radius, height, sz * radius),
+            .position = base_center + glm::vec3(cx * radius_top, height, sz * radius_top),
             .normal = n,
             .uv = {t * 2.0f, height * 0.5f},
             .base_color = color,
@@ -108,30 +110,43 @@ void append_cylinder(
         out.indices.push_back(b);
     }
 
-    // Top cap
-    const uint32_t cap_center = static_cast<uint32_t>(out.vertices.size());
-    out.vertices.push_back(Vertex{
-        .position = base_center + glm::vec3(0.0f, height, 0.0f),
-        .normal = {0.0f, 1.0f, 0.0f},
-        .uv = {0.5f, 0.5f},
-        .base_color = color,
-        .material_params = mat_params
-    });
-    for (uint32_t i = 0; i <= segments; ++i) {
-        const float angle = (static_cast<float>(i) / static_cast<float>(segments)) * 2.0f * kPi;
+    if (radius_top > 0.005f) {
+        const uint32_t cap_center = static_cast<uint32_t>(out.vertices.size());
         out.vertices.push_back(Vertex{
-            .position = base_center + glm::vec3(std::cos(angle) * radius, height, std::sin(angle) * radius),
+            .position = base_center + glm::vec3(0.0f, height, 0.0f),
             .normal = {0.0f, 1.0f, 0.0f},
-            .uv = {0.5f + 0.5f * std::cos(angle), 0.5f + 0.5f * std::sin(angle)},
+            .uv = {0.5f, 0.5f},
             .base_color = color,
             .material_params = mat_params
         });
+        for (uint32_t i = 0; i <= segments; ++i) {
+            const float angle = (static_cast<float>(i) / static_cast<float>(segments)) * 2.0f * kPi;
+            out.vertices.push_back(Vertex{
+                .position = base_center + glm::vec3(std::cos(angle) * radius_top, height, std::sin(angle) * radius_top),
+                .normal = {0.0f, 1.0f, 0.0f},
+                .uv = {0.5f + 0.5f * std::cos(angle), 0.5f + 0.5f * std::sin(angle)},
+                .base_color = color,
+                .material_params = mat_params
+            });
+        }
+        for (uint32_t i = 0; i < segments; ++i) {
+            out.indices.push_back(cap_center);
+            out.indices.push_back(cap_center + 1 + i + 1);
+            out.indices.push_back(cap_center + 1 + i);
+        }
     }
-    for (uint32_t i = 0; i < segments; ++i) {
-        out.indices.push_back(cap_center);
-        out.indices.push_back(cap_center + 1 + i + 1);
-        out.indices.push_back(cap_center + 1 + i);
-    }
+}
+
+void append_cylinder(
+    MeshData& out,
+    const glm::vec3& base_center,
+    float radius,
+    float height,
+    uint32_t segments,
+    const glm::vec4& color,
+    const glm::vec4& mat_params
+) {
+    append_tapered_cylinder(out, base_center, radius, radius, height, segments, color, mat_params);
 }
 
 void append_sphere(
@@ -189,15 +204,15 @@ void append_ground_plaza(MeshData& out, float half_size, uint32_t divisions) {
         for (uint32_t x = 0; x <= divisions; ++x) {
             const float vx = static_cast<float>(x) / static_cast<float>(divisions);
             const float wx = (vx * 2.0f - 1.0f) * half_size;
-            // Subtle cobblestone micro-undulation
-            const float h = 0.012f * std::sin(wx * 1.4f) * std::cos(wz * 1.4f);
+            // Subtle worn flagstone undulation
+            const float h = 0.014f * std::sin(wx * 1.35f) * std::cos(wz * 1.35f);
             out.vertices.push_back(Vertex{
                 .position = {wx, h, wz},
                 .normal = {0.0f, 1.0f, 0.0f},
                 .uv = {wx * 0.5f, wz * 0.5f},
-                .base_color = {0.14f, 0.16f, 0.20f, 1.0f},
-                // Low roughness wet Darujhistan flagstones (material_tag = 1.0 triggers procedural cobblestone PBR in frag shader)
-                .material_params = {0.28f, 0.06f, 0.0f, 1.0f}
+                .base_color = {0.08f, 0.09f, 0.11f, 1.0f},
+                // Dark weathered wet basalt flagstones (material_tag = 1.0)
+                .material_params = {0.48f, 0.04f, 0.0f, 1.0f}
             });
         }
     }
@@ -218,92 +233,256 @@ void append_ground_plaza(MeshData& out, float half_size, uint32_t divisions) {
     }
 }
 
+// Gothic pointed-arch stone rib spanning between two pillar tops (creates oppressive cathedral silhouette)
+void append_gothic_arch(
+    MeshData& out,
+    const glm::vec3& p0,
+    const glm::vec3& p1,
+    float base_y,
+    float peak_rise,
+    float thickness,
+    const glm::vec4& color,
+    const glm::vec4& mat_params
+) {
+    constexpr int kSteps = 6;
+    for (int s = 0; s < kSteps; ++s) {
+        const float u0 = static_cast<float>(s) / static_cast<float>(kSteps);
+        const float u1 = static_cast<float>(s + 1) / static_cast<float>(kSteps);
+        const float um = 0.5f * (u0 + u1);
+        // Pointed Gothic ogive curve: sharp apex at u = 0.5
+        const float arch_h = peak_rise * (1.0f - std::pow(std::abs(um * 2.0f - 1.0f), 1.45f));
+        const glm::vec3 pos = glm::mix(p0, p1, um) + glm::vec3(0.0f, base_y + arch_h, 0.0f);
+        const glm::vec3 seg = (p1 - p0) / static_cast<float>(kSteps);
+        const glm::vec3 half = glm::max(glm::abs(seg) * 0.58f, glm::vec3(thickness)) + glm::vec3(0.0f, 0.24f, 0.0f);
+        append_box(out, pos, half, color, mat_params);
+    }
+}
+
+// Hanging wrought-iron gibbet cage suspended by an iron chain from high Gothic arches
+void append_hanging_gibbet_cage(
+    MeshData& out,
+    const glm::vec3& anchor_top,
+    float chain_len,
+    const glm::vec4& iron_col,
+    const glm::vec4& iron_mat
+) {
+    const float cage_top_y = anchor_top.y - chain_len;
+    const float cage_h = 1.25f;
+    const float cage_r = 0.42f;
+    // Iron suspension chain
+    append_cylinder(out, {anchor_top.x, cage_top_y, anchor_top.z}, 0.032f, chain_len, 6, iron_col, iron_mat);
+    // Top & bottom forged iron rings
+    append_cylinder(out, {anchor_top.x, cage_top_y - 0.05f, anchor_top.z}, cage_r, 0.07f, 8, iron_col, iron_mat);
+    append_cylinder(out, {anchor_top.x, cage_top_y - cage_h, anchor_top.z}, cage_r * 0.88f, 0.08f, 8, iron_col, iron_mat);
+    // 6 vertical iron cage bars
+    for (int b = 0; b < 6; ++b) {
+        const float ang = static_cast<float>(b) * (2.0f * kPi / 6.0f);
+        const glm::vec3 bar_base = {
+            anchor_top.x + std::cos(ang) * (cage_r * 0.84f),
+            cage_top_y - cage_h,
+            anchor_top.z + std::sin(ang) * (cage_r * 0.84f)
+        };
+        append_cylinder(out, bar_base, 0.024f, cage_h, 5, iron_col, iron_mat);
+    }
+}
+
+// Weathered Dark Souls gothic tombstone / stone cross monolith
+void append_tombstone(
+    MeshData& out,
+    const glm::vec3& base_pos,
+    float height,
+    bool with_cross,
+    const glm::vec4& stone_col,
+    const glm::vec4& stone_mat
+) {
+    append_box(out, base_pos + glm::vec3(0.0f, 0.14f, 0.0f), {0.42f, 0.14f, 0.24f}, stone_col * 0.85f, stone_mat);
+    append_box(out, base_pos + glm::vec3(0.0f, 0.28f + height * 0.5f, 0.0f), {0.30f, height * 0.5f, 0.11f}, stone_col, stone_mat);
+    if (with_cross) {
+        append_box(out, base_pos + glm::vec3(0.0f, 0.28f + height * 0.72f, 0.0f), {0.56f, 0.11f, 0.10f}, stone_col, stone_mat);
+    }
+}
+
+// Wrought-iron spiked perimeter fence run along Z axis
+void append_iron_fence_z(
+    MeshData& out,
+    float x,
+    float z_start,
+    float z_end,
+    float base_y,
+    const glm::vec4& stone_col,
+    const glm::vec4& stone_mat,
+    const glm::vec4& iron_col,
+    const glm::vec4& iron_mat
+) {
+    const float z_mid = 0.5f * (z_start + z_end);
+    const float z_half = 0.5f * std::abs(z_end - z_start);
+    // Low weathered stone curb
+    append_box(out, {x, base_y + 0.32f, z_mid}, {0.26f, 0.32f, z_half}, stone_col, stone_mat);
+    // Horizontal wrought-iron rails
+    append_box(out, {x, base_y + 1.05f, z_mid}, {0.05f, 0.045f, z_half}, iron_col, iron_mat);
+    append_box(out, {x, base_y + 2.15f, z_mid}, {0.05f, 0.045f, z_half}, iron_col, iron_mat);
+    // Vertical iron pickets with spear tips
+    const int pickets = std::max(2, static_cast<int>(std::abs(z_end - z_start) / 0.55f));
+    for (int i = 0; i <= pickets; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(pickets);
+        const float pz = glm::mix(z_start, z_end, u);
+        append_cylinder(out, {x, base_y + 0.64f, pz}, 0.026f, 1.75f, 5, iron_col, iron_mat);
+        append_tapered_cylinder(out, {x, base_y + 2.39f, pz}, 0.050f, 0.004f, 0.24f, 5, iron_col, iron_mat);
+    }
+}
+
 } // namespace
 
 CourtyardScene build_darujhistan_courtyard() {
     CourtyardScene scene;
     scene.rift_origin = {0.0f, 1.75f, 0.0f};
 
-    // 1. Wet cobblestone plaza (44m x 44m)
+    // 1. Wet dark basalt cobblestone plaza (44m x 44m)
     append_ground_plaza(scene.mesh, 22.0f, 36);
 
-    // 2. Central stepped Azath / Warren Rift dais (weathered basalt & tarnished dark bronze)
-    const glm::vec4 dark_stone{0.12f, 0.13f, 0.16f, 1.0f};
-    const glm::vec4 carved_stone{0.17f, 0.17f, 0.20f, 1.0f};
-    const glm::vec4 bronze_metal{0.36f, 0.27f, 0.16f, 1.0f};
-    const glm::vec4 stone_mat{0.72f, 0.04f, 0.0f, 2.0f};
-    const glm::vec4 bronze_mat{0.34f, 0.84f, 0.0f, 0.0f};
+    // Grimdark Souls-like architectural palette (weathered ash-stone, wet obsidian basalt, forged black iron)
+    const glm::vec4 obsidian_stone{0.07f, 0.075f, 0.09f, 1.0f};
+    const glm::vec4 dark_stone{0.10f, 0.105f, 0.125f, 1.0f};
+    const glm::vec4 carved_stone{0.13f, 0.135f, 0.155f, 1.0f};
+    const glm::vec4 iron_color{0.055f, 0.06f, 0.072f, 1.0f};
+    const glm::vec4 bronze_metal{0.26f, 0.19f, 0.11f, 1.0f};
+    const glm::vec4 stone_mat{0.82f, 0.04f, 0.0f, 2.0f};
+    const glm::vec4 iron_mat{0.44f, 0.86f, 0.0f, 0.0f};
+    const glm::vec4 bronze_mat{0.38f, 0.82f, 0.0f, 0.0f};
 
-    append_cylinder(scene.mesh, {0.0f, 0.0f, 0.0f}, 3.6f, 0.28f, 24, dark_stone, stone_mat);
-    append_cylinder(scene.mesh, {0.0f, 0.28f, 0.0f}, 2.4f, 0.26f, 24, carved_stone, stone_mat);
-    append_cylinder(scene.mesh, {0.0f, 0.54f, 0.0f}, 0.72f, 0.85f, 16, bronze_metal, bronze_mat);
+    // 2. Central stepped ruined Azath / Bonfire Altar Dais (preserves exact r=3.6m/2.4m collision footprint)
+    append_cylinder(scene.mesh, {0.0f, 0.0f, 0.0f}, 3.6f, 0.28f, 24, obsidian_stone, stone_mat);
+    append_cylinder(scene.mesh, {0.0f, 0.28f, 0.0f}, 2.4f, 0.26f, 24, dark_stone, stone_mat);
+    append_tapered_cylinder(scene.mesh, {0.0f, 0.54f, 0.0f}, 0.78f, 0.58f, 0.88f, 12, bronze_metal, bronze_mat);
+    // 4 short spiked iron altar-posts framing the central rift
+    for (int k = 0; k < 4; ++k) {
+        const float ang = static_cast<float>(k) * (kPi * 0.5f) + kPi * 0.25f;
+        const glm::vec3 post_p{std::cos(ang) * 2.15f, 0.54f, std::sin(ang) * 2.15f};
+        append_cylinder(scene.mesh, post_p, 0.065f, 1.15f, 6, iron_color, iron_mat);
+        append_tapered_cylinder(scene.mesh, post_p + glm::vec3(0.0f, 1.15f, 0.0f), 0.10f, 0.008f, 0.30f, 6, iron_color, iron_mat);
+    }
 
-    // Restrained arcane rift core sphere (emissive tag = 3.0 tints dynamically without blinding bloom)
-    append_sphere(scene.mesh, scene.rift_origin, 0.26f, 12, 18,
-                  {0.22f, 0.72f, 0.90f, 1.0f}, {0.14f, 0.0f, 4.2f, 3.0f});
+    // Restrained eerie arcane rift core (dim enough to preserve grimdark atmosphere)
+    append_sphere(scene.mesh, scene.rift_origin, 0.22f, 12, 18,
+                  {0.14f, 0.50f, 0.70f, 1.0f}, {0.14f, 0.0f, 2.6f, 3.0f});
 
-    // 3. 8 Darujhistan Gothic colonnade pillars + overhead stone lintels
+    // 3. 8 Towering Gothic Colonnade Pillars + Pointed Arches + Overhead Vaulting + Hanging Gibbet Cages
     const float colonnade_r = 10.5f;
+    glm::vec3 pillar_pts[8];
     for (int i = 0; i < 8; ++i) {
         const float angle = static_cast<float>(i) * (2.0f * kPi / 8.0f) + kPi / 8.0f;
         const float px = std::cos(angle) * colonnade_r;
         const float pz = std::sin(angle) * colonnade_r;
+        pillar_pts[i] = {px, 0.0f, pz};
 
-        // Plinth + fluted shaft + capital
-        append_box(scene.mesh, {px, 0.35f, pz}, {0.72f, 0.35f, 0.72f}, dark_stone, stone_mat);
-        append_cylinder(scene.mesh, {px, 0.70f, pz}, 0.46f, 5.4f, 14, carved_stone, stone_mat);
-        append_box(scene.mesh, {px, 6.25f, pz}, {0.75f, 0.25f, 0.75f}, dark_stone, stone_mat);
+        // Heavy stepped Gothic plinth + ribbed shaft + flared capital + pointed pinnacle spire
+        append_box(scene.mesh, {px, 0.38f, pz}, {0.74f, 0.38f, 0.74f}, obsidian_stone, stone_mat);
+        append_cylinder(scene.mesh, {px, 0.76f, pz}, 0.46f, 6.1f, 12, carved_stone, stone_mat);
+        append_box(scene.mesh, {px, 6.95f, pz}, {0.82f, 0.28f, 0.82f}, dark_stone, stone_mat);
+        append_tapered_cylinder(scene.mesh, {px, 7.23f, pz}, 0.48f, 0.04f, 2.35f, 6, obsidian_stone, stone_mat);
+    }
 
-        // Low courtyard parapet wall segments between outer pillars
-        const float next_angle = static_cast<float>(i + 1) * (2.0f * kPi / 8.0f) + kPi / 8.0f;
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3& a = pillar_pts[i];
+        const glm::vec3& b = pillar_pts[(i + 1) % 8];
+        // Pointed Gothic arch connecting every adjacent pair of colonnade pillars
+        append_gothic_arch(scene.mesh, a, b, 6.6f, 2.25f, 0.34f, dark_stone, stone_mat);
+
+        // Suspend dark wrought-iron gibbet cages beneath alternating outer arches (y=4.2..5.5m, well above head)
         if (i % 2 == 0) {
-            const float nx = std::cos(next_angle) * colonnade_r;
-            const float nz = std::sin(next_angle) * colonnade_r;
-            const glm::vec3 mid{(px + nx) * 0.5f, 6.45f, (pz + nz) * 0.5f};
-            const glm::vec3 span = glm::abs(glm::vec3(nx - px, 0.0f, nz - pz)) * 0.5f + glm::vec3(0.45f, 0.32f, 0.45f);
-            append_box(scene.mesh, mid, span, dark_stone, stone_mat);
+            const glm::vec3 mid = 0.5f * (a + b) + glm::vec3(0.0f, 8.2f, 0.0f);
+            append_hanging_gibbet_cage(scene.mesh, mid, 2.35f + 0.35f * static_cast<float>(i % 3), iron_color, iron_mat);
         }
     }
 
-    // 4. 4 Iconic Darujhistan Blue-Fire Gas Lanterns
+    // 4. 4 Heavy Forged-Iron Dark Souls Fire-Braziers (replaces modern round lamp posts)
     const glm::vec3 lantern_coords[4] = {
         {-5.8f, 0.0f, -5.8f},
         { 5.8f, 0.0f, -5.8f},
         { 5.8f, 0.0f,  5.8f},
         {-5.8f, 0.0f,  5.8f}
     };
-    const glm::vec4 iron_color{0.09f, 0.10f, 0.12f, 1.0f};
-    const glm::vec4 iron_mat{0.38f, 0.84f, 0.0f, 0.0f};
-    const glm::vec4 blue_fire_color{0.14f, 0.62f, 0.88f, 1.0f};
-    const glm::vec4 amber_fire_color{0.96f, 0.54f, 0.18f, 1.0f};
-    const glm::vec4 lantern_emissive_mat{0.14f, 0.0f, 4.0f, 0.0f};
+    const glm::vec4 blue_fire_color{0.12f, 0.46f, 0.74f, 1.0f};
+    const glm::vec4 amber_fire_color{0.94f, 0.38f, 0.10f, 1.0f};
+    const glm::vec4 brazier_emissive_mat{0.14f, 0.0f, 3.6f, 0.0f};
 
     for (int li = 0; li < 4; ++li) {
         const auto& base_pos = lantern_coords[li];
         const bool warm_brazier = (li == 1 || li == 3);
         const glm::vec4 flame_col = warm_brazier ? amber_fire_color : blue_fire_color;
 
-        append_box(scene.mesh, base_pos + glm::vec3(0.0f, 0.35f, 0.0f), {0.36f, 0.35f, 0.36f}, dark_stone, stone_mat);
-        append_cylinder(scene.mesh, base_pos + glm::vec3(0.0f, 0.70f, 0.0f), 0.11f, 2.75f, 10, iron_color, iron_mat);
-        append_box(scene.mesh, base_pos + glm::vec3(0.0f, 3.55f, 0.0f), {0.34f, 0.08f, 0.34f}, iron_color, iron_mat);
-        append_box(scene.mesh, base_pos + glm::vec3(0.0f, 4.18f, 0.0f), {0.38f, 0.08f, 0.38f}, iron_color, iron_mat);
+        // Cracked octagonal stone pedestal + forged iron stem + flared fire-bowl + spiked iron crown
+        append_box(scene.mesh, base_pos + glm::vec3(0.0f, 0.36f, 0.0f), {0.42f, 0.36f, 0.42f}, obsidian_stone, stone_mat);
+        append_tapered_cylinder(scene.mesh, base_pos + glm::vec3(0.0f, 0.72f, 0.0f), 0.16f, 0.10f, 1.95f, 8, iron_color, iron_mat);
+        append_tapered_cylinder(scene.mesh, base_pos + glm::vec3(0.0f, 2.65f, 0.0f), 0.18f, 0.46f, 0.42f, 8, iron_color, iron_mat);
+        for (int sp = 0; sp < 4; ++sp) {
+            const float sa = static_cast<float>(sp) * (kPi * 0.5f);
+            append_tapered_cylinder(
+                scene.mesh,
+                base_pos + glm::vec3(std::cos(sa) * 0.40f, 3.04f, std::sin(sa) * 0.40f),
+                0.045f, 0.005f, 0.32f, 5, iron_color, iron_mat
+            );
+        }
 
-        const glm::vec3 orb_pos = base_pos + glm::vec3(0.0f, 3.86f, 0.0f);
-        append_sphere(scene.mesh, orb_pos, 0.18f, 10, 14, flame_col, lantern_emissive_mat);
+        const glm::vec3 orb_pos = base_pos + glm::vec3(0.0f, 3.16f, 0.0f);
+        append_sphere(scene.mesh, orb_pos, 0.15f, 10, 14, flame_col, brazier_emissive_mat);
 
         scene.lanterns.push_back(LanternAnchor{
             .position = orb_pos,
-            .color = warm_brazier ? glm::vec3(0.95f, 0.50f, 0.16f) : glm::vec3(0.14f, 0.58f, 0.86f),
-            .radius = 13.5f,
-            .base_intensity = warm_brazier ? 15.0f : 13.5f
+            .color = warm_brazier ? glm::vec3(0.92f, 0.36f, 0.10f) : glm::vec3(0.11f, 0.44f, 0.72f),
+            .radius = 12.8f,
+            .base_intensity = warm_brazier ? 13.5f : 11.5f
         });
     }
 
-    // 5. Distant Phoenix Inn & Darujhistan rooftops silhouette blocks for horizon depth
-    const glm::vec4 roof_color{0.07f, 0.08f, 0.11f, 1.0f};
-    append_box(scene.mesh, { 0.0f, 4.5f, -19.0f}, {9.0f, 4.5f, 3.2f}, roof_color, stone_mat);
-    append_box(scene.mesh, {-17.5f, 3.8f, -6.0f}, {3.0f, 3.8f, 8.0f}, roof_color, stone_mat);
-    append_box(scene.mesh, { 17.5f, 4.2f, -4.0f}, {3.2f, 4.2f, 9.0f}, roof_color, stone_mat);
+    // 5. Towering Enclosing Gothic Cathedral Perimeter Walls, Flying Buttresses & Spires
+    // Creates a claustrophobic Dark Souls courtyard enclosure on East, West, and North horizons
+    for (int side : {-1, 1}) {
+        const float wx = static_cast<float>(side) * 20.5f;
+        // Main 11m curtain wall
+        append_box(scene.mesh, {wx, 5.5f, -3.0f}, {1.6f, 5.5f, 21.0f}, obsidian_stone, stone_mat);
+        // Crenellated battlements & gothic buttress piers + pointed spires every 6m
+        for (float bz = -18.0f; bz <= 14.0f; bz += 6.4f) {
+            append_box(scene.mesh, {wx - static_cast<float>(side) * 1.55f, 4.8f, bz}, {0.95f, 4.8f, 0.85f}, dark_stone, stone_mat);
+            append_box(scene.mesh, {wx - static_cast<float>(side) * 2.25f, 2.2f, bz}, {0.65f, 2.2f, 0.65f}, obsidian_stone, stone_mat);
+            append_tapered_cylinder(scene.mesh, {wx - static_cast<float>(side) * 1.2f, 10.6f, bz}, 0.65f, 0.05f, 4.2f, 6, obsidian_stone, stone_mat);
+            // Battlement merlon
+            append_box(scene.mesh, {wx, 11.65f, bz + 3.2f}, {1.1f, 0.65f, 1.35f}, dark_stone, stone_mat);
+        }
+    }
+
+    // Massive North Ruined Cathedral / Bell-Tower Citadel Backdrop (z = -26.5m, looming 21m twin spires)
+    append_box(scene.mesh, {0.0f, 7.5f, -26.8f}, {18.5f, 7.5f, 2.2f}, obsidian_stone, stone_mat);
+    // Central Gothic gable nave
+    append_box(scene.mesh, {0.0f, 14.5f, -26.2f}, {5.2f, 3.5f, 2.0f}, dark_stone, stone_mat);
+    append_tapered_cylinder(scene.mesh, {0.0f, 17.8f, -26.2f}, 2.4f, 0.08f, 5.8f, 6, obsidian_stone, stone_mat);
+    // Twin towering cathedral belfry spires
+    for (float sx : {-11.5f, 11.5f}) {
+        append_box(scene.mesh, {sx, 9.5f, -25.8f}, {2.6f, 9.5f, 2.6f}, dark_stone, stone_mat);
+        append_tapered_cylinder(scene.mesh, {sx, 19.0f, -25.8f}, 2.1f, 0.08f, 6.5f, 8, obsidian_stone, stone_mat);
+    }
+
+    // 6. Outer Wrought-Iron Spiked Fences, Weathered Tombstones & Shattered Fallen Columns
+    // Placed outside the active combat lane (x = ±14.8m) so movement and tests stay unobstructed
+    append_iron_fence_z(scene.mesh, -14.8f, -10.5f, -3.2f, 0.0f, dark_stone, stone_mat, iron_color, iron_mat);
+    append_iron_fence_z(scene.mesh, -14.8f,  3.2f,  10.5f, 0.0f, dark_stone, stone_mat, iron_color, iron_mat);
+    append_iron_fence_z(scene.mesh,  14.8f, -10.5f, -3.2f, 0.0f, dark_stone, stone_mat, iron_color, iron_mat);
+    append_iron_fence_z(scene.mesh,  14.8f,  3.2f,  10.5f, 0.0f, dark_stone, stone_mat, iron_color, iron_mat);
+
+    const glm::vec3 grave_coords[] = {
+        {-13.4f, 0.0f, -8.4f}, {-13.1f, 0.0f, -5.2f}, {-13.5f, 0.0f,  5.6f}, {-13.2f, 0.0f,  8.8f},
+        { 13.4f, 0.0f, -8.0f}, { 13.1f, 0.0f, -4.8f}, { 13.5f, 0.0f,  5.2f}, { 13.2f, 0.0f,  8.6f}
+    };
+    for (int gi = 0; gi < 8; ++gi) {
+        append_tombstone(scene.mesh, grave_coords[gi], 1.15f + 0.25f * static_cast<float>(gi % 3), (gi % 2 == 0), carved_stone, stone_mat);
+    }
+
+    // Shattered fallen column drums & grimdark rubble mounds in outer corners
+    append_box(scene.mesh, {-12.6f, 0.34f, -11.8f}, {0.95f, 0.34f, 0.48f}, dark_stone, stone_mat);
+    append_box(scene.mesh, {-11.9f, 0.22f, -11.1f}, {0.42f, 0.22f, 0.38f}, obsidian_stone, stone_mat);
+    append_box(scene.mesh, { 12.6f, 0.36f, -11.5f}, {0.88f, 0.36f, 0.52f}, dark_stone, stone_mat);
+    append_box(scene.mesh, { 12.2f, 0.24f,  11.4f}, {0.75f, 0.24f, 0.45f}, obsidian_stone, stone_mat);
+    append_box(scene.mesh, {-12.4f, 0.28f,  11.2f}, {0.82f, 0.28f, 0.44f}, dark_stone, stone_mat);
 
     return scene;
 }

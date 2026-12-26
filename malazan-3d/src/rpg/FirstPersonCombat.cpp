@@ -891,6 +891,9 @@ void FirstPersonCombat::append_scene_geometry(
             return out;
         }
         GltfLoader::normalize_and_ground(res, target_h, glm::vec3(0.0f));
+        if (register_skel && (!res.skeleton.has_skin() || res.skeleton.joint_count() < 20)) {
+            GltfLoader::auto_rig_humanoid_22(res);
+        }
         const float slot_tag = 4.0f + static_cast<float>(std::min(tex_slot_idx, kMaxGltfTexSlots - 1));
         for (auto& v : res.mesh.vertices) {
             if (v.material_params.w >= 3.5f) {
@@ -936,8 +939,10 @@ void FirstPersonCombat::append_scene_geometry(
                   << " (" << out.skinned.mesh.vertices.size() << " verts, "
                   << (out.skinned.mesh.indices.size() / 3) << " tris"
                   << (out.skinned.skeleton.has_skin()
-                      ? (", " + std::to_string(out.skinned.skeleton.joint_count()) + " bones, " +
-                         std::to_string(out.skinned.skeleton.animations.size()) + " anim clips")
+                      ? (", " + std::to_string(out.skinned.skeleton.joint_count()) + " bones" +
+                         (out.skinned.skeleton.is_procedural_humanoid_22
+                              ? ", 22-joint combat rig"
+                              : (", " + std::to_string(out.skinned.skeleton.animations.size()) + " anim clips")))
                       : ", static")
                   << ")\n";
         return out;
@@ -996,26 +1001,29 @@ void FirstPersonCombat::append_scene_geometry(
         }
     };
 
-    // 1. Real DarujhistanMap 3D buildings & explosive blue-fire gas lamps (dark-fantasy palette)
-    const glm::vec4 wall_col{0.15f, 0.16f, 0.19f, 1.0f};
-    const glm::vec4 wall_mat{0.86f, 0.04f, 0.0f, 2.0f};
-    const glm::vec4 roof_col{0.09f, 0.11f, 0.15f, 1.0f};
-    const glm::vec4 roof_mat{0.68f, 0.08f, 0.0f, 1.0f};
-    const glm::vec4 lamp_col{0.14f, 0.66f, 0.88f, 1.0f};
-    const glm::vec4 lamp_mat{0.24f, 0.10f, 1.35f, 3.0f};
+    // 1. Dark Souls grimdark Gothic ruins, oppressive eaves & iron gas braziers
+    const glm::vec4 wall_col{0.085f, 0.090f, 0.105f, 1.0f};
+    const glm::vec4 wall_mat{0.88f, 0.04f, 0.0f, 2.0f};
+    const glm::vec4 roof_col{0.055f, 0.060f, 0.075f, 1.0f};
+    const glm::vec4 roof_mat{0.78f, 0.06f, 0.0f, 1.0f};
+    const glm::vec4 lamp_col{0.12f, 0.52f, 0.78f, 1.0f};
+    const glm::vec4 lamp_mat{0.22f, 0.08f, 1.85f, 3.0f};
 
     for (const auto& b : buildings_) {
         const glm::vec3 center = 0.5f * (b.min + b.max);
         const glm::vec3 half_ext = 0.5f * (b.max - b.min);
         append_box(scene.mesh, center, half_ext, wall_col, wall_mat);
-        append_box(scene.mesh, {center.x, b.max.y - 0.06f, center.z}, {half_ext.x + 0.04f, 0.07f, half_ext.z + 0.04f}, roof_col, roof_mat);
+        // Heavy gothic cornice overhang + rooftop parapet merlons for oppressive skyline
+        append_box(scene.mesh, {center.x, b.max.y - 0.06f, center.z}, {half_ext.x + 0.12f, 0.10f, half_ext.z + 0.12f}, roof_col, roof_mat);
+        append_box(scene.mesh, {center.x - half_ext.x + 0.25f, b.max.y + 0.42f, center.z}, {0.22f, 0.42f, half_ext.z * 0.75f}, wall_col, wall_mat);
+        append_box(scene.mesh, {center.x + half_ext.x - 0.25f, b.max.y + 0.42f, center.z}, {0.22f, 0.42f, half_ext.z * 0.75f}, wall_col, wall_mat);
     }
 
     // Phase 7B: Elevated zone terraces, sloped ramps & South alley gateway arch
-    const glm::vec4 stone_top_col{0.18f, 0.20f, 0.24f, 1.0f};
-    const glm::vec4 stone_top_mat{0.72f, 0.08f, 0.0f, 1.0f};
-    const glm::vec4 stone_side_col{0.13f, 0.14f, 0.17f, 1.0f};
-    const glm::vec4 stone_side_mat{0.84f, 0.04f, 0.0f, 2.0f};
+    const glm::vec4 stone_top_col{0.10f, 0.11f, 0.13f, 1.0f};
+    const glm::vec4 stone_top_mat{0.78f, 0.06f, 0.0f, 1.0f};
+    const glm::vec4 stone_side_col{0.075f, 0.080f, 0.095f, 1.0f};
+    const glm::vec4 stone_side_mat{0.88f, 0.04f, 0.0f, 2.0f};
 
     for (const auto& zf : zone_floors_) {
         const glm::vec3 center = 0.5f * (zf.min + zf.max);
@@ -1084,47 +1092,62 @@ void FirstPersonCombat::append_scene_geometry(
                 append_rigid_glb(slot_asset->rigid_fallback, a.body_joint, glm::vec4(1.0f));
             }
         } else {
-            // Weathered dark-fantasy cloaked warrior/assassin fallback silhouette (zero neon/robot blocks)
-            const glm::vec4 dark_leather{0.07f, 0.07f, 0.09f, 1.0f};
-            const glm::vec4 dark_iron{0.18f, 0.20f, 0.23f, 1.0f};
-            const glm::vec4 forged_steel{0.34f, 0.37f, 0.42f, 1.0f};
-            const glm::vec4 shadow_void{0.03f, 0.03f, 0.04f, 1.0f};
-            const glm::vec4 armor_mat{0.42f, 0.68f, 0.00f, 0.0f};
-            const glm::vec4 cloth_mat{0.86f, 0.04f, 0.00f, 0.0f};
+            // Weathered dark-fantasy cloaked warrior/assassin fallback built & auto-rigged to 22 articulated joints
+            GltfLoadResult proc_actor{};
+            proc_actor.ok = true;
+            const glm::vec4 dark_leather{0.06f, 0.06f, 0.08f, 1.0f};
+            const glm::vec4 dark_iron{0.14f, 0.16f, 0.19f, 1.0f};
+            const glm::vec4 forged_steel{0.28f, 0.31f, 0.36f, 1.0f};
+            const glm::vec4 shadow_void{0.02f, 0.02f, 0.03f, 1.0f};
+            const glm::vec4 armor_mat{0.44f, 0.72f, 0.00f, 0.0f};
+            const glm::vec4 cloth_mat{0.88f, 0.04f, 0.00f, 0.0f};
             const glm::vec4 blade_mat{0.24f, 0.90f, 0.00f, 0.0f};
             const glm::vec4 ember_eye_mat{0.20f, 0.05f, 1.15f, 0.0f};
 
-            // Armored leather boots & greaves
-            append_cylinder(scene.mesh, {-0.12f, 0.0f, 0.0f}, 0.078f, 0.062f, 0.78f, 10, dark_leather, cloth_mat, a.body_joint, true);
-            append_cylinder(scene.mesh, { 0.12f, 0.0f, 0.0f}, 0.078f, 0.062f, 0.78f, 10, dark_leather, cloth_mat, a.body_joint, true);
-            // Layered gothic surcoat skirt & iron-studded belt
-            append_cylinder(scene.mesh, {0.0f, 0.34f, -0.02f}, 0.31f, 0.19f, 0.54f, 14, body_col * 0.72f, cloth_mat, a.body_joint, true);
-            append_cylinder(scene.mesh, {0.0f, 0.84f, 0.0f}, 0.20f, 0.21f, 0.08f, 12, dark_iron, armor_mat, a.body_joint, true);
-            // Tapered dark-iron cuirass / breastplate
-            append_cylinder(scene.mesh, {0.0f, 0.90f, 0.0f}, 0.18f, 0.24f, 0.48f, 14, body_col * 0.90f, armor_mat, a.body_joint, true);
+            // Articulated left/right boots, shins, thighs (clearly separated laterally for 22-joint skinning)
+            append_cylinder(proc_actor.mesh, { 0.14f, 0.00f, 0.00f}, 0.075f, 0.060f, 0.44f, 10, dark_leather, cloth_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, { 0.14f, 0.42f, 0.00f}, 0.072f, 0.088f, 0.44f, 10, dark_iron,    armor_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {-0.14f, 0.00f, 0.00f}, 0.075f, 0.060f, 0.44f, 10, dark_leather, cloth_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {-0.14f, 0.42f, 0.00f}, 0.072f, 0.088f, 0.44f, 10, dark_iron,    armor_mat, 0u, false);
+            // Pelvis, belt & tapered dark-iron cuirass / chestplate
+            append_cylinder(proc_actor.mesh, {0.0f, 0.80f, 0.0f}, 0.21f, 0.20f, 0.14f, 12, dark_iron, armor_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {0.0f, 0.92f, 0.0f}, 0.18f, 0.24f, 0.46f, 14, body_col * 0.82f, armor_mat, 0u, false);
             // Layered steel shoulder pauldrons + gorget collar
-            append_cylinder(scene.mesh, {-0.26f, 1.24f, -0.01f}, 0.105f, 0.085f, 0.15f, 10, dark_iron, armor_mat, a.body_joint, true);
-            append_cylinder(scene.mesh, { 0.26f, 1.24f, -0.01f}, 0.105f, 0.085f, 0.15f, 10, dark_iron, armor_mat, a.body_joint, true);
-            append_cylinder(scene.mesh, { 0.00f, 1.35f,  0.00f}, 0.15f, 0.12f, 0.09f, 12, dark_iron, armor_mat, a.body_joint, true);
-            // Gauntleted arms angled slightly forward
-            append_cylinder(scene.mesh, {-0.28f, 0.88f, 0.06f}, 0.052f, 0.066f, 0.40f, 8, dark_leather, cloth_mat, a.body_joint, true);
-            append_cylinder(scene.mesh, { 0.28f, 0.88f, 0.08f}, 0.052f, 0.066f, 0.40f, 8, dark_leather, cloth_mat, a.body_joint, true);
-            // Deep pointed medieval hood + shadowed face void + subtle ember eye slits
-            append_cylinder(scene.mesh, {0.0f, 1.40f, -0.02f}, 0.155f, 0.075f, 0.36f, 12, body_col * 0.60f, cloth_mat, a.body_joint, true);
-            append_cylinder(scene.mesh, {0.0f, 1.44f,  0.03f}, 0.095f, 0.085f, 0.22f, 10, shadow_void, cloth_mat, a.body_joint, true);
-            append_box(scene.mesh, {-0.042f, 1.56f, 0.118f}, {0.018f, 0.007f, 0.008f}, accent_col, ember_eye_mat, a.body_joint, true);
-            append_box(scene.mesh, { 0.042f, 1.56f, 0.118f}, {0.018f, 0.007f, 0.008f}, accent_col, ember_eye_mat, a.body_joint, true);
-            // Heavy weathered back cloak draping to ankles
-            append_cylinder(scene.mesh, {0.0f, 0.16f, -0.15f}, 0.36f, 0.17f, 1.22f, 12, body_col * 0.50f, cloth_mat, a.body_joint, true);
+            append_cylinder(proc_actor.mesh, { 0.29f, 1.24f, 0.00f}, 0.105f, 0.085f, 0.15f, 10, dark_iron, armor_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {-0.29f, 1.24f, 0.00f}, 0.105f, 0.085f, 0.15f, 10, dark_iron, armor_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, { 0.00f, 1.35f, 0.00f}, 0.14f, 0.11f, 0.10f, 12, dark_iron, armor_mat, 0u, false);
+            // Left & right upper arms + forearms + gauntlets (distinct lateral offsets for clean arm articulation)
+            append_cylinder(proc_actor.mesh, { 0.34f, 1.00f, 0.02f}, 0.056f, 0.068f, 0.30f, 8, dark_iron,    armor_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, { 0.37f, 0.74f, 0.06f}, 0.048f, 0.056f, 0.28f, 8, dark_leather, cloth_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {-0.34f, 1.00f, 0.02f}, 0.056f, 0.068f, 0.30f, 8, dark_iron,    armor_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {-0.37f, 0.74f, 0.06f}, 0.048f, 0.056f, 0.28f, 8, dark_leather, cloth_mat, 0u, false);
+            // Pointed medieval hood + shadowed face void + glowing ember eye slits
+            append_cylinder(proc_actor.mesh, {0.0f, 1.42f, -0.02f}, 0.150f, 0.072f, 0.36f, 12, body_col * 0.55f, cloth_mat, 0u, false);
+            append_cylinder(proc_actor.mesh, {0.0f, 1.46f,  0.03f}, 0.092f, 0.082f, 0.22f, 10, shadow_void, cloth_mat, 0u, false);
+            append_box(proc_actor.mesh, {-0.042f, 1.58f, 0.118f}, {0.018f, 0.007f, 0.008f}, accent_col, ember_eye_mat, 0u, false);
+            append_box(proc_actor.mesh, { 0.042f, 1.58f, 0.118f}, {0.018f, 0.007f, 0.008f}, accent_col, ember_eye_mat, 0u, false);
+            // Weapon held in right hand (-X side, extending forward +Z so WeaponTipR drives the blade swing)
             if (a.is_ranged) {
-                // Weathered gnarled Warren staff + dark obsidian arcane focus
-                append_cylinder(scene.mesh, {0.33f, 0.08f, 0.24f}, 0.024f, 0.020f, 1.84f, 8, {0.14f, 0.10f, 0.07f, 1.0f}, cloth_mat, a.body_joint, true);
-                append_cylinder(scene.mesh, {0.33f, 1.88f, 0.24f}, 0.070f, 0.015f, 0.18f, 8, accent_col, ember_eye_mat, a.body_joint, true);
+                append_cylinder(proc_actor.mesh, {-0.38f, 0.18f, 0.20f}, 0.024f, 0.020f, 1.65f, 8, {0.14f, 0.10f, 0.07f, 1.0f}, cloth_mat, 0u, false);
+                append_cylinder(proc_actor.mesh, {-0.38f, 1.80f, 0.20f}, 0.068f, 0.015f, 0.18f, 8, accent_col, ember_eye_mat, 0u, false);
             } else {
-                // Dark forged steel blades + subtle metallic crossguards (no bright neon bars)
-                append_box(scene.mesh, { 0.30f, 0.96f, 0.40f}, {0.012f, 0.026f, 0.44f}, forged_steel, blade_mat, a.body_joint, true);
-                append_box(scene.mesh, { 0.30f, 0.96f, 0.08f}, {0.075f, 0.014f, 0.014f}, dark_iron, armor_mat, a.body_joint, true);
-                append_box(scene.mesh, {-0.29f, 0.92f, 0.32f}, {0.011f, 0.022f, 0.32f}, forged_steel, blade_mat, a.body_joint, true);
+                append_box(proc_actor.mesh, {-0.38f, 0.78f, 0.42f}, {0.012f, 0.026f, 0.46f}, forged_steel, blade_mat, 0u, false);
+                append_box(proc_actor.mesh, {-0.38f, 0.78f, 0.08f}, {0.075f, 0.014f, 0.014f}, dark_iron, armor_mat, 0u, false);
+            }
+
+            if (allow_skeletal_pool &&
+                (bone_pool_cursor + kHumanoid22JointCount <= kSkelBonePoolStart + kSkelBonePoolSize) &&
+                GltfLoader::auto_rig_humanoid_22(proc_actor)) {
+                SkinnedSlotTemplate tmpl;
+                tmpl.skeleton = proc_actor.skeleton;
+                a.skel_index = static_cast<int>(actor_skeletons_.size());
+                actor_skeletons_.push_back(std::move(tmpl));
+                a.skel_bone_offset = bone_pool_cursor;
+                a.skel_bone_count = kHumanoid22JointCount;
+                bone_pool_cursor += kHumanoid22JointCount;
+                append_skinned_glb(proc_actor.mesh, a.skel_bone_offset, a.skel_bone_count, glm::vec4(1.0f));
+            } else {
+                append_rigid_glb(proc_actor.mesh, a.body_joint, glm::vec4(1.0f));
             }
         }
 
@@ -2867,16 +2890,38 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
             }
 
             const auto& tmpl = actor_skeletons_[static_cast<size_t>(a.skel_index)];
-            size_t clip_idx = tmpl.idle_clip;
-            float anim_time = elapsed + static_cast<float>(a.body_joint) * 0.37f;
-            if (a.ai_state == EnemyAIState::Windup || a.attack_anim > 0.1f) {
-                clip_idx = tmpl.attack_clip;
-                anim_time = elapsed * 1.35f;
-            } else if (a.ai_state == EnemyAIState::Chase) {
-                clip_idx = tmpl.move_clip;
-                anim_time = a.anim_phase * 0.35f + elapsed * 0.35f;
+            if (tmpl.skeleton.is_procedural_humanoid_22) {
+                Humanoid22PoseInput pose{};
+                pose.time_sec = elapsed;
+                pose.move_phase = a.anim_phase;
+                pose.move_blend = (a.ai_state == EnemyAIState::Chase) ? 1.0f
+                                : ((a.ai_state == EnemyAIState::Strafe) ? 0.78f : 0.0f);
+                pose.strafe_dir = (a.ai_state == EnemyAIState::Strafe) ? a.strafe_dir : 0.0f;
+                pose.windup_alpha = (a.ai_state == EnemyAIState::Windup)
+                                  ? std::clamp(1.0f - a.state_timer / 0.78f, 0.15f, 1.0f)
+                                  : 0.0f;
+                pose.slash_alpha = std::clamp(a.attack_anim, 0.0f, 1.0f);
+                pose.block_alpha = a.blocking ? 1.0f : 0.0f;
+                pose.stagger_alpha = (a.ai_state == EnemyAIState::Staggered) ? 1.0f : 0.0f;
+                pose.exposed_alpha = (a.ai_state == EnemyAIState::Exposed) ? 1.0f : 0.0f;
+                pose.hit_flinch = std::clamp(a.hit_flash_timer * 5.0f, 0.0f, 1.0f);
+                pose.is_ranged = a.is_ranged;
+                pose.is_boss = a.is_boss;
+                pose.unblockable = a.attack_unblockable;
+                pose.phase_offset = static_cast<float>(a.body_joint) * 0.73f;
+                tmpl.skeleton.evaluate_humanoid_22(pose, skin_ubo, a.skel_bone_offset, a.skel_bone_count, m);
+            } else {
+                size_t clip_idx = tmpl.idle_clip;
+                float anim_time = elapsed + static_cast<float>(a.body_joint) * 0.37f;
+                if (a.ai_state == EnemyAIState::Windup || a.attack_anim > 0.1f) {
+                    clip_idx = tmpl.attack_clip;
+                    anim_time = elapsed * 1.35f;
+                } else if (a.ai_state == EnemyAIState::Chase) {
+                    clip_idx = tmpl.move_clip;
+                    anim_time = a.anim_phase * 0.35f + elapsed * 0.35f;
+                }
+                tmpl.skeleton.evaluate_into(anim_time, skin_ubo, a.skel_bone_offset, a.skel_bone_count, m, clip_idx);
             }
-            tmpl.skeleton.evaluate_into(anim_time, skin_ubo, a.skel_bone_offset, a.skel_bone_count, m, clip_idx);
         } else {
             // Rigid fallback / static glTF actor: organic stride bounce & shoulder sway
             const float stride_bob = std::abs(std::sin(a.anim_phase)) * 0.068f;
@@ -3268,28 +3313,28 @@ const char* FirstPersonCombat::zone_name(ZoneId z) {
 
 glm::vec3 FirstPersonCombat::zone_fog_color(ZoneId z) {
     switch (z) {
-        case ZoneId::BlueFireAlley:    return {0.003f, 0.008f, 0.012f}; // Deep Irithyll blue-ash mist
-        case ZoneId::BellTowerCitadel: return {0.005f, 0.006f, 0.010f}; // Cold abyssal moonlit haze
+        case ZoneId::BlueFireAlley:    return {0.002f, 0.007f, 0.011f}; // Choking blue-ash alley mist
+        case ZoneId::BellTowerCitadel: return {0.006f, 0.005f, 0.008f}; // Cold ash-charcoal spire haze
         case ZoneId::PhoenixCourtyard:
-        default:                       return {0.003f, 0.004f, 0.007f}; // Dark Souls brooding night fog
+        default:                       return {0.002f, 0.0025f, 0.004f}; // Oppressive Dark Souls night fog
     }
 }
 
 float FirstPersonCombat::zone_fog_density(ZoneId z) {
     switch (z) {
-        case ZoneId::BlueFireAlley:    return 0.032f;
-        case ZoneId::BellTowerCitadel: return 0.018f;
+        case ZoneId::BlueFireAlley:    return 0.044f;
+        case ZoneId::BellTowerCitadel: return 0.026f;
         case ZoneId::PhoenixCourtyard:
-        default:                       return 0.026f;
+        default:                       return 0.036f;
     }
 }
 
 glm::vec4 FirstPersonCombat::zone_sun_ambient(ZoneId z) {
     switch (z) {
-        case ZoneId::BlueFireAlley:    return {0.26f, 0.38f, 0.54f, 0.014f};
-        case ZoneId::BellTowerCitadel: return {0.38f, 0.42f, 0.58f, 0.020f};
+        case ZoneId::BlueFireAlley:    return {0.22f, 0.30f, 0.44f, 0.009f};
+        case ZoneId::BellTowerCitadel: return {0.34f, 0.32f, 0.42f, 0.013f};
         case ZoneId::PhoenixCourtyard:
-        default:                       return {0.32f, 0.38f, 0.52f, 0.015f};
+        default:                       return {0.28f, 0.28f, 0.36f, 0.010f};
     }
 }
 
