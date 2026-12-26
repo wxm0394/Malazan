@@ -6,6 +6,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -40,20 +41,31 @@ enum Humanoid22Joint : uint32_t {
 };
 inline constexpr uint32_t kHumanoid22JointCount = 22;
 
+// Persistent per-actor smoothed skeletal state + live world-space weapon bone anchors for 3D hitboxes
+struct Humanoid22BlendState {
+    bool initialized = false;
+    glm::vec3 pelvis_delta{0.0f};
+    std::array<glm::quat, kHumanoid22JointCount> joint_rot{};
+    glm::vec3 world_hand_r{0.0f};
+    glm::vec3 world_weapon_tip_r{0.0f};
+};
+
 struct Humanoid22PoseInput {
     float time_sec = 0.0f;
-    float move_phase = 0.0f;     // Advances with distance walked
+    float dt = 0.016f;           // Frame delta for exponential quaternion crossfade
+    float move_phase = 0.0f;     // Advances with distance walked (radians, 2*pi = full 2-step gait cycle)
     float move_blend = 0.0f;     // 0 = idle, 1 = full run/stride
     float strafe_dir = 0.0f;     // -1 left, +1 right, 0 forward
-    float windup_alpha = 0.0f;   // 0..1 raising weapon / coiling torso
-    float slash_alpha = 0.0f;    // 0..1 active cleave & follow-through
+    float windup_alpha = 0.0f;   // 0..1 anticipation coil progress
+    float active_swing_u = -1.0f;// >= 0 when actively swinging weapon (0.0 -> 1.0 cleave arc)
+    float recover_alpha = 0.0f;  // 0..1 follow-through recovery settling back to guard
     float block_alpha = 0.0f;    // 0..1 guard stance
     float stagger_alpha = 0.0f;  // 0..1 hit recoil / staggered
     float exposed_alpha = 0.0f;  // 0..1 posture-broken kneeling pose
-    float hit_flinch = 0.0f;     // 0..1 flinch impulse
+    float hit_flinch = 0.0f;     // 0..1 directional impact flinch impulse
     bool is_ranged = false;      // Caster channeling motion vs melee slash
     bool is_boss = false;        // Heavier, wider Dark Souls boss posture
-    bool unblockable = false;    // Overhead heavy execution windup
+    bool unblockable = false;    // Overhead heavy execution windup & slam
     float phase_offset = 0.0f;   // Per-actor desync
 };
 
@@ -115,13 +127,15 @@ struct GltfSkeleton {
         size_t clip_index = 0
     ) const;
 
-    // Evaluates live 22-joint procedural humanoid combat kinematics into `[joint_offset .. joint_offset + 22)`.
+    // Evaluates keyframed 22-joint combat animations with smooth quaternion crossfading into
+    // `[joint_offset .. joint_offset + 22)` and optionally updates `blend_state` + world weapon anchors.
     uint32_t evaluate_humanoid_22(
         const Humanoid22PoseInput& pose,
         SkinningUBO& out_ubo,
         uint32_t joint_offset,
         uint32_t max_joints,
-        const glm::mat4& world_xform
+        const glm::mat4& world_xform,
+        Humanoid22BlendState* blend_state = nullptr
     ) const;
 };
 
@@ -154,8 +168,8 @@ public:
     // so Mixamo/Blender cm-scale armatures normalize accurately).
     static void normalize_and_ground(GltfLoadResult& asset, float target_height, const glm::vec3& ground_anchor);
 
-    // Automatically synthesizes a 22-joint anatomical humanoid skeleton + smooth 4-bone LBS vertex weights
-    // for static or under-rigged (< 20 joints) humanoid meshes (e.g. Mint.gg dark-fantasy knights).
+    // Data-driven 22-joint anatomical humanoid rig + region-isolated hinge skinning
+    // for static or under-rigged (< 20 joints) humanoid meshes.
     static bool auto_rig_humanoid_22(GltfLoadResult& asset);
 
     // Bakes a skinned mesh into its rest pose (t=0) and clears per-vertex skin weights for rigid fallback instancing.

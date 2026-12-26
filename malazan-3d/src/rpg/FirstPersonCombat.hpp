@@ -55,7 +55,8 @@ enum class EnemyAIState : uint8_t {
     Recover   = 4,
     Staggered = 5,
     Exposed   = 6, // Posture broken — vulnerable to 2.2x Riposte finisher
-    Dead      = 7
+    Dead      = 7,
+    ActiveSwing = 8 // Active 3D swept weapon blade swing frame window
 };
 
 enum class EnemyArchetype : uint8_t {
@@ -243,6 +244,7 @@ struct RpgActor {
     bool boss_nova_attack = false;
 
     float state_timer = 0.0f;
+    float state_duration = 0.65f;
     float hit_flash_timer = 0.0f;
     float attack_cooldown = 0.0f;
     float anim_phase = 0.0f;
@@ -251,6 +253,7 @@ struct RpgActor {
     int target_actor_idx = -1;      // -1 = player, >=0 = index in actors_
     bool did_attack_hit = false;
     bool alive = true;
+    Humanoid22BlendState anim_blend{};
 };
 
 struct RpgProjectile {
@@ -309,6 +312,7 @@ struct PlayerState {
     MeleeAttackKind attack_kind = MeleeAttackKind::Light1;
     int combo_step = 0; // 0, 1, 2
     float melee_timer = 0.0f;
+    float melee_prev_u = 0.0f;
     float combo_reset_timer = 0.0f;
     float heavy_charge = 0.0f;      // 0..1 while holding LMB on Blade
     bool charging_heavy = false;
@@ -500,7 +504,8 @@ private:
     void finalize_battle(bool victory);
     void update_actors(float dt);
     void fire_actor_spell(const RpgActor& caster, const glm::vec3& target_pos, bool hostile_bomb = false);
-    void update_skinning(float elapsed, SkinningUBO& skin_ubo) const;
+    void update_skinning(float dt, float elapsed, SkinningUBO& skin_ubo);
+    [[nodiscard]] bool segment_blocked_by_world(const glm::vec3& a, const glm::vec3& b) const;
     void damage_player(float raw_damage, const glm::vec3& attacker_pos, RpgActor* attacker, bool unblockable = false);
     void damage_actor(RpgActor& actor, float damage, const glm::vec3& knock_dir, float knock_speed, bool stagger, bool from_player = true, float posture_dmg = 0.0f, bool breaks_guard = false);
     void apply_posture_damage(RpgActor& actor, float posture_dmg);

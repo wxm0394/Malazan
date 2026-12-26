@@ -965,6 +965,22 @@ void test_humanoid_22_joint_autorig_and_gothic_scene() {
     expect(mat_diff(ubo_slash.joint_matrices[malazan3d::H22_SpineUpper], ubo_idle.joint_matrices[malazan3d::H22_SpineUpper]) > 0.10f,
            "Combat windup visibly twists/coils upper spine");
 
+    // Verify smooth quaternion crossfade + live world-space weapon bone arc during ActiveSwing
+    malazan3d::Humanoid22BlendState blend{};
+    malazan3d::SkinningUBO ubo_sw0{}, ubo_sw1{};
+    malazan3d::Humanoid22PoseInput p_sw0{};
+    p_sw0.dt = 0.016f;
+    p_sw0.active_swing_u = 0.05f;
+    humanoid.skeleton.evaluate_humanoid_22(p_sw0, ubo_sw0, 0u, 22u, glm::mat4(1.0f), &blend);
+    const glm::vec3 tip0 = blend.world_weapon_tip_r;
+    malazan3d::Humanoid22PoseInput p_sw1{};
+    p_sw1.dt = 0.05f;
+    p_sw1.active_swing_u = 0.85f;
+    humanoid.skeleton.evaluate_humanoid_22(p_sw1, ubo_sw1, 0u, 22u, glm::mat4(1.0f), &blend);
+    const glm::vec3 tip1 = blend.world_weapon_tip_r;
+    expect(blend.initialized && glm::length(tip1 - tip0) > 0.15f,
+           "ActiveSwing sweeps live 3D weapon tip bone across strike arc for hitbox tracing");
+
     // 3. Verify Dark Souls Gothic courtyard architecture & 22-joint combatant pool binding
     auto scene = malazan3d::build_darujhistan_courtyard();
     expect(scene.mesh.vertices.size() > 3500 && scene.lanterns.size() == 4,
