@@ -36,9 +36,9 @@ enum Humanoid22Joint : uint32_t {
     H22_ThighR = 18,
     H22_ShinR = 19,
     H22_FootR = 20,
-    H22_ToeR = 21,
-    kHumanoid22JointCount = 22
+    H22_ToeR = 21
 };
+inline constexpr uint32_t kHumanoid22JointCount = 22;
 
 struct Humanoid22PoseInput {
     float time_sec = 0.0f;

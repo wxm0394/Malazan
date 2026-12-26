@@ -927,7 +927,7 @@ uint32_t GltfSkeleton::evaluate_humanoid_22(
     }
 
     const uint32_t avail = std::min(max_joints, kMaxSkinJoints - joint_offset);
-    const uint32_t count = std::min(kHumanoid22JointCount, avail);
+    const uint32_t count = std::min<uint32_t>(kHumanoid22JointCount, avail);
     for (uint32_t j = 0; j < count; ++j) {
         const glm::mat4& ibm = (j < inverse_bind_matrices.size()) ? inverse_bind_matrices[j] : glm::mat4(1.0f);
         out_ubo.joint_matrices[joint_offset + j] = global_m[j] * ibm;
