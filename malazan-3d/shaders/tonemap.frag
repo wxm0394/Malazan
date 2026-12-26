@@ -68,8 +68,8 @@ vec3 agxTonemap(vec3 val) {
     val = agx_mat_inv * val;
 
     vec3 luma = vec3(dot(val, vec3(0.2126, 0.7152, 0.0722)));
-    val = pow(max(val, vec3(0.0)), vec3(1.12));
-    val = mix(luma, val, 1.04);
+    val = pow(max(val, vec3(0.0)), vec3(1.18));
+    val = mix(luma, val, 0.85); // Grimdark FromSoftware desaturated ash-slate grade
     return clamp(val, 0.0, 1.0);
 }
 
@@ -107,8 +107,10 @@ void main() {
     // Dark-fantasy moody vignette + crimson damage flash + golden parry/block rim
     vec2 centered = inUV * 2.0 - 1.0;
     float r2 = dot(centered, centered);
-    float vignette = 1.0 - r2 * 0.28;
-    mapped *= clamp(vignette, 0.48, 1.0);
+    float vignette = 1.0 - r2 * 0.42;
+    mapped *= clamp(vignette, 0.30, 1.0);
+    float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    mapped = clamp(mapped + vec3(grain * 0.016), 0.0, 1.0);
 
     if (pc.damage_vignette > 0.001) {
         float edge = smoothstep(0.22, 1.35, r2) * clamp(pc.damage_vignette, 0.0, 1.0);
@@ -211,10 +213,10 @@ void main() {
         }
 
         // Bottom-left compact HP / Stamina / Mana / Warren Stress bars
-        vec3 std_border = vec3(0.04, 0.05, 0.07);
-        drawHudBar(mapped, inUV, vec2(0.035, 0.868), vec2(0.245, 0.886), pc.hp_ratio,      vec3(0.86, 0.16, 0.20), std_border);
-        drawHudBar(mapped, inUV, vec2(0.035, 0.896), vec2(0.215, 0.909), pc.stamina_ratio, vec3(0.32, 0.82, 0.42), std_border);
-        drawHudBar(mapped, inUV, vec2(0.035, 0.919), vec2(0.215, 0.932), pc.mana_ratio,    vec3(0.42, 0.56, 1.00), std_border);
+        vec3 std_border = vec3(0.26, 0.22, 0.16); // Tarnished antique bronze Souls frame
+        drawHudBar(mapped, inUV, vec2(0.035, 0.868), vec2(0.245, 0.882), pc.hp_ratio,      vec3(0.56, 0.08, 0.09), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.892), vec2(0.215, 0.903), pc.stamina_ratio, vec3(0.15, 0.44, 0.20), std_border);
+        drawHudBar(mapped, inUV, vec2(0.035, 0.913), vec2(0.215, 0.924), pc.mana_ratio,    vec3(0.16, 0.28, 0.58), std_border);
         bool is_overheated = ((pc.spell_flags & 1) != 0);
         bool is_overcharged = ((pc.spell_flags & 2) != 0);
         vec3 stress_col = is_overheated ? vec3(0.98, 0.14, 0.18)

@@ -12,6 +12,15 @@ struct TextureImageData {
     std::vector<uint8_t> rgba; // 4 bytes per pixel
 };
 
+
+inline constexpr uint32_t kMaxGltfTexSlots = 5;
+
+struct GltfPbrTextureSlot {
+    TextureImageData albedo;
+    TextureImageData normal;
+    TextureImageData mr;
+};
+
 struct EngineTexturePack {
     TextureImageData noise_atlas;       // 256x256 linear: R=FBM gas, G=Worley ridge, B=fine grain, A=puddle mask
     TextureImageData cobble_albedo_ao;  // 512x512 sRGB:   RGB=medieval wet cobble albedo, A=mortar AO

@@ -861,7 +861,8 @@ void FirstPersonCombat::append_scene_geometry(
     TextureImageData* out_primary_tex,
     bool allow_skeletal_pool,
     TextureImageData* out_primary_normal,
-    TextureImageData* out_primary_mr
+    TextureImageData* out_primary_mr,
+    std::array<GltfPbrTextureSlot, kMaxGltfTexSlots>* out_tex_slots
 ) {
     loaded_enemy_glb_ = false;
     loaded_boss_glb_ = false;
@@ -881,7 +882,7 @@ void FirstPersonCombat::append_scene_geometry(
         bool valid = false;
     };
 
-    auto load_slot_asset = [&](const std::filesystem::path& path, float target_h, bool& loaded_flag, bool register_skel) -> LoadedSlotAsset {
+    auto load_slot_asset = [&](const std::filesystem::path& path, float target_h, bool& loaded_flag, bool register_skel, uint32_t tex_slot_idx) -> LoadedSlotAsset {
         LoadedSlotAsset out{};
         if (path.empty() || !std::filesystem::exists(path)) return out;
         auto res = GltfLoader::load_file(path);
@@ -890,6 +891,17 @@ void FirstPersonCombat::append_scene_geometry(
             return out;
         }
         GltfLoader::normalize_and_ground(res, target_h, glm::vec3(0.0f));
+        const float slot_tag = 4.0f + static_cast<float>(std::min(tex_slot_idx, kMaxGltfTexSlots - 1));
+        for (auto& v : res.mesh.vertices) {
+            if (v.material_params.w >= 3.5f) {
+                v.material_params.w = slot_tag;
+            }
+        }
+        if (out_tex_slots && tex_slot_idx < kMaxGltfTexSlots) {
+            if (res.has_base_color_texture)         (*out_tex_slots)[tex_slot_idx].albedo = res.base_color_texture;
+            if (res.has_normal_texture)             (*out_tex_slots)[tex_slot_idx].normal = res.normal_texture;
+            if (res.has_metallic_roughness_texture) (*out_tex_slots)[tex_slot_idx].mr     = res.metallic_roughness_texture;
+        }
         if (out_primary_tex && res.has_base_color_texture && out_primary_tex->rgba.empty()) {
             *out_primary_tex = res.base_color_texture;
         }
@@ -932,12 +944,12 @@ void FirstPersonCombat::append_scene_geometry(
     };
 
     bool loaded_vanguard_glb = false;
-    const auto enemy_slot    = load_slot_asset(assets.enemy_claw,     1.85f, loaded_enemy_glb_,   allow_skeletal_pool);
-    const auto boss_slot     = load_slot_asset(assets.boss_commander, 2.25f, loaded_boss_glb_,    allow_skeletal_pool);
-    const auto ally_slot     = load_slot_asset(assets.ally_mage,      1.82f, loaded_ally_glb_,    allow_skeletal_pool);
-    const auto vanguard_slot = load_slot_asset(assets.ally_vanguard,  1.86f, loaded_vanguard_glb, allow_skeletal_pool);
+    const auto enemy_slot    = load_slot_asset(assets.enemy_claw,     1.85f, loaded_enemy_glb_,   allow_skeletal_pool, 0);
+    const auto boss_slot     = load_slot_asset(assets.boss_commander, 2.25f, loaded_boss_glb_,    allow_skeletal_pool, 1);
+    const auto ally_slot     = load_slot_asset(assets.ally_mage,      1.82f, loaded_ally_glb_,    allow_skeletal_pool, 2);
+    const auto vanguard_slot = load_slot_asset(assets.ally_vanguard,  1.86f, loaded_vanguard_glb, allow_skeletal_pool, 3);
     if (loaded_vanguard_glb) loaded_ally_glb_ = true;
-    const auto weapon_slot   = load_slot_asset(assets.weapon_blade,   0.82f, loaded_weapon_glb_,  false);
+    const auto weapon_slot   = load_slot_asset(assets.weapon_blade,   0.62f, loaded_weapon_glb_,  false,               4);
 
     auto append_rigid_glb = [&](const MeshData& src, uint32_t joint_idx, const glm::vec4& tint) {
         const uint32_t base = static_cast<uint32_t>(scene.mesh.vertices.size());
@@ -1725,6 +1737,7 @@ void FirstPersonCombat::damage_actor(
                 player_.hp = std::min(player_.max_hp, player_.hp + ls);
             }
             if (actor.is_boss) {
+                boss_defeated_ = true;
                 RelicItem boss_relic{};
                 boss_relic.name = "Ascendant Claw Fang";
                 boss_relic.slot = RelicSlot::Blade;
@@ -2912,7 +2925,7 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
     };
 
     float swing_yaw = 0.0f, swing_pitch = 0.0f, swing_roll = 0.0f;
-    glm::vec3 vm_offset{0.34f, -0.25f, -0.44f};
+    glm::vec3 vm_offset = loaded_weapon_glb_ ? glm::vec3(0.35f, -0.34f, -0.58f) : glm::vec3(0.34f, -0.25f, -0.44f);
     vm_offset.y += std::sin(player_.walk_bob_phase) * 0.015f;
     vm_offset.x += std::cos(player_.walk_bob_phase * 0.5f) * 0.008f;
 
@@ -2967,9 +2980,9 @@ void FirstPersonCombat::update_skinning(float elapsed, SkinningUBO& skin_ubo) co
     }
 
     glm::mat4 vm = cam_world * glm::translate(glm::mat4(1.0f), vm_offset);
-    vm = glm::rotate(vm, swing_yaw, glm::vec3(0.0f, 1.0f, 0.0f));
-    vm = glm::rotate(vm, swing_pitch, glm::vec3(1.0f, 0.0f, 0.0f));
-    vm = glm::rotate(vm, swing_roll, glm::vec3(0.0f, 0.0f, 1.0f));
+    vm = glm::rotate(vm, swing_yaw + (loaded_weapon_glb_ ? 0.28f : 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    vm = glm::rotate(vm, swing_pitch + (loaded_weapon_glb_ ? -0.68f : 0.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    vm = glm::rotate(vm, swing_roll + (loaded_weapon_glb_ ? 0.14f : 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
     skin_ubo.joint_matrices[kWeaponViewmodelJoint] = vm;
 
     // Left-hand Obsidian Warren Talisman [113] — hidden while wielding Blade; subtly raised when casting spells
@@ -3255,34 +3268,35 @@ const char* FirstPersonCombat::zone_name(ZoneId z) {
 
 glm::vec3 FirstPersonCombat::zone_fog_color(ZoneId z) {
     switch (z) {
-        case ZoneId::BlueFireAlley:    return {0.006f, 0.015f, 0.024f}; // Dense blue-fire mist
-        case ZoneId::BellTowerCitadel: return {0.010f, 0.011f, 0.020f}; // High-altitude violet-slate haze
+        case ZoneId::BlueFireAlley:    return {0.003f, 0.008f, 0.012f}; // Deep Irithyll blue-ash mist
+        case ZoneId::BellTowerCitadel: return {0.005f, 0.006f, 0.010f}; // Cold abyssal moonlit haze
         case ZoneId::PhoenixCourtyard:
-        default:                       return {0.005f, 0.008f, 0.014f}; // Darujhistan courtyard night
+        default:                       return {0.003f, 0.004f, 0.007f}; // Dark Souls brooding night fog
     }
 }
 
 float FirstPersonCombat::zone_fog_density(ZoneId z) {
     switch (z) {
-        case ZoneId::BlueFireAlley:    return 0.026f;
-        case ZoneId::BellTowerCitadel: return 0.013f;
+        case ZoneId::BlueFireAlley:    return 0.032f;
+        case ZoneId::BellTowerCitadel: return 0.018f;
         case ZoneId::PhoenixCourtyard:
-        default:                       return 0.018f;
+        default:                       return 0.026f;
     }
 }
 
 glm::vec4 FirstPersonCombat::zone_sun_ambient(ZoneId z) {
     switch (z) {
-        case ZoneId::BlueFireAlley:    return {0.30f, 0.50f, 0.72f, 0.032f};
-        case ZoneId::BellTowerCitadel: return {0.46f, 0.52f, 0.76f, 0.042f};
+        case ZoneId::BlueFireAlley:    return {0.26f, 0.38f, 0.54f, 0.014f};
+        case ZoneId::BellTowerCitadel: return {0.38f, 0.42f, 0.58f, 0.020f};
         case ZoneId::PhoenixCourtyard:
-        default:                       return {0.38f, 0.48f, 0.68f, 0.030f};
+        default:                       return {0.32f, 0.38f, 0.52f, 0.015f};
     }
 }
 
 
 void FirstPersonCombat::init_quests_and_relics() {
     base_max_hp_ = 140.0f;
+    boss_defeated_ = false;
     equipped_relics_[static_cast<size_t>(RelicSlot::Blade)] = RelicItem{
         "Iron Scimitar", RelicSlot::Blade, RelicRarity::Common, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
     };
@@ -3402,11 +3416,8 @@ void FirstPersonCombat::update_quests_and_loot(float dt) {
         } else if (q.id == RpgQuestId::ReachCitadel) {
             if (current_zone() == ZoneId::BellTowerCitadel) q.progress = q.required;
         } else if (q.id == RpgQuestId::SlayCommander) {
-            for (const auto& a : actors_) {
-                if (a.is_boss && !a.alive) {
-                    q.progress = q.required;
-                    break;
-                }
+            if (boss_defeated_) {
+                q.progress = q.required;
             }
         }
         if (q.progress >= q.required) {

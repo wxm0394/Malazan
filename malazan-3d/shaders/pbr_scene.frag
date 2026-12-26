@@ -32,9 +32,9 @@ layout(set = 0, binding = 4) uniform sampler2D uCobbleAlbedo; // sRGB albedo + m
 layout(set = 0, binding = 5) uniform sampler2D uCobbleNormal; // tangent normal XY + roughness + puddle
 layout(set = 0, binding = 6) uniform sampler2D uStoneAlbedo;  // sRGB limestone + crevice AO
 layout(set = 0, binding = 7) uniform sampler2D uStoneNormal;  // tangent normal XY + roughness + wear
-layout(set = 0, binding = 9)  uniform sampler2D uGltfAlbedo;     // glTF 2.0 baseColor sRGB texture
-layout(set = 0, binding = 10) uniform sampler2D uGltfNormal;     // glTF 2.0 tangent-space normal (linear)
-layout(set = 0, binding = 11) uniform sampler2D uGltfMetalRough; // glTF 2.0 metallicRoughness (linear: G=rough, B=metal)
+layout(set = 0, binding = 9)  uniform sampler2D uGltfAlbedo[5];     // Per-slot glTF 2.0 baseColor sRGB textures
+layout(set = 0, binding = 10) uniform sampler2D uGltfNormal[5];     // Per-slot glTF 2.0 tangent-space normals
+layout(set = 0, binding = 11) uniform sampler2D uGltfMetalRough[5]; // Per-slot glTF 2.0 metallicRoughness (G=rough, B=metal)
 
 layout(location = 0) out vec4 outFragColor;
 
@@ -126,39 +126,41 @@ void main() {
     float tag = inMaterial.w;
     float ao = 1.0;
 
-    // 1. Hardware-filtered mipmapped wet medieval basalt cobblestones
+    // 1. Dark Souls weathered damp basalt cobblestones (fine scale, gritty crevices, restrained puddles)
     if (abs(tag - 1.0) < 0.25) {
-        vec2 tileUV = inWorldPos.xz * 0.26;
+        vec2 tileUV = inWorldPos.xz * 0.58;
         vec4 albAo = texture(uCobbleAlbedo, tileUV);
         vec4 nrmRgh = texture(uCobbleNormal, tileUV);
+        float macroGrime = texture(uNoiseAtlas, inWorldPos.xz * 0.06 + vec2(0.17, 0.43)).r;
         float macroPuddle = texture(uNoiseAtlas, inWorldPos.xz * 0.045 + vec2(0.17, 0.43)).a;
-        float puddle = smoothstep(0.45, 0.70, macroPuddle * 0.65 + nrmRgh.a * 0.35);
+        float puddle = smoothstep(0.56, 0.80, macroPuddle * 0.65 + nrmRgh.a * 0.35);
 
-        vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 1.45;
+        vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 1.15;
         vec3 stoneN = normalize(vec3(nXY.x, 1.0, nXY.y));
-        N = normalize(mix(stoneN, vec3(0.0, 1.0, 0.0), puddle * 0.92));
+        N = normalize(mix(stoneN, vec3(0.0, 1.0, 0.0), puddle * 0.85));
 
-        albedo = albAo.rgb * mix(0.76, 0.38, puddle);
-        roughness = clamp(mix(nrmRgh.b, 0.07, puddle), 0.06, 0.95);
-        ao *= albAo.a * 0.88;
+        albedo = albAo.rgb * mix(0.42, 0.20, puddle) * mix(0.72, 1.05, macroGrime);
+        roughness = clamp(mix(max(nrmRgh.b, 0.62), 0.16, puddle), 0.16, 0.96);
+        ao *= albAo.a * 0.78;
 
         float rCenter = length(inWorldPos.xz);
-        ao *= smoothstep(3.4, 4.5, rCenter) * 0.48 + 0.52;
+        ao *= smoothstep(3.4, 4.5, rCenter) * 0.45 + 0.55;
     }
-    // 2. Mipmapped weathered gothic limestone
+    // 2. Dark Souls weathered gothic ash-stone masonry
     else if (abs(tag - 2.0) < 0.25) {
         vec3 absN = abs(N);
         vec2 projUV = (absN.y > 0.65)
-            ? inWorldPos.xz * 0.24
-            : ((absN.x > absN.z) ? inWorldPos.zy : inWorldPos.xy) * 0.24;
+            ? inWorldPos.xz * 0.48
+            : ((absN.x > absN.z) ? inWorldPos.zy : inWorldPos.xy) * 0.48;
 
         vec4 albAo = texture(uStoneAlbedo, projUV);
         vec4 nrmRgh = texture(uStoneNormal, projUV);
+        float grime = texture(uNoiseAtlas, inWorldPos.xz * 0.09 + inWorldPos.y * 0.08).r;
 
-        float dampBase = smoothstep(0.0, 1.45, inWorldPos.y);
-        albedo = mix(albedo * 0.42, albedo * albAo.rgb * 1.18, 0.78) * mix(0.42, 0.92, dampBase);
-        roughness = clamp(mix(0.36, nrmRgh.b, dampBase), 0.24, 0.94);
-        ao *= albAo.a * mix(0.36, 0.95, smoothstep(0.0, 1.0, inWorldPos.y));
+        float dampBase = smoothstep(0.0, 2.20, inWorldPos.y);
+        albedo = mix(albedo * 0.32, albedo * albAo.rgb * 0.88, 0.80) * mix(0.32, 0.82, dampBase) * mix(0.78, 1.04, grime);
+        roughness = clamp(mix(0.48, max(nrmRgh.b, 0.68), dampBase), 0.34, 0.96);
+        ao *= albAo.a * mix(0.28, 0.90, smoothstep(0.0, 1.2, inWorldPos.y));
 
         vec2 nXY = (nrmRgh.rg * 2.0 - 1.0) * 0.52;
         vec3 upRef = (abs(N.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -166,16 +168,36 @@ void main() {
         vec3 B = cross(N, T);
         N = normalize(N + T * nXY.x + B * nXY.y);
     }
-    // 3. Textured glTF 2.0 PBR assets (tag == 4): BaseColor + Normal (derivative TBN) + ORM (G=rough, B=metal)
-    else if (abs(tag - 4.0) < 0.25) {
-        vec4 texCol = texture(uGltfAlbedo, inUV);
+    // 3. Per-slot Textured glTF 2.0 PBR assets (tag in [4..8]): BaseColor + Normal + ORM (constant indices for MoltenVK)
+    else if (tag >= 3.75 && tag <= 8.25) {
+        int slot = clamp(int(floor(tag + 0.5)) - 4, 0, 4);
+        vec4 texCol = vec4(1.0);
+        vec4 mrSample = vec4(1.0);
+        vec3 mapN = vec3(0.0, 0.0, 1.0);
+        if (slot == 0) {
+            texCol   = texture(uGltfAlbedo[0], inUV);
+            mrSample = texture(uGltfMetalRough[0], inUV);
+            mapN     = texture(uGltfNormal[0], inUV).xyz * 2.0 - 1.0;
+        } else if (slot == 1) {
+            texCol   = texture(uGltfAlbedo[1], inUV);
+            mrSample = texture(uGltfMetalRough[1], inUV);
+            mapN     = texture(uGltfNormal[1], inUV).xyz * 2.0 - 1.0;
+        } else if (slot == 2) {
+            texCol   = texture(uGltfAlbedo[2], inUV);
+            mrSample = texture(uGltfMetalRough[2], inUV);
+            mapN     = texture(uGltfNormal[2], inUV).xyz * 2.0 - 1.0;
+        } else if (slot == 3) {
+            texCol   = texture(uGltfAlbedo[3], inUV);
+            mrSample = texture(uGltfMetalRough[3], inUV);
+            mapN     = texture(uGltfNormal[3], inUV).xyz * 2.0 - 1.0;
+        } else {
+            texCol   = texture(uGltfAlbedo[4], inUV);
+            mrSample = texture(uGltfMetalRough[4], inUV);
+            mapN     = texture(uGltfNormal[4], inUV).xyz * 2.0 - 1.0;
+        }
         albedo *= texCol.rgb;
-
-        vec4 mrSample = texture(uGltfMetalRough, inUV);
-        roughness = clamp(roughness * mrSample.g, 0.05, 0.98);
+        roughness = clamp(roughness * mrSample.g, 0.08, 0.98);
         metallic  = clamp(metallic  * mrSample.b, 0.0,  1.0);
-
-        vec3 mapN = texture(uGltfNormal, inUV).xyz * 2.0 - 1.0;
         vec3 dp1 = dFdx(inWorldPos);
         vec3 dp2 = dFdy(inWorldPos);
         vec2 duv1 = dFdx(inUV);
