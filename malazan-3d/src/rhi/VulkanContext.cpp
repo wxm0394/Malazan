@@ -35,7 +35,7 @@ VulkanContext::~VulkanContext() {
     shutdown();
 }
 
-bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene, const TextureImageData* gltf_albedo, const TextureImageData* gltf_normal, const TextureImageData* gltf_mr) {
+bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene, const std::array<GltfPbrTextureSlot, kMaxGltfTexSlots>* gltf_slots) {
     window_ = window;
     shader_dir_ = shader_dir;
 
@@ -46,7 +46,7 @@ bool VulkanContext::init(SDL_Window* window, const std::filesystem::path& shader
     if (!create_command_pool()) return false;
     if (!create_swapchain()) return false;
     if (!create_shadow_resources()) return false;
-    if (!create_material_textures(gltf_albedo, gltf_normal, gltf_mr)) return false;
+    if (!create_material_textures(gltf_slots)) return false;
     if (!create_offscreen_targets()) return false;
     if (!create_render_passes()) return false;
     if (!create_framebuffers()) return false;
@@ -116,9 +116,11 @@ void VulkanContext::shutdown() {
     destroy_image(cobble_normal_tex_);
     destroy_image(stone_albedo_tex_);
     destroy_image(stone_normal_tex_);
-    destroy_image(gltf_albedo_tex_);
-    destroy_image(gltf_normal_tex_);
-    destroy_image(gltf_mr_tex_);
+    for (uint32_t s = 0; s < kMaxGltfTexSlots; ++s) {
+        destroy_image(gltf_albedo_tex_[s]);
+        destroy_image(gltf_normal_tex_[s]);
+        destroy_image(gltf_mr_tex_[s]);
+    }
 
     if (hdr_render_pass_) { vkDestroyRenderPass(device_, hdr_render_pass_, nullptr); hdr_render_pass_ = VK_NULL_HANDLE; }
     if (bloom_render_pass_) { vkDestroyRenderPass(device_, bloom_render_pass_, nullptr); bloom_render_pass_ = VK_NULL_HANDLE; }
@@ -710,7 +712,7 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
         for (uint32_t k = 9; k <= 11; ++k) {
             b[k].binding = k;
             b[k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            b[k].descriptorCount = 1;
+            b[k].descriptorCount = kMaxGltfTexSlots;
             b[k].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         }
 
@@ -771,7 +773,7 @@ bool VulkanContext::create_descriptor_layouts_and_pool() {
     std::array<VkDescriptorPoolSize, 3> pool_sizes{};
     pool_sizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16};
     pool_sizes[1] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8};
-    pool_sizes[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64};
+    pool_sizes[2] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 128};
 
     VkDescriptorPoolCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1300,9 +1302,14 @@ bool VulkanContext::create_uniform_and_descriptors() {
         }};
 
         VkDescriptorBufferInfo skin_info{skinning_buffers_[i].buffer, 0, sizeof(SkinningUBO)};
-        VkDescriptorImageInfo gltf_tex_info{repeat_sampler_, gltf_albedo_tex_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkDescriptorImageInfo gltf_nrm_info{repeat_sampler_, gltf_normal_tex_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkDescriptorImageInfo gltf_mr_info{repeat_sampler_, gltf_mr_tex_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        std::array<VkDescriptorImageInfo, kMaxGltfTexSlots> gltf_tex_infos{};
+        std::array<VkDescriptorImageInfo, kMaxGltfTexSlots> gltf_nrm_infos{};
+        std::array<VkDescriptorImageInfo, kMaxGltfTexSlots> gltf_mr_infos{};
+        for (uint32_t s = 0; s < kMaxGltfTexSlots; ++s) {
+            gltf_tex_infos[s] = {repeat_sampler_, gltf_albedo_tex_[s].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            gltf_nrm_infos[s] = {repeat_sampler_, gltf_normal_tex_[s].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            gltf_mr_infos[s]  = {repeat_sampler_, gltf_mr_tex_[s].view,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        }
 
         std::array<VkWriteDescriptorSet, 12> w{};
         w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1345,23 +1352,23 @@ bool VulkanContext::create_uniform_and_descriptors() {
         w[9].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[9].dstSet = scene_sets_[i];
         w[9].dstBinding = 9;
-        w[9].descriptorCount = 1;
+        w[9].descriptorCount = kMaxGltfTexSlots;
         w[9].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w[9].pImageInfo = &gltf_tex_info;
+        w[9].pImageInfo = gltf_tex_infos.data();
 
         w[10].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[10].dstSet = scene_sets_[i];
         w[10].dstBinding = 10;
-        w[10].descriptorCount = 1;
+        w[10].descriptorCount = kMaxGltfTexSlots;
         w[10].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w[10].pImageInfo = &gltf_nrm_info;
+        w[10].pImageInfo = gltf_nrm_infos.data();
 
         w[11].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[11].dstSet = scene_sets_[i];
         w[11].dstBinding = 11;
-        w[11].descriptorCount = 1;
+        w[11].descriptorCount = kMaxGltfTexSlots;
         w[11].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w[11].pImageInfo = &gltf_mr_info;
+        w[11].pImageInfo = gltf_mr_infos.data();
 
         vkUpdateDescriptorSets(device_, static_cast<uint32_t>(w.size()), w.data(), 0, nullptr);
     }
@@ -1772,7 +1779,7 @@ bool VulkanContext::create_image(uint32_t w, uint32_t h, VkFormat fmt, VkImageUs
     return true;
 }
 
-bool VulkanContext::create_material_textures(const TextureImageData* gltf_albedo, const TextureImageData* gltf_normal, const TextureImageData* gltf_mr) {
+bool VulkanContext::create_material_textures(const std::array<GltfPbrTextureSlot, kMaxGltfTexSlots>* gltf_slots) {
     const EngineTexturePack pack = build_procedural_texture_pack();
     if (!upload_texture_with_mipmaps(pack.noise_atlas, noise_atlas_tex_)) return false;
     if (!upload_texture_with_mipmaps(pack.cobble_albedo_ao, cobble_albedo_tex_)) return false;
@@ -1780,37 +1787,32 @@ bool VulkanContext::create_material_textures(const TextureImageData* gltf_albedo
     if (!upload_texture_with_mipmaps(pack.stone_albedo_ao, stone_albedo_tex_)) return false;
     if (!upload_texture_with_mipmaps(pack.stone_normal_rgh, stone_normal_tex_)) return false;
 
-    if (gltf_albedo && gltf_albedo->width > 0 && gltf_albedo->height > 0 && !gltf_albedo->rgba.empty()) {
-        if (!upload_texture_with_mipmaps(*gltf_albedo, gltf_albedo_tex_)) return false;
-    } else {
-        TextureImageData white_1x1;
-        white_1x1.width = 1;
-        white_1x1.height = 1;
-        white_1x1.srgb = true;
-        white_1x1.rgba = {255, 255, 255, 255};
-        if (!upload_texture_with_mipmaps(white_1x1, gltf_albedo_tex_)) return false;
-    }
+    TextureImageData white_1x1;
+    white_1x1.width = 1; white_1x1.height = 1; white_1x1.srgb = true; white_1x1.rgba = {255, 255, 255, 255};
+    TextureImageData flat_normal_1x1;
+    flat_normal_1x1.width = 1; flat_normal_1x1.height = 1; flat_normal_1x1.srgb = false; flat_normal_1x1.rgba = {128, 128, 255, 255};
+    TextureImageData white_linear_1x1;
+    white_linear_1x1.width = 1; white_linear_1x1.height = 1; white_linear_1x1.srgb = false; white_linear_1x1.rgba = {255, 255, 255, 255};
 
-    if (gltf_normal && gltf_normal->width > 0 && gltf_normal->height > 0 && !gltf_normal->rgba.empty()) {
-        if (!upload_texture_with_mipmaps(*gltf_normal, gltf_normal_tex_)) return false;
-    } else {
-        TextureImageData flat_normal_1x1;
-        flat_normal_1x1.width = 1;
-        flat_normal_1x1.height = 1;
-        flat_normal_1x1.srgb = false;
-        flat_normal_1x1.rgba = {128, 128, 255, 255};
-        if (!upload_texture_with_mipmaps(flat_normal_1x1, gltf_normal_tex_)) return false;
-    }
-
-    if (gltf_mr && gltf_mr->width > 0 && gltf_mr->height > 0 && !gltf_mr->rgba.empty()) {
-        if (!upload_texture_with_mipmaps(*gltf_mr, gltf_mr_tex_)) return false;
-    } else {
-        TextureImageData white_linear_1x1;
-        white_linear_1x1.width = 1;
-        white_linear_1x1.height = 1;
-        white_linear_1x1.srgb = false;
-        white_linear_1x1.rgba = {255, 255, 255, 255};
-        if (!upload_texture_with_mipmaps(white_linear_1x1, gltf_mr_tex_)) return false;
+    for (uint32_t s = 0; s < kMaxGltfTexSlots; ++s) {
+        const TextureImageData* alb = gltf_slots ? &(*gltf_slots)[s].albedo : nullptr;
+        const TextureImageData* nrm = gltf_slots ? &(*gltf_slots)[s].normal : nullptr;
+        const TextureImageData* mr  = gltf_slots ? &(*gltf_slots)[s].mr     : nullptr;
+        if (alb && alb->width > 0 && alb->height > 0 && !alb->rgba.empty()) {
+            if (!upload_texture_with_mipmaps(*alb, gltf_albedo_tex_[s])) return false;
+        } else {
+            if (!upload_texture_with_mipmaps(white_1x1, gltf_albedo_tex_[s])) return false;
+        }
+        if (nrm && nrm->width > 0 && nrm->height > 0 && !nrm->rgba.empty()) {
+            if (!upload_texture_with_mipmaps(*nrm, gltf_normal_tex_[s])) return false;
+        } else {
+            if (!upload_texture_with_mipmaps(flat_normal_1x1, gltf_normal_tex_[s])) return false;
+        }
+        if (mr && mr->width > 0 && mr->height > 0 && !mr->rgba.empty()) {
+            if (!upload_texture_with_mipmaps(*mr, gltf_mr_tex_[s])) return false;
+        } else {
+            if (!upload_texture_with_mipmaps(white_linear_1x1, gltf_mr_tex_[s])) return false;
+        }
     }
 
     VkSamplerCreateInfo sci{};

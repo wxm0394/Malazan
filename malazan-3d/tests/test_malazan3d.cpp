@@ -855,8 +855,12 @@ void test_phase7c_quests_loot_relics() {
     malazan3d::FirstPersonCombat rpg;
     rpg.initialize();
 
-    // 1. Verify initial quests & 3-slot starter relics
+    // 1. Verify initial quests & 3-slot starter relics (and Boss quest does NOT prematurely complete during Briefing)
+    malazan3d::SkinningUBO dummy_skin{};
+    malazan3d::PlayerInputState idle_in{};
+    rpg.update(0.016f, 0.016f, idle_in, dummy_skin);
     expect(rpg.quests().size() == 3, "Phase 7C: 3 cross-zone quests initialized");
+    expect(!rpg.quests()[2].completed, "Phase 7C: Defeat Claw Commander does not trigger before Boss is actually killed");
     expect(std::abs(rpg.relic_damage_mult() - 1.0f) < 1e-4f, "Phase 7C: Starter blade relic has neutral 1.0x damage");
 
     // 2. Verify SideQuestSystem ECS bridge works cleanly

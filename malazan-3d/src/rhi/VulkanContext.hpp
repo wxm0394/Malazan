@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -42,9 +43,7 @@ public:
     VulkanContext& operator=(const VulkanContext&) = delete;
 
     bool init(SDL_Window* window, const std::filesystem::path& shader_dir, const CourtyardScene& scene,
-              const TextureImageData* gltf_albedo = nullptr,
-              const TextureImageData* gltf_normal = nullptr,
-              const TextureImageData* gltf_mr = nullptr);
+              const std::array<GltfPbrTextureSlot, kMaxGltfTexSlots>* gltf_slots = nullptr);
     void shutdown();
 
     void request_resize() { framebuffer_resized_ = true; }
@@ -63,7 +62,7 @@ private:
     bool create_command_pool();
     bool create_swapchain();
     bool create_shadow_resources();
-    bool create_material_textures(const TextureImageData* gltf_albedo, const TextureImageData* gltf_normal, const TextureImageData* gltf_mr);
+    bool create_material_textures(const std::array<GltfPbrTextureSlot, kMaxGltfTexSlots>* gltf_slots);
     bool create_offscreen_targets();
     bool create_render_passes();
     bool create_framebuffers();
@@ -125,9 +124,9 @@ private:
     GpuImage cobble_normal_tex_;
     GpuImage stone_albedo_tex_;
     GpuImage stone_normal_tex_;
-    GpuImage gltf_albedo_tex_;
-    GpuImage gltf_normal_tex_;
-    GpuImage gltf_mr_tex_;
+    std::array<GpuImage, kMaxGltfTexSlots> gltf_albedo_tex_{};
+    std::array<GpuImage, kMaxGltfTexSlots> gltf_normal_tex_{};
+    std::array<GpuImage, kMaxGltfTexSlots> gltf_mr_tex_{};
     VkSampler repeat_sampler_ = VK_NULL_HANDLE;
 
     // Offscreen HDR + Depth + Half-Res Bloom Ping-Pong

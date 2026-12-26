@@ -34,7 +34,7 @@ void main() {
         vec3 darkSmoke = inColorLife.rgb * 0.12;
         vec3 glowingGas = inColorLife.rgb * (0.52 + 1.05 * hotVein);
 
-        float alpha = clamp(density * 0.10, 0.0, 0.17);
+        float alpha = clamp(density * 0.055, 0.0, 0.10);
         vec3 rgb = mix(darkSmoke, glowingGas, clamp(hotVein * 1.8 + 0.28, 0.0, 1.0)) * alpha;
         rgb += inColorLife.rgb * hotVein * fade * 0.026;
         outFragColor = vec4(rgb, alpha);
@@ -42,7 +42,7 @@ void main() {
         // Crisp velocity-stretched arcane spark / ember (alpha = 0 => pure additive glow)
         float halo = exp(-r2 * 7.5);
         float core = exp(-r2 * 28.0);
-        vec3 rgb = (inColorLife.rgb * halo * 0.24 + (inColorLife.rgb * 0.6 + vec3(0.35)) * core * 0.42) * fade;
+        vec3 rgb = (inColorLife.rgb * halo * 0.15 + (inColorLife.rgb * 0.55 + vec3(0.18)) * core * 0.20) * fade;
         outFragColor = vec4(rgb, 0.0);
     }
 }

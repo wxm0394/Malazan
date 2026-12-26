@@ -401,7 +401,8 @@ public:
         TextureImageData* out_primary_tex = nullptr,
         bool allow_skeletal_pool = true,
         TextureImageData* out_primary_normal = nullptr,
-        TextureImageData* out_primary_mr = nullptr
+        TextureImageData* out_primary_mr = nullptr,
+        std::array<GltfPbrTextureSlot, kMaxGltfTexSlots>* out_tex_slots = nullptr
     );
 
     // Advances real-time physics, player combat, projectiles, gas-lamp chain explosions,
@@ -534,6 +535,7 @@ private:
     std::array<RelicItem, 3> equipped_relics_{};
     std::vector<RpgQuestState> quests_;
     float base_max_hp_ = 140.0f;
+    bool boss_defeated_ = false;
     std::vector<RpgVfxEvent> pending_vfx_;
     std::vector<RpgSfxEvent> pending_sfx_;
 
